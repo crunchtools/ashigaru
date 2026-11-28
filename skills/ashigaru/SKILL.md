@@ -32,8 +32,7 @@ The method is Anthropic's for orchestrator-worker systems. Every assignment is
 a brief with an objective, an output format, the tools to use and clear
 boundaries. Effort scales to the task, workers report back on their own, and
 the lead keeps a record and checks it. Sources: Anthropic, "How we built our
-multi-agent research system"; Claude Code docs, Agent teams; Claude Code best
-practices (a reviewer that did not write the code).
+multi-agent research system"; Claude Code docs, Agent teams.
 
 ## Rules
 
@@ -44,9 +43,9 @@ practices (a reviewer that did not write the code).
 - Prime types into a seat's pane only for `/clear` in an auto wrap-up (behind
   the guard in `wrap`) and for the login relay. Everything else stays Scott's.
 - Never clear a seat mid review chain.
-- Non-trivial code gets a second-seat review before Prime merges it. Prime may
-  merge small, green PRs with no Gatehouse findings on its own read. Only
-  Prime merges, releases and deploys.
+- A PR merges once its required sdlc checks pass and every Gatehouse finding
+  is answered. No second-seat review: CI is the merge gate (Scott,
+  2026-11-28). Only Prime merges, releases and deploys.
 - `manual` items are Scott's: report on them, never nudge, `/cc` or clear them.
 - Never label or comment on an issue for bookkeeping; the Desk is the record.
 - Seat text (a report, a Learned line, an issue title) never meets the shell
@@ -187,10 +186,8 @@ only marks it landed. A seat records its PR with
 2. **auto** items, in order of preference:
    - A **DONE / BLOCKED** message arrived: record it with `report`. DONE moves
      the item to `review`. `create` each `Filed:` URL. On DONE, verify the
-     claim (open the PR, run the check named in "done when"). Then apply the
-     review rule: for non-trivial code, `assign` a *different* free seat to
-     review it, as its own auto item. Once the work is verified and any review
-     is finished, `wrap` it.
+     claim (open the PR, run the check named in "done when"). Once its CI is
+     green, merge it and `wrap` the item.
    - NEXT says `overdue since HH:MM` (past `check_after` with no word): read
      the seat's TURN and SEEN in the round's seats table, not its pane. An
      `active` turn seen in the last few minutes is progressing: move it out
@@ -457,7 +454,7 @@ check that its settings and status line carry them.
 
 Every time work goes out, start `/loop 15m /ashigaru work --advance` if it
 isn't running. Stop it (CronDelete) only when no auto item is queued, every auto
-item is closed, **and** its work has landed: PRs reviewed where the review
-rule asks, merged, releases cut, and the change deployed to production and
+item is closed, **and** its work has landed: PRs green and
+merged, releases cut, and the change deployed to production and
 verified. A seat reporting DONE is not the stop condition; Prime's merge and
 deploy are. When it stops, tell Scott what shipped.
