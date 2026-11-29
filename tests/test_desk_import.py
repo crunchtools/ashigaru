@@ -5,7 +5,7 @@ import sqlite3
 from http.client import CONFLICT
 from typing import Any
 
-from conftest import LEDGER, Keys
+from conftest import LEDGER, Keys, record
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import importer, store
@@ -126,7 +126,7 @@ def test_imported_ledger_serves_the_check_view(
     first = client.get("/v1/items/a1/events?limit=1", headers=keys["ci"]).json()
     rest = client.get(f"/v1/items/a1/events?after={first[0]['seq']}", headers=keys["ci"]).json()
     assert len(first) == 1 and len(rest) == A1_LINES - 1
-    created = client.post("/v1/items", headers=keys["Josui Prime"], json={"task": "next one"}).json()
+    created = record(client, {"task": "next one"}).json()
     assert created["id"] == "a" + str(max(int(item_id[1:]) for item_id in fold()) + 1)
 
 
@@ -187,9 +187,8 @@ def test_a_sweep_after_the_import_is_refused_as_a_duplicate(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     importer.import_ledger(conn, [f'{{"id":"a1","task":"t","ref":"{OPEN_ISSUE}"}}\n'])
-    josui = keys["Josui Prime"]
     body = {"task": "again", "ref": OPEN_ISSUE, "subject_key": OPEN_ISSUE}
-    assert client.post("/v1/items", headers=josui, json=body).status_code == CONFLICT
+    assert record(client, body).status_code == CONFLICT
     for sent, stored in {
         " https://github.com/crunchtools/example/pull/8/ ": "crunchtools/example#8",
         "crunchtools/example#9": "crunchtools/example#9",
@@ -198,7 +197,7 @@ def test_a_sweep_after_the_import_is_refused_as_a_duplicate(
         "  example:cpu-hot ": "example:cpu-hot",
         "  ": None,
     }.items():
-        created = client.post("/v1/items", headers=josui, json={"task": "t", "subject_key": sent})
+        created = record(client, {"task": "t", "subject_key": sent})
         assert created.json()["subject_key"] == stored
 
 

@@ -3,7 +3,7 @@
 from http.client import OK
 from typing import Any
 
-from conftest import Keys
+from conftest import Keys, record
 from fastapi.testclient import TestClient
 
 JOSUI, MINE = "Josui Prime", "Exedore 1 - Max"
@@ -59,7 +59,7 @@ def test_a_typed_first_prompt_hands_back_an_assigned_item_it_has_not_started(
     client: TestClient, keys: Keys
 ) -> None:
     free_seat(client, keys)
-    item = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t"}).json()["id"]
+    item = record(client, {"task": "t"}).json()["id"]
     assert client.post(f"/v1/items/{item}/assign", headers=keys[JOSUI], json={"seat": MINE}).status_code == OK
     seat = report(client, keys, turn="active", task="a typed prompt")
     assert (seat["owner"], seat["hold"]) == ("Scott", "busy-manual") and seat["item"] != item
@@ -70,7 +70,7 @@ def test_a_typed_first_prompt_hands_back_an_assigned_item_it_has_not_started(
 
 def test_a_turn_starting_on_an_assigned_item_acknowledges_it(client: TestClient, keys: Keys) -> None:
     free_seat(client, keys)
-    item = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t"}).json()["id"]
+    item = record(client, {"task": "t"}).json()["id"]
     assert client.post(f"/v1/items/{item}/assign", headers=keys[JOSUI], json={"seat": MINE}).status_code == OK
     seat = report(client, keys, turn="active")
     assert (seat["item"], seat["owner"], seat["hold"]) == (item, None, "busy-auto")

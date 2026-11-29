@@ -25,7 +25,8 @@ CHOICES = {
     "--lane": ("vertex", "dolza-max", "exedore-max", "prime", "rule"),
     "--mode": ("auto", "manual"),
     "--state": (
-        "proposed", "queued", "assigned", "working", "review", "done", "blocked", "wontdo", "abandoned",
+        "proposed", "triage", "queued", "assigned", "working",
+        "review", "done", "blocked", "wontdo", "abandoned",
     ),
 }  # fmt: skip
 """The Desk's enums, spelled out so the CLI stays stdlib-only; the drift test in test_skill.py keeps

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Keys, up_seat
+from conftest import Keys, record, up_seat
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import __main__ as desk_main
@@ -53,24 +53,19 @@ def test_a_version_one_database_upgrades_in_place(tmp_path: Path) -> None:
 
 def test_subject_key_and_id_are_unique(client: TestClient, keys: Keys) -> None:
     body = {"task": "t", "subject_key": "crunchtools/ashigaru#1"}
-    first = client.post("/v1/items", headers=keys[JOSUI], json=body)
+    first = record(client, body)
     assert first.status_code == CREATED and first.json()["id"] == "a1" and first.json()["state"] == "queued"
-    assert client.post("/v1/items", headers=keys[JOSUI], json=body).status_code == CONFLICT
-    assert (
-        client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "id": "a1"}).status_code == CONFLICT
-    )
-    odd = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "id": "a99x"})
+    assert record(client, body).status_code == CONFLICT
+    assert record(client, {"task": "t", "id": "a1"}).status_code == CONFLICT
+    odd = record(client, {"task": "t", "id": "a99x"})
     assert odd.status_code == CREATED and odd.json()["id"] == "a99x"
-    assert client.post("/v1/items", headers=keys[JOSUI], json={"task": "t"}).json()["id"] == "a2"
-    assert (
-        client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "bogus": 1}).status_code
-        == UNPROCESSABLE_ENTITY
-    )
+    assert record(client, {"task": "t"}).json()["id"] == "a2"
+    assert record(client, {"task": "t", "bogus": 1}).status_code == UNPROCESSABLE_ENTITY
 
 
 def test_filters_and_state_timestamps(client: TestClient, keys: Keys) -> None:
-    client.post("/v1/items", headers=keys[JOSUI], json={"task": "q", "lane": "vertex"})
-    assigned = client.post("/v1/items", headers=keys[JOSUI], json={"task": "a", "state": "assigned"}).json()
+    record(client, {"task": "q", "lane": "vertex"})
+    assigned = record(client, {"task": "a", "state": "assigned"}).json()
     assert assigned["assigned_at"] and not assigned["queued_at"]
     assert [i["task"] for i in client.get("/v1/items?lane=vertex", headers=keys["ci"]).json()] == ["q"]
     paged = client.get("/v1/items?limit=1&offset=1", headers=keys["ci"]).json()
@@ -85,21 +80,20 @@ SEAT = "Exedore 1 - Max"
 
 def test_a_taken_subject_key_names_its_item(client: TestClient, keys: Keys) -> None:
     body = {"task": "t", "subject_key": "RT#9"}
-    first = client.post("/v1/items", headers=keys[JOSUI], json=body).json()
-    again = client.post("/v1/items", headers=keys[JOSUI], json=body)
+    first = record(client, body).json()
+    again = record(client, body)
     assert (
         again.status_code == CONFLICT
         and again.json()["detail"] == f"subject_key RT#9 is taken by {first['id']}"
     )
-    taken = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "id": first["id"]})
+    taken = record(client, {"task": "t", "id": first["id"]})
     assert taken.json()["detail"] == f"id {first['id']} is taken"
 
 
 def test_an_admin_sets_filed_by_and_a_seat_does_not(client: TestClient, keys: Keys) -> None:
-    item = client.post(
-        "/v1/items",
-        headers=keys[JOSUI],
-        json={"task": "t", "seat": SEAT, "state": "working", "filed_by": SEAT},
+    item = record(
+        client,
+        {"task": "t", "seat": SEAT, "state": "working", "filed_by": SEAT},
     ).json()
     assert item["filed_by"] == SEAT
     path = f"/v1/items/{item['id']}"
@@ -109,7 +103,7 @@ def test_an_admin_sets_filed_by_and_a_seat_does_not(client: TestClient, keys: Ke
 
 def test_list_by_several_states_learned_memorized_subject_key_and_ref(client: TestClient, keys: Keys) -> None:
     def make(**fields: object) -> str:
-        return str(client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", **fields}).json()["id"])
+        return str(record(client, {"task": "t", **fields}).json()["id"])
 
     done = make(state="done", learned="poll less", ref="https://rt.example/1", subject_key="RT#1")
     blocked = make(state="blocked", learned="ask first", memorized=True)
@@ -127,9 +121,9 @@ def test_list_by_several_states_learned_memorized_subject_key_and_ref(client: Te
 
 
 def test_queue_names_the_state_of_what_each_item_waits_on(client: TestClient, keys: Keys) -> None:
-    client.post("/v1/items", headers=keys[JOSUI], json={"id": "a1", "task": "t", "state": "working"})
-    client.post("/v1/items", headers=keys[JOSUI], json={"id": "a2", "task": "t", "after": ["a1", "a9"]})
-    client.post("/v1/items", headers=keys[JOSUI], json={"id": "a3", "task": "t", "state": "proposed"})
+    record(client, {"id": "a1", "task": "t", "state": "working"})
+    record(client, {"id": "a2", "task": "t", "after": ["a1", "a9"]})
+    record(client, {"id": "a3", "task": "t", "state": "proposed"})
     view = client.get("/v1/queue", headers=keys["ci"]).json()
     assert [(row["id"], row["waits_on"]) for row in view["queued"]] == [
         ("a2", [{"id": "a1", "state": "working"}, {"id": "a9", "state": "unknown"}])
@@ -142,7 +136,7 @@ def test_wrap_marks_wrapping_then_clears_once_memorized_and_idle(
 ) -> None:
     up_seat(conn, SEAT, lane="exedore-max")
     own = started(client, keys, SEAT)
-    item = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "lane": "exedore-max"}).json()
+    item = record(client, {"task": "t", "lane": "exedore-max"}).json()
     path = f"/v1/items/{item['id']}"
     client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
     client.post(f"{path}/report", headers=own, json={"verb": "DONE", "text": "PR #1"})
@@ -178,7 +172,7 @@ def test_wrap_refuses_cleared_until_the_clear_lands_even_forced(
     # a1385: `wrap --force` recorded cleared on a seat whose pane never got the /clear.
     up_seat(conn, SEAT, lane="exedore-max")
     started(client, keys, SEAT)
-    item = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "lane": "exedore-max"}).json()
+    item = record(client, {"task": "t", "lane": "exedore-max"}).json()
     path = f"/v1/items/{item['id']}"
     client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
     client.post(f"{path}/wrap", headers=keys[JOSUI], json={"stage": "wrapping"})
@@ -282,7 +276,7 @@ def test_an_item_recorded_on_a_seat_takes_its_session_so_its_wrap_sees_the_clear
     up_seat(conn, SEAT, lane="exedore-max")
     started(client, keys, SEAT)
     body = {"task": "t", "seat": SEAT, "state": "review", "memorized": True}
-    item = client.post("/v1/items", headers=keys[JOSUI], json=body).json()
+    item = record(client, body).json()
     assert item["epoch"] == 1
     path = f"/v1/items/{item['id']}/wrap"
     assert client.post(path, headers=keys[JOSUI], json={}).status_code == CONFLICT
@@ -297,7 +291,7 @@ def test_wrap_force_closes_a_down_seats_item_uncleared(
     # instead of taking new work that a late /clear would then block.
     up_seat(conn, SEAT, lane="exedore-max")
     own = started(client, keys, SEAT)
-    item = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "lane": "exedore-max"}).json()
+    item = record(client, {"task": "t", "lane": "exedore-max"}).json()
     path = f"/v1/items/{item['id']}"
     client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
     conn.execute("UPDATE seats SET lease_until = '2000-01-01T00:00:00Z' WHERE name = ?", (SEAT,))
@@ -308,7 +302,7 @@ def test_wrap_force_closes_a_down_seats_item_uncleared(
     back = client.patch(f"/v1/seats/{SEAT}", headers=own, json={"turn": "idle"})
     assert back.status_code == CONFLICT and back.json()["code"] == "stale-session"
     client.put("/v1/marks/autodispatch", headers=keys[JOSUI], json={"value": "on"})
-    client.post("/v1/items", headers=keys[JOSUI], json={"task": "next", "lane": "exedore-max"})
+    record(client, {"task": "next", "lane": "exedore-max"})
     assert client.post(f"/v1/seats/{SEAT}/next?wait=0", headers=own).status_code == CONFLICT
 
 
@@ -318,7 +312,7 @@ def test_wrap_force_closes_a_pre_5_item_uncleared_and_ends_the_session(
     up_seat(conn, SEAT, lane="exedore-max")
     started(client, keys, SEAT)
     body = {"task": "t", "seat": SEAT, "state": "review", "memorized": True}
-    item = client.post("/v1/items", headers=keys[JOSUI], json=body).json()
+    item = record(client, body).json()
     conn.execute("UPDATE items SET epoch = NULL WHERE id = ?", (item["id"],))  # recorded before 5.0
     path = f"/v1/items/{item['id']}/wrap"
     refused = client.post(path, headers=keys[JOSUI], json={})
@@ -329,7 +323,7 @@ def test_wrap_force_closes_a_pre_5_item_uncleared_and_ends_the_session(
 
 def test_wrap_force_clears_a_seat_mid_turn(client: TestClient, keys: Keys) -> None:
     client.patch(f"/v1/seats/{SEAT}", headers=keys[JOSUI], json={"lane": "exedore-max"})
-    item = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "lane": "exedore-max"}).json()
+    item = record(client, {"task": "t", "lane": "exedore-max"}).json()
     path = f"/v1/items/{item['id']}"
     client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
     client.patch(f"/v1/seats/{SEAT}", headers=keys[SEAT], json={"turn": "active"})
@@ -342,7 +336,7 @@ def test_wrap_force_clears_a_seat_mid_turn(client: TestClient, keys: Keys) -> No
 
 
 def test_wrap_takes_a_learned_line_in_place_of_cc_done(client: TestClient, keys: Keys) -> None:
-    item = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "state": "review"}).json()
+    item = record(client, {"task": "t", "state": "review"}).json()
     path = f"/v1/items/{item['id']}/wrap"
     assert client.post(path, headers=keys[JOSUI], json={}).status_code == CONFLICT
     cleared = client.post(path, headers=keys[JOSUI], json={"learned": "pin the base"}).json()
@@ -354,7 +348,7 @@ def test_the_queue_shows_the_newest_up_to_its_limit(
 ) -> None:
     monkeypatch.setattr(dispatch, "QUEUE_LIMIT", 1)
     for state in ("queued", "queued", "proposed", "proposed"):
-        client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "state": state})
+        record(client, {"task": "t", "state": state})
     view = client.get("/v1/queue", headers=keys["ci"]).json()
     assert [row["id"] for row in view["queued"]] == ["a2"]
     assert [row["id"] for row in view["proposed"]] == ["a4"]
@@ -365,7 +359,7 @@ def test_the_queue_shows_the_newest_up_to_its_limit(
 
 def test_wrap_fails_closed_on_a_seat_that_never_reported(client: TestClient, keys: Keys) -> None:
     body = {"task": "t", "seat": "Ghost 1", "state": "review", "memorized": True}
-    item = client.post("/v1/items", headers=keys[JOSUI], json=body).json()
+    item = record(client, body).json()
     path = f"/v1/items/{item['id']}/wrap"
     refused = client.post(path, headers=keys[JOSUI], json={})
     assert refused.status_code == CONFLICT and "never reported" in refused.json()["detail"]
@@ -373,7 +367,7 @@ def test_wrap_fails_closed_on_a_seat_that_never_reported(client: TestClient, key
 
 
 def test_a_learned_line_of_none_is_no_line(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
-    item = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "learned": "x"}).json()
+    item = record(client, {"task": "t", "learned": "x"}).json()
     path = f"/v1/items/{item['id']}"
     assert client.patch(path, headers=keys[JOSUI], json={"learned": "None"}).json()["learned"] is None
     assert client.post(f"{path}/wrap", headers=keys[JOSUI], json={"learned": "none"}).status_code == CONFLICT
@@ -384,7 +378,7 @@ def test_a_learned_line_of_none_is_no_line(client: TestClient, keys: Keys, conn:
 
 
 def test_wrap_force_keeps_a_closed_state(client: TestClient, keys: Keys) -> None:
-    item = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "state": "wontdo"}).json()
+    item = record(client, {"task": "t", "state": "wontdo"}).json()
     path = f"/v1/items/{item['id']}/wrap"
     assert client.post(path, headers=keys[JOSUI], json={"state": "done"}).status_code == CONFLICT
     forced = client.post(path, headers=keys[JOSUI], json={"state": "done", "force": True}).json()
@@ -525,7 +519,7 @@ def test_marks_are_read_by_all_and_set_by_an_admin(client: TestClient, keys: Key
 
 def test_check_hides_cleared_and_dead_items_and_puts_blocked_first(client: TestClient, keys: Keys) -> None:
     def make(**fields: object) -> str:
-        return str(client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", **fields}).json()["id"])
+        return str(record(client, {"task": "t", **fields}).json()["id"])
 
     blocked = make(state="blocked", blocked_reason="Scott: decide")
     make(state="done", wrap="cleared")
@@ -537,7 +531,7 @@ def test_check_hides_cleared_and_dead_items_and_puts_blocked_first(client: TestC
 
 
 def test_unpromoted_proposals_expire(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
-    item = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "state": "proposed"}).json()
+    item = record(client, {"task": "t", "state": "proposed"}).json()
     conn.execute("UPDATE items SET expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", (item["id"],))
     assert client.get("/v1/items?state=proposed", headers=keys["ci"]).json() == []
     assert client.get(f"/v1/items/{item['id']}", headers=keys["ci"]).json()["state"] == "abandoned"

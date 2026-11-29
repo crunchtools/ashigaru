@@ -2691,7 +2691,7 @@
                 "type": "null"
               }
             ],
-            "description": "What a 409 or 412 is, for a client that acts on it: stale-session (the seat session has ended), busy or held (the seat holds an item, or Scott does), unseen (never reported), no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), not-ready (a wrap before CC-DONE or mid-turn), version (412: the item moved since If-Match).",
+            "description": "What a 409, 410 or 412 is, for a client that acts on it: stale-session (the seat session has ended), busy or held (the seat holds an item, or Scott does), unseen (never reported), no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), not-ready (a wrap before CC-DONE or mid-turn), unready (an assign or claim of an item still in triage or proposed), retired (410: a route the Desk no longer serves), version (412: the item moved since If-Match).",
             "title": "Code"
           },
           "detail": {
@@ -3793,6 +3793,7 @@
       "State": {
         "enum": [
           "proposed",
+          "triage",
           "queued",
           "assigned",
           "working",
@@ -5727,7 +5728,7 @@
         ]
       },
       "post": {
-        "description": "Admin: record an item. With `assign`, assign it in the same transaction (`ashigaru assign\n--task`), so no seat can claim it in between; a refused assign (409) records nothing. An item\nrecorded on a seat takes that seat's current session (`epoch`), as a move to one does.",
+        "description": "Retired: always 410 (`code` retired), so no id is minted outside intake and no work skips\ntriage (`ashigaru create`, and `ashigaru assign --task`, which sent `assign` here). The body is\nstill read as before, so a client sees the refusal, not a validation error.",
         "operationId": "create_item_v1_items_post",
         "requestBody": {
           "content": {
@@ -5770,7 +5771,7 @@
             },
             "description": "The caller's role, or its seat, may not do this."
           },
-          "409": {
+          "410": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5778,7 +5779,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "A route the Desk no longer serves (`code` retired); the detail says what replaced it."
           },
           "422": {
             "content": {
@@ -6442,7 +6443,7 @@
     },
     "/v1/items/{item_id}/file": {
       "post": {
-        "description": "desk_file: record a child of this story as proposed, under the story's outcome. One per\nassignment (409 on the second); abandoned after 14 days unless Josui promotes it.",
+        "description": "Josui Prime only (admin): record a child of this story as proposed, under the story's outcome.\nOne per assignment (409 on the second); abandoned after 14 days unless Josui promotes it. A seat\nfiles nothing: what it finds goes to Prime with its report.",
         "operationId": "file_v1_items__item_id__file_post",
         "parameters": [
           {

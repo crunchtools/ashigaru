@@ -1,10 +1,13 @@
 """Fixtures for the Desk: a fresh database, a client, and one key per role."""
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import auth, store
@@ -96,3 +99,48 @@ def up_seat(conn: sqlite3.Connection, name: str, **fields: object) -> None:
 
     with store.transaction(conn):
         store.write_seat(conn, name, {**fields, **dispatch.lease(str(fields.get("turn") or "idle"))})
+
+
+class Made:
+    """What the retired POST /v1/items answered: a status and a body, for a test that arranges items."""
+
+    def __init__(self, status_code: int, body: dict[str, Any]) -> None:
+        self.status_code = status_code
+        self.body = body
+        self.text = json.dumps(body)
+
+    def json(self) -> dict[str, Any]:
+        return self.body
+
+
+def record(client: TestClient, body: dict[str, Any], actor: str = "Josui Prime") -> Made:
+    """Record an item as the retired POST /v1/items did, now that only intake mints ids: the body read
+    as ItemCreate, its outcome resolved, a seat's session taken, and with `assign`, assigned in the
+    same transaction. 201 with the item, or the 409 or 422 the route answered."""
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+
+    from ashigaru.desk import api, dispatch
+    from ashigaru.desk.model import Item, ItemCreate
+
+    try:
+        fields = ItemCreate.model_validate(body).model_dump(exclude_unset=True)
+    except ValidationError as error:
+        return Made(422, {"detail": str(error)})
+    conn = store.connect(cast(FastAPI, client.app).state.db_path)
+    try:
+        with store.transaction(conn):
+            fields = api.with_outcome(conn, fields, actor)
+            target = fields.pop("assign", None)
+            if fields.get("seat") and (taker := store.get_seat(conn, fields["seat"])):
+                fields["epoch"] = taker["epoch"]
+            item_id = store.insert_item(conn, fields, actor)
+            if target is not None:
+                dispatch.assign_in(conn, item_id, target, actor)
+        return Made(201, Item.model_validate(store.get_item(conn, item_id)).model_dump(mode="json"))
+    except store.Conflict as error:
+        return Made(409, {"detail": str(error), "code": error.code})
+    except HTTPException as error:
+        return Made(error.status_code, {"detail": error.detail})
+    finally:
+        conn.close()

@@ -1,9 +1,14 @@
 """6.2.0's schema: the subject link table, size and cost, push evidence; and the 6.1 Desk still runs on it."""
 
 import sqlite3
+from http.client import FORBIDDEN, GONE
 from pathlib import Path
 
-from ashigaru.desk import store
+import pytest
+from conftest import Keys, up_seat
+from fastapi.testclient import TestClient
+
+from ashigaru.desk import dispatch, store, subjects
 
 SIX_ONE = len(store.MIGRATIONS) - 1
 """Schema 15, the last a 6.1 Desk knows."""
@@ -83,3 +88,73 @@ def test_size_and_cost_are_item_fields(conn: sqlite3.Connection) -> None:
     with store.transaction(conn):
         made = store.insert_item(conn, {"task": "t", "size": POINTS}, "test")
     assert (store.get_item(conn, made) or {})["size"] == POINTS
+
+
+SEAT = "Exedore 1 - Max"
+LANE = "exedore-max"
+
+
+def in_triage(conn: sqlite3.Connection, **fields: object) -> str:
+    with store.transaction(conn):
+        return store.insert_item(
+            conn, {"task": "t", "lane": LANE, "mode": "auto", "state": "triage", **fields}, "intake"
+        )
+
+
+def test_create_is_retired_and_records_nothing(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    refused = client.post(
+        "/v1/items", headers=keys["Josui Prime"], json={"task": "t", "assign": {"lane": LANE}}
+    )
+    assert (refused.status_code, refused.json()["code"]) == (GONE, "retired")
+    assert "intake" in refused.json()["detail"]
+    assert client.post("/v1/items", headers=keys[SEAT], json={"task": "t"}).status_code == FORBIDDEN
+    assert store.list_items(conn) == []
+
+
+def test_assign_refuses_an_item_in_triage_until_it_is_queued(conn: sqlite3.Connection) -> None:
+    up_seat(conn, SEAT, lane=LANE)
+    work = in_triage(conn)
+    with pytest.raises(store.Conflict) as refused:
+        dispatch.assign(conn, work, {"seat": SEAT}, "Josui Prime")
+    assert refused.value.code == "unready" and "triage" in str(refused.value)
+    assert (store.get_item(conn, work) or {})["seat"] is None
+    with store.transaction(conn):
+        store.update_item(conn, work, {"state": "queued", "size": POINTS}, "Josui Prime")
+    assert dispatch.assign(conn, work, {"seat": SEAT}, "Josui Prime") == SEAT
+
+
+def test_claim_and_next_never_take_an_item_in_triage(conn: sqlite3.Connection) -> None:
+    up_seat(conn, SEAT, lane=LANE)
+    store.set_mark(conn, dispatch.AUTODISPATCH, "on", "test")
+    work = in_triage(conn)
+    with pytest.raises(store.Conflict) as refused:
+        dispatch.claim(conn, work, SEAT)
+    assert refused.value.code == "unready"
+    assert dispatch.next_item(conn, SEAT) is None
+    with store.transaction(conn):
+        store.update_item(conn, work, {"state": "queued"}, "Josui Prime")
+    assert (dispatch.next_item(conn, SEAT) or {})["id"] == work
+
+
+def test_an_item_in_triage_holds_no_seat(conn: sqlite3.Connection) -> None:
+    up_seat(conn, SEAT, lane=LANE)
+    work = in_triage(conn, seat=SEAT)
+    assert (store.get_item(conn, work) or {})["seat"] is None
+    assert (store.get_seat(conn, SEAT) or {})["status"] == "free"
+
+
+@pytest.mark.parametrize(("kind", "state"), [("outcome", "closed"), ("story", "merged")])
+def test_an_item_in_triage_settles_when_its_subject_closes(
+    conn: sqlite3.Connection, kind: str, state: str
+) -> None:
+    work = in_triage(conn, subject_key="o/r#5", kind=kind)
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, source, seen_at)"
+        " VALUES ('o/r#5', 'o/r', ?, ?, 'x', 'x')",
+        (kind, state),
+    )
+    with store.transaction(conn):
+        assert subjects.settle(conn, "o/r#5") == [work]
+    assert (store.get_item(conn, work) or {})["state"] == "done"

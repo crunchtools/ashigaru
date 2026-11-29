@@ -476,7 +476,7 @@ OCCUPY_SEAT = """
 and `silent_since` stay as the seat left them."""
 OCCUPANCY_FIELDS = frozenset({"seat", "state", "wrap", "mode"})
 """The item fields a seat row's occupancy follows: a write to any of them occupies its seats anew."""
-SEATLESS = frozenset({State.QUEUED, State.PROPOSED})
+SEATLESS = frozenset({State.QUEUED, State.PROPOSED, State.TRIAGE})
 """States an item waits in for a seat, so it holds none."""
 
 WRITE_CHECK = """

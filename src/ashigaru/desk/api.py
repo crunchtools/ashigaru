@@ -284,6 +284,7 @@ ERRORS = {
     401: "Missing, unknown or revoked API key.",
     403: "The caller's role, or its seat, may not do this.",
     404: "No such item, seat, identity or key.",
+    410: "A route the Desk no longer serves (`code` retired); the detail says what replaced it.",
     409: (
         "A taken id or subject_key (the detail names the item holding it), an existing identity, a"
         " second child in one assignment, a seat that holds another open item, a seat session the Desk"
@@ -334,25 +335,20 @@ def with_outcome(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
 
 
+RETIRED_CREATE = (
+    "create is retired: an item's id comes from intake. File the work where it lives (an issue, a PR, or "
+    "an RT ticket); intake records it in triage, and triage moves it to queued for an assign"
+)
+
+
 @router.post(
-    "/v1/items", tags=["items"], status_code=status.HTTP_201_CREATED, responses=errors(401, 403, 409)
+    "/v1/items", tags=["items"], status_code=status.HTTP_201_CREATED, responses=errors(401, 403, 410)
 )
 def create_item(conn: Conn, who: Admin, body: ItemCreate) -> Item:
-    """Admin: record an item. With `assign`, assign it in the same transaction (`ashigaru assign
-    --task`), so no seat can claim it in between; a refused assign (409) records nothing. An item
-    recorded on a seat takes that seat's current session (`epoch`), as a move to one does."""
-    with store.transaction(conn):
-        try:
-            fields = with_outcome(conn, body.model_dump(exclude_unset=True), who.name)
-            target = fields.pop("assign", None)
-            if fields.get("seat") and (taker := store.get_seat(conn, fields["seat"])):
-                fields["epoch"] = taker["epoch"]
-            item_id = store.insert_item(conn, fields, who.name)
-            if target is not None:
-                dispatch.assign_in(conn, item_id, target, who.name)
-        except store.Conflict as error:
-            raise _conflict(error) from error
-    return Item.model_validate(store.get_item(conn, item_id))
+    """Retired: always 410 (`code` retired), so no id is minted outside intake and no work skips
+    triage (`ashigaru create`, and `ashigaru assign --task`, which sent `assign` here). The body is
+    still read as before, so a client sees the refusal, not a validation error."""
+    raise ProblemError(status.HTTP_410_GONE, RETIRED_CREATE, "retired")
 
 
 @router.get("/v1/items/{item_id}", tags=["items"], responses=errors(401, 404))
@@ -380,9 +376,10 @@ def report(conn: Conn, who: Who, item_id: str, body: Report, checked: Guarded = 
     status_code=status.HTTP_201_CREATED,
     responses=errors(401, 403, 404, 409, 412),
 )
-def file(conn: Conn, who: Who, item_id: str, body: FileChild, checked: Guarded = UNGUARDED) -> Item:
-    """desk_file: record a child of this story as proposed, under the story's outcome. One per
-    assignment (409 on the second); abandoned after 14 days unless Josui promotes it."""
+def file(conn: Conn, who: Admin, item_id: str, body: FileChild, checked: Guarded = UNGUARDED) -> Item:
+    """Josui Prime only (admin): record a child of this story as proposed, under the story's outcome.
+    One per assignment (409 on the second); abandoned after 14 days unless Josui promotes it. A seat
+    files nothing: what it finds goes to Prime with its report."""
     with store.transaction(conn):
         story = writable_item(conn, item_id, who, checked)
         try:

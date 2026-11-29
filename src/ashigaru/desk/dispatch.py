@@ -110,7 +110,8 @@ CATCH_UP_DEFAULT = timedelta(days=1)
 
 NEEDS_YOU = f"""
     SELECT * FROM items
-    WHERE {store.OPEN} AND seat IS NULL AND state = 'queued' AND json_extract(extra, '$.trusted') = 0
+    WHERE {store.OPEN} AND seat IS NULL AND state IN ('triage', 'queued')
+          AND json_extract(extra, '$.trusted') = 0
        OR {store.OPEN} AND state = 'blocked' AND (mode = 'manual' OR seat IS NULL)
     ORDER BY state = 'blocked' DESC, updated_at DESC, id DESC
     LIMIT :limit
@@ -151,10 +152,20 @@ SET_LIMITS = """
 """
 
 
+UNREADY = frozenset({State.TRIAGE, State.PROPOSED})
+"""States nothing assigns or claims: triage moves an item to queued (ready) first."""
+
+
 def _ready(conn: sqlite3.Connection, item: dict[str, Any]) -> None:
-    """Raise Conflict unless the item is open, not being wrapped, and everything it waits on is done."""
+    """Raise Conflict unless the item is open, past triage, not being wrapped, and everything it waits
+    on is done."""
     if item["state"] in CLOSED or item["wrap"] == Wrap.CLEARED:
         raise store.Conflict(f"{item['id']} is closed")
+    if item["state"] in UNREADY:
+        raise store.Conflict(
+            f"{item['id']} is {item['state']}, not ready: triage sizes it and moves it to queued first",
+            "unready",
+        )
     if item["wrap"] == Wrap.WRAPPING:
         raise store.Conflict(f"{item['id']} is being wrapped on {item['seat'] or 'no seat'}", "wrapping")
     waiting = [row[0] for row in conn.execute(WAITING_ON, {"after": json.dumps(item["after"])})]

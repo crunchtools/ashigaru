@@ -1,6 +1,7 @@
 """Intake: a normalized IntakeItem from any adapter, upserted into the queue on its subject_key.
 
-A new subject becomes a queued item whose task names the subject and never
+A new subject becomes an item in triage, which nothing assigns or claims until triage moves it to
+queued (ready), whose task names the subject and never
 quotes it: the source's title is data under `extra`, not a brief a seat is told
 to follow. An item is claimable (mode auto) only when its author may write to
 the repo, with the lane hint as its lane, or once a maintainer approves it: an
@@ -75,7 +76,7 @@ TOUCHED = """
     SELECT 1 FROM events WHERE item_id = :id AND actor NOT IN (:intake, 'desk') LIMIT 1
 """
 """Anyone but intake, or the Desk settling it, has written the item."""
-FOLDABLE = frozenset({State.QUEUED})
+FOLDABLE = frozenset({State.TRIAGE, State.QUEUED})
 """The states an untouched intake item waits in, which a fold may close."""
 
 
@@ -249,9 +250,9 @@ def _withdrawal(item: IntakeItem, why: str) -> dict[str, Any]:
 
 
 def _ours(conn: sqlite3.Connection, existing: dict[str, Any]) -> bool:
-    """Lane and mode are intake's to set: the item is queued and seatless, and nobody else has set
-    either (Josui's hold, or Josui's lane, wins over a label)."""
-    if existing["state"] != State.QUEUED or existing["seat"] is not None:
+    """Lane and mode are intake's to set: the item is in triage or queued and seatless, and nobody else
+    has set either (Josui's hold, or Josui's lane, wins over a label)."""
+    if existing["state"] not in FOLDABLE or existing["seat"] is not None:
         return False
     return not store.steered_by_other(conn, existing["id"], ACTOR)
 
@@ -319,6 +320,7 @@ def upsert(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
             conn,
             {
                 "kind": item.kind,
+                "state": State.TRIAGE,
                 "subject_key": item.subject_key,
                 "task": task_for(item),
                 "ref": item.ref,

@@ -20,6 +20,8 @@ from typing import Any
 from . import store
 from .model import CLOSED, Kind, Mode, State, Verdict, subject_key
 
+UNASSIGNED = (State.TRIAGE, State.QUEUED)
+"""The states a held subject waits in for Scott's approval."""
 LABEL = 40
 """The longest one-off outcome name drawn from its instruction."""
 
@@ -180,9 +182,7 @@ def step(row: dict[str, Any], now: str, red: frozenset[str] = frozenset()) -> st
 def needs_you(row: dict[str, Any]) -> bool:
     """Only Scott can move it: his blocked work, or a subject held for his approval."""
     blocked = row["mode"] == Mode.MANUAL and row["state"] == State.BLOCKED
-    held = (
-        row["state"] == State.QUEUED and not row.get("seat") and row.get("extra", {}).get("trusted") is False
-    )
+    held = row["state"] in UNASSIGNED and not row.get("seat") and row.get("extra", {}).get("trusted") is False
     return blocked or held
 
 

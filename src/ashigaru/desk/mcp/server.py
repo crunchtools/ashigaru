@@ -296,8 +296,8 @@ def desk_create(
         ),
     ],
 ) -> Item:
-    """`ashigaru create`, admin only: record an item without assigning it. A taken id or subject_key is
-    a 409 that names the item holding it."""
+    """`ashigaru create`: retired, always 410. An item's id comes from intake: file the work where it
+    lives (an issue, a PR, an RT ticket), and triage moves it to queued."""
     with desk() as (conn, who):
         return api.create_item(conn, api.admin(who), ItemCreate.model_validate(fields))
 
@@ -366,10 +366,11 @@ def desk_file(
     note: str | None = None,
     if_version: IfVersion = None,
 ) -> Item:
-    """`ashigaru file`: file one child of this story as proposed, under its outcome; one per assignment."""
+    """`ashigaru file`, Josui Prime only (admin): file one child of this story as proposed, under its
+    outcome; one per assignment."""
     with desk() as (conn, who):
         body = FileChild(task=task, done_when=done_when, note=note)
-        return api.file(conn, who, item_id, body, api.Guard(version=if_version))
+        return api.file(conn, api.admin(who), item_id, body, api.Guard(version=if_version))
 
 
 @mcp.tool

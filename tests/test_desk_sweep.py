@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Keys
+from conftest import Keys, record
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import __main__ as desk_main
@@ -80,7 +80,7 @@ def sweeping(db: Path, forge: FakeForge, authors: frozenset[str] = frozenset()) 
 
 
 def create(client: TestClient, keys: Keys, **body: Any) -> str:
-    made = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t"} | body)
+    made = record(client, {"task": "t"} | body)
     assert made.status_code == CREATED, made.text
     return str(made.json()["id"])
 
@@ -554,7 +554,7 @@ def test_a_young_dependabot_pr_is_recorded_and_an_old_one_is_queued(
         "story",
         "exedore-max",
         "auto",
-        "queued",
+        "triage",
     )
     assert (
         queued["task"] == "Land or close Dependabot crunchtools/x#2: make CI green or close it with a reason"
@@ -574,7 +574,7 @@ def test_a_renovate_pr_is_recorded_on_first_sight_and_queued_at_a_day_old(
     run = sweeping(db, FakeForge(subjects={1: bump(1, day, author=RENOVATE)}))
     assert run["new"] == 1 and run["error"] is None
     queued = store.list_items(conn)[0]
-    assert (queued["lane"], queued["mode"], queued["state"]) == ("exedore-max", "auto", "queued")
+    assert (queued["lane"], queued["mode"], queued["state"]) == ("exedore-max", "auto", "triage")
     assert queued["task"] == "Land or close Renovate crunchtools/x#1: make CI green or close it with a reason"
 
 

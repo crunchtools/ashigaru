@@ -54,7 +54,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import intake, store, subjects
 from .forges import Found, IntakeItem, Search
-from .model import Kind, Lane, Mode
+from .model import Kind, Lane, Mode, State
 
 EVERY = 600.0
 """Seconds between runs; ASHIGARU_SWEEP_EVERY."""
@@ -261,6 +261,7 @@ def _stuck(
     bot = BOTS[item.author]
     fields = {
         "kind": Kind.STORY,
+        "state": State.TRIAGE,
         "subject_key": item.subject_key,
         "task": f"Land or close {bot} {item.subject_key}: make CI green or close it with a reason",
         "done_when": "PR merged-ready green or closed",

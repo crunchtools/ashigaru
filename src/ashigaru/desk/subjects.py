@@ -47,10 +47,11 @@ UPSERT = """
 """
 
 OPEN = "coalesce(i.wrap, '') != 'cleared' AND i.state NOT IN ('done', 'wontdo', 'abandoned')"
-PARKED = "i.seat IS NULL AND (i.mode = 'auto' OR i.state IN ('proposed', 'queued'))"
+PARKED = "i.seat IS NULL AND (i.mode = 'auto' OR i.state IN ('proposed', 'triage', 'queued'))"
 """Nobody holds the item: settling closes it, as nobody would. A manual one waiting for Scott counts;
-one he has started (assigned, working, blocked, review) is his, and is only marked landed."""
-UNHELD = (State.PROPOSED, State.QUEUED)
+one he has started (assigned, working, blocked, review) is his, and is only marked landed. One in
+triage is nobody's yet, so it settles too."""
+UNHELD = (State.PROPOSED, State.TRIAGE, State.QUEUED)
 CLOSED_HERE = """(
     SELECT e.actor || ' ' || e.source FROM events e
     WHERE e.item_id = i.id AND json_type(e.patch, '$.state') IS NOT NULL

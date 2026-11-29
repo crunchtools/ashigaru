@@ -607,14 +607,14 @@ def trusting(db: Path, conn: sqlite3.Connection, permissions: Permissions) -> An
 ISSUE_TASK = f"Triage {REPO}#190 (from github; read it at the ref)"
 
 
-def test_an_issue_from_a_writer_is_a_claimable_outcome(
+def test_an_issue_from_a_writer_is_a_claimable_outcome_once_triaged(
     trusting: TestClient, conn: sqlite3.Connection, permissions: Permissions
 ) -> None:
     deliver(trusting, "issues", payload("issues"))
     item = store.item_by_subject(conn, f"{REPO}#190") or {}
     assert (item["kind"], item["state"], item["lane"], item["mode"]) == (
         "outcome",
-        "queued",
+        "triage",
         "dolza-max",
         "auto",
     )
@@ -1349,7 +1349,7 @@ def test_an_edit_never_folds_an_item_someone_touched(trusting: TestClient, conn:
     with store.transaction(conn):
         store.update_item(conn, duplicate, {"note": "mine"}, "Josui Prime")
     deliver(trusting, "pull_request", seat_pr("edited", title=f"fix ({work})"), "d-2")
-    assert (store.get_item(conn, duplicate) or {})["state"] == "queued"
+    assert (store.get_item(conn, duplicate) or {})["state"] == "triage"
     assert (store.get_item(conn, work) or {})["pr"] is None
 
 

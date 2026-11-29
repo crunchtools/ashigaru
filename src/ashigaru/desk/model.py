@@ -40,6 +40,8 @@ def subject_key(ref: str | None) -> str | None:
 
 class State(StrEnum):
     PROPOSED = "proposed"
+    TRIAGE = "triage"
+    """Every new intake item: not work until triage sizes it and moves it to queued (ready)."""
     QUEUED = "queued"
     ASSIGNED = "assigned"
     WORKING = "working"
@@ -342,10 +344,12 @@ class Problem(BaseModel):
     detail: str
     code: str | None = Field(
         None,
-        description="What a 409 or 412 is, for a client that acts on it: stale-session (the seat session "
-        "has ended), busy or held (the seat holds an item, or Scott does), unseen (never reported), no-lane, "
-        "missing (the seat's lease ran out), derived (a seat's occupancy follows its items), not-ready (a "
-        "wrap before CC-DONE or mid-turn), version (412: the item moved since If-Match).",
+        description="What a 409, 410 or 412 is, for a client that acts on it: stale-session (the seat "
+        "session has ended), busy or held (the seat holds an item, or Scott does), unseen (never reported), "
+        "no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), "
+        "not-ready (a wrap before CC-DONE or mid-turn), unready (an assign or claim of an item still in "
+        "triage or proposed), retired (410: a route the Desk no longer serves), version (412: the item "
+        "moved since If-Match).",
     )
     session: str | None = Field(
         None,

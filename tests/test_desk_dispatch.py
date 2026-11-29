@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from conftest import Keys, up_seat
+from conftest import Keys, record, up_seat
 from fastapi import Request
 from fastapi.testclient import TestClient
 
@@ -21,7 +21,7 @@ JOSUI, MINE, OTHER, CI = "Josui Prime", "Exedore 1 - Max", "Exedore 2 - Max", "c
 
 
 def item(client: TestClient, keys: Keys, **fields: object) -> str:
-    return str(client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", **fields}).json()["id"])
+    return str(record(client, {"task": "t", **fields}).json()["id"])
 
 
 def seat(conn: sqlite3.Connection, name: str, **fields: object) -> None:
