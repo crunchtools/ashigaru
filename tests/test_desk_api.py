@@ -263,7 +263,8 @@ def test_a_session_the_desk_ended_cannot_rejoin(
 
 def test_the_migration_records_each_seats_current_session(tmp_path: Path) -> None:
     old = store.connect(tmp_path / "old.db")
-    for number, script in enumerate(store.MIGRATIONS[:-1], start=1):
+    sessions = next(n for n, script in enumerate(store.MIGRATIONS) if "TABLE seat_sessions" in script)
+    for number, script in enumerate(store.MIGRATIONS[:sessions], start=1):
         for statement in filter(str.strip, script.split(";")):
             old.execute(statement)
         old.execute("INSERT INTO schema_version (version, applied_at) VALUES (?, 'x')", (number,))

@@ -1162,6 +1162,18 @@
             ],
             "title": "Closed At"
           },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seat cost booked to it while a seat held it.",
+            "title": "Cost Usd"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -1388,6 +1400,18 @@
             ],
             "description": "Owner seat; the only seat identity that may write it.",
             "title": "Seat"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Points, set at triage (XS=1, S=2-3, M=5, L=8, XL=13+).",
+            "title": "Size"
           },
           "state": {
             "$ref": "#/components/schemas/State"
@@ -1711,6 +1735,19 @@
             ],
             "title": "Seat"
           },
+          "size": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Points, set at triage.",
+            "title": "Size"
+          },
           "state": {
             "anyOf": [
               {
@@ -2000,6 +2037,19 @@
               }
             ],
             "title": "Seat"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Points, set at triage.",
+            "title": "Size"
           },
           "state": {
             "anyOf": [
@@ -2763,6 +2813,18 @@
             ],
             "title": "Closed At"
           },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seat cost booked to it while a seat held it.",
+            "title": "Cost Usd"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -2989,6 +3051,18 @@
             ],
             "description": "Owner seat; the only seat identity that may write it.",
             "title": "Seat"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Points, set at triage (XS=1, S=2-3, M=5, L=8, XL=13+).",
+            "title": "Size"
           },
           "state": {
             "$ref": "#/components/schemas/State"

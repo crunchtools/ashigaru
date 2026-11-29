@@ -327,6 +327,36 @@ MIGRATIONS: tuple[str, ...] = (
     INSERT INTO seat_sessions (seat, session_id, epoch, started_at)
         SELECT name, session_id, epoch, updated_at FROM seats WHERE session_id IS NOT NULL AND epoch > 0;
     """,
+    # 6.2.0, additive only, so a 6.1 Desk still runs on it. Every subject an item owns, one item per
+    # subject: backfilled from `pr` first (the story a PR carried; the oldest item when two name one),
+    # then each item's own subject_key. An item's size in points (set at triage) and the seat cost
+    # booked to it. Each push a seat reports for the item it holds: the evidence a DONE needs.
+    """
+    CREATE TABLE item_subjects (
+        subject_key TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        linked_at TEXT NOT NULL,
+        linked_by TEXT NOT NULL
+    );
+    CREATE INDEX item_subjects_item ON item_subjects(item_id);
+    INSERT OR IGNORE INTO item_subjects (subject_key, item_id, linked_at, linked_by)
+        SELECT pr, id, updated_at, 'migration' FROM items WHERE pr IS NOT NULL ORDER BY created_at, id;
+    INSERT OR IGNORE INTO item_subjects (subject_key, item_id, linked_at, linked_by)
+        SELECT subject_key, id, created_at, 'migration' FROM items WHERE subject_key IS NOT NULL
+        ORDER BY created_at, id;
+    ALTER TABLE items ADD COLUMN size INTEGER;
+    ALTER TABLE items ADD COLUMN cost_usd REAL;
+    CREATE TABLE push_evidence (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id TEXT NOT NULL,
+        seat TEXT NOT NULL,
+        epoch INTEGER NOT NULL,
+        sha TEXT NOT NULL,
+        result TEXT NOT NULL,
+        at TEXT NOT NULL
+    );
+    CREATE INDEX push_evidence_item ON push_evidence(item_id, sha);
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {
@@ -335,7 +365,7 @@ ITEM_DEFAULTS: dict[str, Any] = {
     "result": None, "next": None, "learned": None, "note": None, "blocked_reason": None, "memorized": False,
     "verified_by": None, "priority": 0, "wrap": None, "filed_by": None, "filed_under": None,
     "assigned_at": None, "queued_at": None, "closed_at": None, "cleared_at": None, "expires_at": None,
-    "extra": {}, "pr": None, "landed_at": None, "epoch": None,
+    "extra": {}, "pr": None, "landed_at": None, "epoch": None, "size": None, "cost_usd": None,
 }  # fmt: skip
 """Every column but the four insert_item always sets: id, state, created_at, updated_at."""
 
@@ -344,12 +374,12 @@ INSERT_ITEM = """
         id, kind, parent, subject_key, task, done_when, ref, repo, lane, seat, mode, state, after,
         check_after, result, next, learned, note, blocked_reason, memorized, verified_by, priority, wrap,
         filed_by, filed_under, created_at, updated_at, assigned_at, queued_at, closed_at, cleared_at,
-        expires_at, extra, pr, landed_at, epoch
+        expires_at, extra, pr, landed_at, epoch, size, cost_usd
     ) VALUES (
         :id, :kind, :parent, :subject_key, :task, :done_when, :ref, :repo, :lane, :seat, :mode, :state,
         :after, :check_after, :result, :next, :learned, :note, :blocked_reason, :memorized, :verified_by,
         :priority, :wrap, :filed_by, :filed_under, :created_at, :updated_at, :assigned_at, :queued_at,
-        :closed_at, :cleared_at, :expires_at, :extra, :pr, :landed_at, :epoch
+        :closed_at, :cleared_at, :expires_at, :extra, :pr, :landed_at, :epoch, :size, :cost_usd
     )
 """
 
@@ -362,9 +392,19 @@ UPDATE_ITEM = """
         priority = :priority, wrap = :wrap, filed_by = :filed_by, filed_under = :filed_under,
         created_at = :created_at, updated_at = :updated_at, assigned_at = :assigned_at,
         queued_at = :queued_at, closed_at = :closed_at, cleared_at = :cleared_at,
-        expires_at = :expires_at, extra = :extra, pr = :pr, landed_at = :landed_at, epoch = :epoch
+        expires_at = :expires_at, extra = :extra, pr = :pr, landed_at = :landed_at, epoch = :epoch,
+        size = :size, cost_usd = :cost_usd
     WHERE id = :id
 """
+
+LINK = """
+    INSERT INTO item_subjects (subject_key, item_id, linked_at, linked_by) VALUES (:key, :item, :at, :by)
+    ON CONFLICT (subject_key) DO UPDATE SET
+        item_id = excluded.item_id, linked_at = excluded.linked_at, linked_by = excluded.linked_by
+    WHERE :move AND item_subjects.item_id != excluded.item_id
+"""
+"""Link a subject to an item. An item's own subject_key never takes a subject another item owns; a
+`pr` someone sets, or a link intake makes, moves it."""
 
 VERSION = "(SELECT coalesce(max(seq), 0) FROM events WHERE item_id = items.id) AS version"
 """An item's version: its newest event's seq, which moves with every write to the row."""
@@ -605,6 +645,34 @@ def _record(conn: sqlite3.Connection, item_id: str, actor: str, source: str, pat
     )
 
 
+def link_subject(conn: sqlite3.Connection, key: str, item_id: str, actor: str, move: bool = True) -> None:
+    """The subject belongs to the item (LINK); the caller holds the transaction."""
+    conn.execute(LINK, {"key": key, "item": item_id, "at": now(), "by": actor, "move": move})
+
+
+def linked_item(conn: sqlite3.Connection, key: str) -> str | None:
+    """The id of the item that owns the subject, by the link table."""
+    row = conn.execute("SELECT item_id FROM item_subjects WHERE subject_key = ?", (key,)).fetchone()
+    return str(row[0]) if row else None
+
+
+def subjects_of(conn: sqlite3.Connection, item_id: str) -> list[str]:
+    """Every subject the item owns, in the order they were linked."""
+    rows = conn.execute(
+        "SELECT subject_key FROM item_subjects WHERE item_id = ? ORDER BY linked_at, subject_key", (item_id,)
+    )
+    return [str(row[0]) for row in rows]
+
+
+def _link(conn: sqlite3.Connection, item_id: str, fields: dict[str, Any], actor: str) -> None:
+    """Keep the link table with the columns a write sets: its own subject_key, unless another item
+    owns it, and the `pr` it names, which moves to it."""
+    if fields.get("subject_key"):
+        link_subject(conn, fields["subject_key"], item_id, actor, move=False)
+    if fields.get("pr"):
+        link_subject(conn, fields["pr"], item_id, actor)
+
+
 def _taken(conn: sqlite3.Connection, fields: dict[str, Any]) -> str | None:
     """Which item already holds the new item's id or subject_key, said so a client can find it."""
     if get_item(conn, fields["id"]) is not None:
@@ -661,6 +729,7 @@ def insert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str, so
     except sqlite3.IntegrityError as error:
         raise Conflict(_taken(conn, fields) or str(error)) from error
     _record(conn, fields["id"], actor, source, fields)
+    _link(conn, fields["id"], fields, actor)
     occupy(conn, fields.get("seat"), at)
     return str(fields["id"])
 
@@ -685,6 +754,7 @@ def update_item(
     except sqlite3.IntegrityError as error:
         raise Conflict(str(error)) from error
     _record(conn, item_id, actor, source, patch)
+    _link(conn, item_id, patch, actor)
     for seat in dict.fromkeys((current["seat"], after["seat"]) if set(patch) & OCCUPANCY_FIELDS else ()):
         occupy(conn, seat, at)
 

@@ -156,6 +156,8 @@ class Item(BaseModel):
     epoch: int | None = Field(
         None, description="The epoch of the seat session that took it; null before 5.0."
     )
+    size: int | None = Field(None, description="Points, set at triage (XS=1, S=2-3, M=5, L=8, XL=13+).")
+    cost_usd: float | None = Field(None, description="Seat cost booked to it while a seat held it.")
     version: int = Field(
         0, description="Its last event's seq. Sent back as If-Match, a write answers 412 once the item moved."
     )
@@ -196,6 +198,7 @@ class _Fields(BaseModel):
     wrap: Wrap | None = None
     filed_by: str | None = None
     pr: str | None = None
+    size: int | None = Field(None, ge=0, description="Points, set at triage.")
     outcome: str | None = Field(
         default=None,
         description="The outcome it serves: an outcome's id, RT#N or an issue (recorded as an outcome if "

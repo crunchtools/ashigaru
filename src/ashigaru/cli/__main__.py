@@ -158,6 +158,7 @@ def _item_commands(
     create.add_argument("--after", action="append", help="an item this one waits on (repeatable)")
     _fields(create, FIELDS)
     create.add_argument("--priority", type=int)
+    create.add_argument("--size", type=int, help="points, set at triage")
 
     update = sub.add_parser("update", parents=[common], help="set an item's fields; --clear nulls one")
     update.add_argument("item")
@@ -166,6 +167,7 @@ def _item_commands(
     update.add_argument("--clear", action="append", default=[], choices=CLEARABLE, metavar="FIELD")
     _fields(update, FIELDS + UPDATE_ONLY)
     update.add_argument("--priority", type=int)
+    update.add_argument("--size", type=int, help="points, set at triage")
 
     mark = sub.add_parser("mark", parents=[common], help="a named watermark, e.g. sweep; --set to move it")
     mark.add_argument("name")
