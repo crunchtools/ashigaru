@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The seat brief, in the Desk and in the skill's hand-brief template, is rewritten for the
+  rebooted pipeline. Seats never file or touch issues or tickets: what they notice goes to Josui
+  Prime as a `Findings:` line, which replaces `Filed:`. Work stays inside the brief, and work
+  bigger than its size is reported `BLOCKED ... bigger than sized` and goes back to triage. PR titles
+  end with `(aN)`. Commits and pushes go only through the sdlc hooks, and code is done only as a PR
+  whose head passed the push hook. Gatehouse findings are fixed or answered "Not a bug", never
+  deferred. The brief shows the item's size in points when triage has set one.
+
 ## [6.1.0] - 2026-11-29
 
 ### Added

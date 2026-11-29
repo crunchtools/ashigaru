@@ -312,8 +312,8 @@ class WrapUp(BaseModel):
 
 
 class Report(BaseModel):
-    """DONE / BLOCKED / WORKING / CC-DONE, with the Learned: line. The Filed: line has no field here:
-    a child exists only once POST /v1/items/{id}/file records it."""
+    """DONE / BLOCKED / WORKING / CC-DONE, with the Learned: line. The Findings: line has no field
+    here: Prime keeps it with the report text, and it never becomes an issue."""
 
     model_config = ConfigDict(extra="forbid")
 

@@ -3062,7 +3062,7 @@
       },
       "Report": {
         "additionalProperties": false,
-        "description": "DONE / BLOCKED / WORKING / CC-DONE, with the Learned: line. The Filed: line has no field here:\na child exists only once POST /v1/items/{id}/file records it.",
+        "description": "DONE / BLOCKED / WORKING / CC-DONE, with the Learned: line. The Findings: line has no field\nhere: Prime keeps it with the report text, and it never becomes an issue.",
         "properties": {
           "learned": {
             "anyOf": [

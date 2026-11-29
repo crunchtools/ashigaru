@@ -384,22 +384,36 @@ def unclaim(conn: sqlite3.Connection, item_id: str, seat: str) -> None:
         store.update_item(conn, item_id, {"seat": None, "state": State.QUEUED}, seat)
 
 
-BRIEF_FIELDS = (("done_when", "Done when"), ("ref", "Ref"), ("repo", "Repo"), ("note", "Note"))
+BRIEF_FIELDS = (
+    ("size", "Size (points)"),
+    ("done_when", "Done when"),
+    ("ref", "Ref"),
+    ("repo", "Repo"),
+    ("note", "Note"),
+)
 """The item's fields a brief carries after its task, each only when set."""
 
 
 BRIEF_LIMITS = """\
+Scope: only what this brief says. Anything else you notice is a finding, not work: don't fix it, \
+don't start it, don't file it. If the work is bigger than the brief or its size, stop and report \
+"BLOCKED {id}: bigger than sized" with what you found; Prime sends it back to triage.
+Never file an issue or a ticket in any tracker, and never comment on or label one; findings go to Josui Prime.
 Don't merge, tag, release or deploy; Josui Prime does that. Don't message other seats.
-Branch as `fix/{id}-<short-slug>` (feat/, docs/, chore/, refactor/ or test/ as fits) and end each PR \
-body with the line `Ashigaru-Item: {id}`: that line always links the PR to {id}, the branch not always.
+Branch as `fix/{id}-<short-slug>` (feat/, docs/, chore/, refactor/ or test/ as fits). End every PR \
+title with ` ({id})` and every PR body with the line `Ashigaru-Item: {id}`.
+Commit and push only through the sdlc hooks; never skip them (no --no-verify, no plain push around \
+them). A failing hook is part of the work: fix it, or report BLOCKED. Done means a PR titled ({id}) \
+whose head passed the push hook.
 Fan out with Sonnet subagents (Agent tool, model sonnet) wherever the work splits; you stay the integrator.
-Report with `ashigaru report {id} <verb>`, and SendMessage to Josui Prime "DONE {id}: <result, links>" \
-or "BLOCKED {id}: <what you need>", then "Filed: <urls or none>"; end with "Learned: <gotcha>" \
-or "Learned: none". If you stop partway, report what is finished and what is left.
+Report with `ashigaru report {id} <verb>`, and SendMessage to Josui Prime "DONE {id}: <result, PR link>" \
+or "BLOCKED {id}: <what you need>", then "Findings: <one line per symptom: what broke, where, the \
+evidence>" or "Findings: none", then "Learned: <gotcha>" or "Learned: none". If you stop partway, \
+report what is finished and what is left.
 When Prime asks, run /cc seat and reply CC-DONE {id}.
-Gatehouse: answer each finding with a reply whose first line is "Fixed in <sha>", \
-"Not a bug: <20+ chars>" or "Deferred: <open issue URL>"; anything else leaves triage red, \
-and a reply posted just before a push waits for the next retriage."""
+Gatehouse: answer each finding with a reply whose first line is "Fixed in <sha>" or \
+"Not a bug: <20+ chars>"; one you can't fix in scope is a BLOCKED to Prime, never a deferral. Anything \
+else leaves triage red, and a reply posted just before a push waits for the next retriage."""
 """The standing limits every brief ends with, as Josui Prime's hand briefs do; {id} is the item's id."""
 
 

@@ -90,10 +90,10 @@ free (`ashigaru assign a7 --seat "Dolza 1 - Max"`), never the reverse.
 - `subject_key` is the Desk's dedup key: `owner/repo#N` for a GitHub issue or
   PR, `RT#N` for an RT ticket. The Desk normalises a URL to that form. A second
   item with the same key is refused, and the CLI prints the item holding it.
-- **Every filed issue is assigned or queued.** When Prime files an issue, or a
-  report carries `Filed: <urls>`, `create` an item for each one unless it is
-  assigned on the spot (a taken key means it is already recorded), then start
-  the loop.
+- **Seats never file.** A seat on Prime's work reports what it noticed as a
+  `Findings:` line, never as a GitHub issue or RT ticket. Prime keeps findings
+  with the report and never turns one into an issue; only Scott promotes a
+  finding to work. A seat Scott is driving files when he tells it to.
 
 ## `usage`
 
@@ -185,7 +185,7 @@ only marks it landed. A seat records its PR with
    say /ashigaru auto a7 to wrap up".
 2. **auto** items, in order of preference:
    - A **DONE / BLOCKED** message arrived: record it with `report`. DONE moves
-     the item to `review`. `create` each `Filed:` URL. On DONE, verify the
+     the item to `review`, and the `Findings:` lines stay in its text. On DONE, verify the
      claim (open the PR, run the check named in "done when"). Once its CI is
      green, merge it and `wrap` the item.
    - NEXT says `overdue since HH:MM` (past `check_after` with no word): read
@@ -312,16 +312,18 @@ item's learnings memorized. A Learned of `none` records nothing.
 
    ```
    [a7] <objective in one sentence>
-   Context: <what is known, what was ruled out, links/paths/ticket>
-   Scope: <repo; files or areas in bounds>. Branch `fix/a7-<short-slug>` (or feat/, docs/, chore/, refactor/, test/) and end the PR body with `Ashigaru-Item: a7`. One PR per repo; one commit per step. Out of bounds: <what not to touch>.
-   Use: <tools, hosts, skills that fit>. Don't: <deploy / merge / message others / restart X> unless stated.
-   Use: Fan out with Sonnet subagents (Agent tool, model sonnet) wherever the work splits; you stay the integrator: judgment, edits and final verification are yours.
-   Done when: <the observable result, e.g. "PR open with CI green", "root cause named with evidence">.
-   Report: SendMessage to Josui Prime (the name ListAgents shows) — "DONE a7: <result, links>" or "BLOCKED a7: <what you need>", then "Filed: <urls of issues you opened, or none>".
+   Size: <points from triage>. Context: <what is known, what was ruled out, links/paths/ticket>
+   Scope: <repo; files or areas in bounds>. Out of bounds: <what not to touch>. Only what this brief says: anything else you notice is a finding, not work. Bigger than the brief or its size: stop and report "BLOCKED a7: bigger than sized"; Prime sends it back to triage.
+   Never file a GitHub issue or an RT ticket, and never comment on or label one. Don't merge, tag, release, deploy or message other seats.
+   Branch `fix/a7-<short-slug>` (or feat/, docs/, chore/, refactor/, test/). End every PR title with ` (a7)` and the PR body with `Ashigaru-Item: a7`. One PR per repo; one commit per step.
+   Commit and push only through the sdlc hooks; never skip them. A failing hook is part of the work: fix it or report BLOCKED.
+   Use: <tools, hosts, skills that fit>. Fan out with Sonnet subagents (Agent tool, model sonnet) wherever the work splits; you stay the integrator: judgment, edits and final verification are yours.
+   Done when: <the observable result>. Code work is done only as a PR titled (a7) whose head passed the push hook.
+   Report: SendMessage to Josui Prime (the name ListAgents shows) — "DONE a7: <result, PR link>" or "BLOCKED a7: <what you need>", then "Findings: <one line per symptom: what broke, where, the evidence>" or "Findings: none".
    End the report with "Learned: <what you hit that the next person would not expect — a gotcha, a wrong assumption, a missing check>" or "Learned: none".
    If you stop partway, report what is finished and what is left.
    When Prime asks, run /cc seat and reply CC-DONE a7.
-   Gatehouse: answer each finding with a reply whose first line is "Fixed in <sha>", "Not a bug: <20+ chars>" or "Deferred: <open issue URL>"; anything else leaves triage red, and a reply posted just before a push waits for the next retriage.
+   Gatehouse: answer each finding with a reply whose first line is "Fixed in <sha>" or "Not a bug: <20+ chars>"; one you can't fix in scope is a BLOCKED to Prime, never a deferral. Anything else leaves triage red, and a reply posted just before a push waits for the next retriage.
    ```
 5. Set `check_after`: `ashigaru update a7 --check-after 2026-11-18T15:00Z`,
    about 30 minutes out for a small task, two hours for a large one. Start the

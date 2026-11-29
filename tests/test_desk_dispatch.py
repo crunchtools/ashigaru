@@ -546,27 +546,32 @@ def test_brief_carries_each_field_that_is_set_after_the_task() -> None:
     work = {"id": "7", "lane": "exedore-max", "task": "Do it"}
     limits = dispatch.BRIEF_LIMITS.format(id="7")
     plain = dispatch.brief(work)
-    assert "Done when" not in plain and "Ref:" not in plain and "Repo:" not in plain and "Note:" not in plain
+    assert "Size" not in plain and "Done when" not in plain and "Ref:" not in plain
+    assert "Repo:" not in plain and "Note:" not in plain
     assert plain.endswith(f"Do it\n\n{limits}")
     some = dispatch.brief({**work, "repo": "crunchtools/x", "ref": "", "note": None})
     assert some.endswith(f"Do it\n\nRepo: crunchtools/x\n\n{limits}")
-    full = dispatch.brief({**work, "note": "n", "repo": "r", "ref": "f", "done_when": "d"})
-    said = "Done when: d\nRef: f\nRepo: r\nNote: n\n"
+    full = dispatch.brief({**work, "note": "n", "repo": "r", "ref": "f", "done_when": "d", "size": 3})
+    said = "Size (points): 3\nDone when: d\nRef: f\nRepo: r\nNote: n\n"
     assert full.endswith(f"Do it\n\n{said}\n{limits}")
 
 
 def test_brief_ends_with_the_limits_a_hand_brief_carries() -> None:
     text = dispatch.brief({"id": "a7", "lane": "exedore-max", "task": "Do it"})
+    assert "Scope: only what this brief says." in text and '"BLOCKED a7: bigger than sized"' in text
+    assert "Never file an issue or a ticket in any tracker" in text
     assert "Don't merge, tag, release or deploy; Josui Prime does that." in text
     assert "Don't message other seats." in text
-    assert "Branch as `fix/a7-<short-slug>`" in text and "`Ashigaru-Item: a7`" in text
+    assert "Branch as `fix/a7-<short-slug>`" in text and "` (a7)`" in text and "`Ashigaru-Item: a7`" in text
+    assert "never skip them" in text and "passed the push hook" in text
     assert "Sonnet subagents" in text
     assert "Report with `ashigaru report a7 <verb>`" in text
-    assert '"DONE a7: <result, links>"' in text and '"BLOCKED a7: <what you need>"' in text
-    assert '"Filed: <urls or none>"' in text and '"Learned: none"' in text
+    assert '"DONE a7: <result, PR link>"' in text and '"BLOCKED a7: <what you need>"' in text
+    assert '"Findings: none"' in text and '"Learned: none"' in text and "Filed" not in text
     assert "If you stop partway" in text
     assert "run /cc seat and reply CC-DONE a7." in text
-    assert '"Fixed in <sha>", "Not a bug: <20+ chars>" or "Deferred: <open issue URL>"' in text
+    assert '"Fixed in <sha>"' in text and '"Not a bug: <20+ chars>"' in text and "never a deferral" in text
+    assert "Deferred" not in text
     assert "{id}" not in text
 
 
