@@ -22,7 +22,7 @@ from typing import Any
 import httpx
 import pytest
 import uvicorn
-from conftest import Keys, RequiredChecks, up_seat
+from conftest import Keys, RequiredChecks, prove, up_seat
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import mcp as mcp_package
@@ -184,6 +184,7 @@ def arrange(conn: sqlite3.Connection, tool: str, item_id: str) -> None:
         store.insert_item(conn, {"id": item_id, "task": "t", "lane": "exedore-max", "state": "queued"}, JOSUI)
     else:
         store.insert_item(conn, {"id": item_id, "task": "t", "seat": SEAT, "state": "working"}, JOSUI)
+        prove(conn, item_id)
     for seat in (SEAT, OTHER):
         up_seat(conn, seat, lane="exedore-max")
         with store.transaction(conn):

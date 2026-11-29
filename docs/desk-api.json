@@ -2691,7 +2691,7 @@
                 "type": "null"
               }
             ],
-            "description": "What a 409, 410 or 412 is, for a client that acts on it: stale-session (the seat session has ended), busy or held (the seat holds an item, or Scott does), unseen (never reported), no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), not-ready (a wrap before CC-DONE or mid-turn), unready (an assign or claim of an item still in triage or proposed), retired (410: a route the Desk no longer serves), version (412: the item moved since If-Match).",
+            "description": "What a 409, 410 or 412 is, for a client that acts on it: stale-session (the seat session has ended), busy or held (the seat holds an item, or Scott does), unseen (never reported), no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), not-ready (a wrap before CC-DONE or mid-turn), unproven (a seat's DONE with no passing push for its PR's head), not-holder (a push for an item the seat does not hold), unready (an assign or claim of an item still in triage or proposed), retired (410: a route the Desk no longer serves), version (412: the item moved since If-Match).",
             "title": "Code"
           },
           "detail": {
@@ -2716,6 +2716,79 @@
         ],
         "title": "Problem",
         "type": "object"
+      },
+      "PushEvidence": {
+        "description": "One push a seat reported, at the epoch of the session that holds the item.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/PushResult"
+          },
+          "seat": {
+            "title": "Seat",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "item_id",
+          "seat",
+          "epoch",
+          "sha",
+          "result",
+          "at"
+        ],
+        "title": "PushEvidence",
+        "type": "object"
+      },
+      "PushReport": {
+        "additionalProperties": false,
+        "description": "POST /v1/items/{id}/pushes: what the seat's push hook says of one push for the item it holds.",
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/PushResult",
+            "description": "pass when the sdlc push hook passed at that commit."
+          },
+          "sha": {
+            "description": "The full commit pushed.",
+            "pattern": "^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$",
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "result"
+        ],
+        "title": "PushReport",
+        "type": "object"
+      },
+      "PushResult": {
+        "enum": [
+          "pass",
+          "fail"
+        ],
+        "title": "PushResult",
+        "type": "string"
       },
       "Queue": {
         "description": "`ashigaru queue`: queued items with what each waits on, then agent-filed proposed children.",
@@ -6603,9 +6676,161 @@
         ]
       }
     },
+    "/v1/items/{item_id}/pushes": {
+      "post": {
+        "description": "A seat's push hook: record one push for the item the seat holds, the evidence a DONE needs.\nSeats only (403 otherwise). 409 not-holder unless the seat holds the item, open; 409\nstale-session from a session the Desk ended, or one other than the session that took the item.",
+        "operationId": "report_push_v1_items__item_id__pushes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The item's `version` the write was decided on.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The item's `version` the write was decided on.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "The seat session's epoch, from a 5.0 seat.",
+            "in": "header",
+            "name": "X-Ashigaru-Epoch",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The seat session's epoch, from a 5.0 seat.",
+              "title": "X-Ashigaru-Epoch"
+            }
+          },
+          {
+            "description": "The seat's Claude Code session id, from its hooks and its CLI.",
+            "in": "header",
+            "name": "X-Ashigaru-Session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The seat's Claude Code session id, from its hooks and its CLI.",
+              "title": "X-Ashigaru-Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushEvidence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing, unknown or revoked API key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's role, or its seat, may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such item, seat, identity or key."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Report Push",
+        "tags": [
+          "items"
+        ]
+      }
+    },
     "/v1/items/{item_id}/report": {
       "post": {
-        "description": "The report contract. DONE moves to review (Josui verifies), BLOCKED to blocked, WORKING to\nworking; CC-DONE marks the learnings memorized. Learned: none is not recorded.",
+        "description": "The report contract. A seat's DONE moves to review (Josui verifies) only on evidence: the item's\nPR head has a passing push from the seat holding it, in the session that took it (`POST\n.../pushes`); else 409 unproven, saying why, and the item stays as it was (working). BLOCKED moves\nto blocked, WORKING to working; CC-DONE marks the learnings memorized. Learned: none is not\nrecorded.",
         "operationId": "report_v1_items__item_id__report_post",
         "parameters": [
           {

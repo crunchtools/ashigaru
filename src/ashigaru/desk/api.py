@@ -52,6 +52,8 @@ from .model import (
     NextWait,
     OutcomeRow,
     Problem,
+    PushEvidence,
+    PushReport,
     Queue,
     Report,
     Role,
@@ -261,10 +263,15 @@ def _patch_item(
     conn: sqlite3.Connection, item_id: str, fields: dict[str, Any], who: auth.Caller, checked: Guard
 ) -> Item:
     """One write to an item. A move to another seat takes that seat's current session (`epoch`); the
-    store refuses a seat that holds another open item (409 busy)."""
+    store refuses a seat that holds another open item (409 busy). A seat's move to review, by a DONE
+    report or a patch, needs its evidence (`dispatch.unproven`): else 409 unproven, saying why, and
+    nothing is written. An admin's move is Josui's override, kept in the item's events."""
     with store.transaction(conn):
         item = writable_item(conn, item_id, who, checked)
         seat_may(who, fields)
+        reviewing = fields.get("state") == State.REVIEW and item["state"] != State.REVIEW
+        if reviewing and not who.admin and (why := dispatch.unproven(conn, item)):
+            raise ProblemError(status.HTTP_409_CONFLICT, why, "unproven")
         try:
             fields = with_outcome(conn, fields, who.name)
             if fields.get("parent") == item_id:
@@ -365,9 +372,35 @@ def patch_item(conn: Conn, who: Who, item_id: str, body: ItemPatch, checked: Gua
 
 @router.post("/v1/items/{item_id}/report", tags=["items"], responses=errors(401, 403, 404, 409, 412))
 def report(conn: Conn, who: Who, item_id: str, body: Report, checked: Guarded = UNGUARDED) -> Item:
-    """The report contract. DONE moves to review (Josui verifies), BLOCKED to blocked, WORKING to
-    working; CC-DONE marks the learnings memorized. Learned: none is not recorded."""
+    """The report contract. A seat's DONE moves to review (Josui verifies) only on evidence: the item's
+    PR head has a passing push from the seat holding it, in the session that took it (`POST
+    .../pushes`); else 409 unproven, saying why, and the item stays as it was (working). BLOCKED moves
+    to blocked, WORKING to working; CC-DONE marks the learnings memorized. Learned: none is not
+    recorded."""
     return _patch_item(conn, item_id, report_fields(body), who, checked)
+
+
+@router.post(
+    "/v1/items/{item_id}/pushes",
+    tags=["items"],
+    status_code=status.HTTP_201_CREATED,
+    responses=errors(401, 403, 404, 409),
+)
+def report_push(
+    conn: Conn, who: Who, item_id: str, body: PushReport, checked: Guarded = UNGUARDED
+) -> PushEvidence:
+    """A seat's push hook: record one push for the item the seat holds, the evidence a DONE needs.
+    Seats only (403 otherwise). 409 not-holder unless the seat holds the item, open; 409
+    stale-session from a session the Desk ended, or one other than the session that took the item."""
+    if who.role != Role.SEAT:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only the seat holding the item reports its pushes")
+    try:
+        row = dispatch.record_push(conn, item_id, who.name, body.model_dump(), _own(who, who.name, checked))
+    except KeyError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item") from error
+    except store.Conflict as error:
+        raise _conflict(error) from error
+    return PushEvidence.model_validate(row)
 
 
 @router.post(

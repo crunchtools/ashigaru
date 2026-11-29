@@ -340,6 +340,78 @@ def claim(
         _take(conn, item, row, seat, "claim")
 
 
+RECORD_PUSH = """
+    INSERT INTO push_evidence (item_id, seat, epoch, sha, result, at)
+    VALUES (:item_id, :seat, :epoch, :sha, :result, :at)
+"""
+LAST_PUSH = """
+    SELECT result FROM push_evidence
+    WHERE item_id = :item_id AND seat = :seat AND epoch = coalesce(:epoch, 0) AND sha = :sha
+    ORDER BY seq DESC LIMIT 1
+"""
+"""The holding seat's last word on a commit, in the session that took the item: a later fail undoes a pass."""
+
+
+def record_push(
+    conn: sqlite3.Connection, item_id: str, seat: str, push: dict[str, Any], own: Own | None = None
+) -> dict[str, Any]:
+    """Record a push (sha, result) the seat's hook reports, as evidence for its item. Refused
+    (Conflict) unless the seat holds the item, open, in its current session, which took the item:
+    `fence` for a session the Desk ended (stale-session), not-holder for anything else. Returns the
+    row."""
+    with store.transaction(conn):
+        item = store.get_item(conn, item_id)
+        if item is None:
+            raise KeyError(item_id)
+        current = store.get_seat(conn, seat)
+        fence(current, seat, own)
+        if item["seat"] != seat or item["state"] in CLOSED or item["wrap"] == Wrap.CLEARED:
+            raise store.Conflict(
+                f"{item_id} is not held by {seat}: a push is evidence only for its holder", "not-holder"
+            )
+        epoch = (current or {}).get("epoch", 0)
+        if (item["epoch"] or 0) != epoch:
+            raise store.Conflict(
+                f"{item_id} was taken in session {item['epoch']}, not this one ({epoch})", "stale-session"
+            )
+        row = {
+            "item_id": item_id,
+            "seat": seat,
+            "epoch": epoch,
+            "sha": push["sha"].lower(),
+            "result": push["result"],
+            "at": store.now(),
+        }
+        seq = conn.execute(RECORD_PUSH, row).lastrowid
+        return {"seq": seq, **row}
+
+
+def unproven(conn: sqlite3.Connection, item: dict[str, Any]) -> str | None:
+    """Why the item may not move to review yet, or None when its evidence holds: its PR's head, as the
+    forge last reported it, has a passing push from the seat holding it, in the session that took it.
+    This is the one place review reads its evidence, the seam where CI's `check` run will replace the
+    seat's own row."""
+    if not item["seat"]:
+        return f"{item['id']} has no seat: review needs a push from the seat that holds it"
+    if not item["pr"]:
+        return (
+            f"{item['id']} has no PR: DONE needs a PR titled ({item['id']}) whose head passed the push hook"
+        )
+    head = (subjects.get(conn, item["pr"]) or {}).get("head_sha")
+    if not head:
+        return f"the Desk has not seen {item['pr']}'s head yet: push again, then report DONE"
+    found = conn.execute(
+        LAST_PUSH, {"item_id": item["id"], "seat": item["seat"], "epoch": item["epoch"], "sha": head.lower()}
+    ).fetchone()
+    if found is None or found[0] != "pass":
+        said = "failed" if found else "has no passing push"
+        return (
+            f"{item['pr']} head {head[:12]} {said} from {item['seat']} in this session: push through the "
+            "sdlc hook, then report DONE"
+        )
+    return None
+
+
 def autodispatch(conn: sqlite3.Connection) -> bool:
     """The AUTODISPATCH switch: on hands queued auto items to free seats; anything else, nothing."""
     mark = store.get_mark(conn, AUTODISPATCH)

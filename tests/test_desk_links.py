@@ -1,8 +1,9 @@
 """6.2.0's schema: the subject link table, size and cost, push evidence; and the 6.1 Desk still runs on it."""
 
 import sqlite3
-from http.client import FORBIDDEN, GONE
+from http.client import CONFLICT, CREATED, FORBIDDEN, GONE, OK, UNPROCESSABLE_ENTITY
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import Keys, up_seat
@@ -158,3 +159,129 @@ def test_an_item_in_triage_settles_when_its_subject_closes(
     with store.transaction(conn):
         assert subjects.settle(conn, "o/r#5") == [work]
     assert (store.get_item(conn, work) or {})["state"] == "done"
+
+
+OTHER = "Exedore 2 - Max"
+HEAD = "c" * 40
+
+
+def session(client: TestClient, keys: Keys, name: str, session_id: str = "s1") -> dict[str, str]:
+    """Start a session on the seat; the headers its later requests send."""
+    body = {"session_id": session_id, "source": "startup"}
+    epoch = client.post(f"/v1/seats/{name}/session", headers=keys[name], json=body).json()["epoch"]
+    return {**keys[name], "X-Ashigaru-Epoch": str(epoch)}
+
+
+def held(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, seat: str = SEAT
+) -> tuple[str, dict[str, str]]:
+    """A queued item assigned to a live seat in its session, working, with its PR seen at HEAD."""
+    up_seat(conn, seat, lane=LANE)
+    own = session(client, keys, seat)
+    with store.transaction(conn):
+        work = store.insert_item(conn, {"task": "t", "lane": LANE, "pr": "o/r#7"}, "test")
+    dispatch.assign(conn, work, {"seat": seat}, "Josui Prime")
+    with store.transaction(conn):
+        store.update_item(conn, work, {"state": "working"}, seat)
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, source, seen_at)"
+        " VALUES ('o/r#7', 'o/r', 'story', 'open', ?, 'webhook', 'x')",
+        (HEAD,),
+    )
+    return work, own
+
+
+def push(
+    client: TestClient, work: str, headers: dict[str, str], sha: str = HEAD, result: str = "pass"
+) -> Any:
+    return client.post(f"/v1/items/{work}/pushes", headers=headers, json={"sha": sha, "result": result})
+
+
+def done(client: TestClient, work: str, headers: dict[str, str]) -> Any:
+    return client.post(f"/v1/items/{work}/report", headers=headers, json={"verb": "DONE", "text": "PR"})
+
+
+def test_a_seat_records_a_push_only_for_the_item_it_holds(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work, own = held(client, keys, conn)
+    recorded = push(client, work, own)
+    assert recorded.status_code == CREATED
+    assert {key: recorded.json()[key] for key in ("item_id", "seat", "epoch", "sha", "result")} == {
+        "item_id": work, "seat": SEAT, "epoch": 1, "sha": HEAD, "result": "pass",
+    }  # fmt: skip
+    other = session(client, keys, OTHER)
+    up_seat(conn, OTHER, lane=LANE)
+    refused = push(client, work, other)
+    assert (refused.status_code, refused.json()["code"]) == (CONFLICT, "not-holder")
+    assert push(client, work, keys["Josui Prime"]).status_code == FORBIDDEN
+    assert push(client, work, own, sha="not-a-sha").status_code == UNPROCESSABLE_ENTITY
+
+
+def test_a_push_from_a_session_the_desk_ended_is_refused(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work, own = held(client, keys, conn)
+    session(client, keys, SEAT, "s2")  # a new session: the item leaves the seat, the old one is fenced
+    refused = push(client, work, own)
+    assert (refused.status_code, refused.json()["code"]) == (CONFLICT, "stale-session")
+    assert conn.execute("SELECT count(*) FROM push_evidence").fetchone()[0] == 0
+
+
+def test_done_without_a_passing_push_at_the_head_stays_working_and_says_why(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work, own = held(client, keys, conn)
+    nothing = done(client, work, own)
+    assert (nothing.status_code, nothing.json()["code"]) == (CONFLICT, "unproven")
+    assert "no passing push" in nothing.json()["detail"]
+    push(client, work, own, sha="d" * 40)
+    assert done(client, work, own).json()["code"] == "unproven", "a pass at another sha is not the head"
+    push(client, work, own, result="fail")
+    assert "failed" in done(client, work, own).json()["detail"]
+    assert (store.get_item(conn, work) or {})["state"] == "working"
+    push(client, work, own)
+    proven = done(client, work, own)
+    assert (proven.status_code, proven.json()["state"]) == (OK, "review")
+
+
+def test_a_later_fail_at_the_head_undoes_a_pass(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work, own = held(client, keys, conn)
+    push(client, work, own)
+    push(client, work, own, result="fail")
+    assert done(client, work, own).json()["code"] == "unproven"
+
+
+def test_done_with_no_pr_or_an_unseen_head_says_so(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work, own = held(client, keys, conn)
+    conn.execute("UPDATE subjects SET head_sha = NULL")
+    assert "has not seen" in done(client, work, own).json()["detail"]
+    conn.execute("UPDATE items SET pr = NULL")
+    assert "has no PR" in done(client, work, own).json()["detail"]
+
+
+def test_a_seats_patch_to_review_needs_the_same_evidence_and_an_admins_does_not(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work, own = held(client, keys, conn)
+    patched = client.patch(f"/v1/items/{work}", headers=own, json={"state": "review"})
+    assert (patched.status_code, patched.json()["code"]) == (CONFLICT, "unproven")
+    josui = client.patch(f"/v1/items/{work}", headers=keys["Josui Prime"], json={"state": "review"})
+    assert josui.json()["state"] == "review"
+
+
+def test_evidence_from_the_seat_that_lost_the_item_does_not_count(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work, own = held(client, keys, conn)
+    push(client, work, own)
+    up_seat(conn, OTHER, lane=LANE)
+    theirs = session(client, keys, OTHER)
+    version = (store.get_item(conn, work) or {})["version"]
+    dispatch.assign(conn, work, {"seat": OTHER}, "Josui Prime", version)
+    assert done(client, work, theirs).json()["code"] == "unproven"
+    assert push(client, work, own).json()["code"] in {"not-holder", "stale-session"}

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Keys, record
+from conftest import Keys, prove, record
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import dispatch, reconcile, store, subjects
@@ -565,6 +565,7 @@ def test_review_2_a_seat_idle_between_turns_keeps_its_work_and_its_session(
     reconcile.run(str(db), reconcile.Settings())
     assert (get(client, keys, work)["state"], get(client, keys, work)["seat"]) == ("working", MINE)
     assert seat_row(client, keys, MINE)["missing"] is True
+    prove(conn, work)
     report = client.post(f"/v1/items/{work}/report", headers=epoch(keys, MINE, first), json={"verb": "DONE"})
     assert report.status_code == OK
     assert session(client, keys, MINE, "s1", "resume").json()["epoch"] == first

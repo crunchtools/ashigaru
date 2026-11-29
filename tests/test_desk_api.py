@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Keys, record, up_seat
+from conftest import Keys, prove, record, up_seat
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import __main__ as desk_main
@@ -139,6 +139,7 @@ def test_wrap_marks_wrapping_then_clears_once_memorized_and_idle(
     item = record(client, {"task": "t", "lane": "exedore-max"}).json()
     path = f"/v1/items/{item['id']}"
     client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
+    prove(conn, item["id"])
     client.post(f"{path}/report", headers=own, json={"verb": "DONE", "text": "PR #1"})
     assert client.post(f"{path}/wrap", headers=own, json={}).status_code == FORBIDDEN
     wrapping = client.post(f"{path}/wrap", headers=keys[JOSUI], json={"stage": "wrapping"}).json()

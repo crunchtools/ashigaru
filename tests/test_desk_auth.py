@@ -3,7 +3,7 @@
 import sqlite3
 from http.client import CONFLICT, CREATED, FORBIDDEN, NOT_FOUND, OK, UNAUTHORIZED
 
-from conftest import Keys, record, up_seat
+from conftest import Keys, prove, record, up_seat
 from fastapi.testclient import TestClient
 
 JOSUI, MINE, OTHER, CI = "Josui Prime", "Exedore 1 - Max", "Exedore 2 - Max", "ci"
@@ -88,8 +88,9 @@ def test_only_admins_create_items_and_ci_only_reads(client: TestClient, keys: Ke
     assert client.get("/v1/check", headers=keys[CI]).status_code == OK
 
 
-def test_report_contract_maps_onto_the_item(client: TestClient, keys: Keys) -> None:
+def test_report_contract_maps_onto_the_item(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
     mine = make(client, keys)
+    prove(conn, mine)
     done = client.post(
         f"/v1/items/{mine}/report",
         headers=keys[MINE],
