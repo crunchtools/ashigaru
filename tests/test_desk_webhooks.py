@@ -580,12 +580,14 @@ class Permissions:
     def __init__(self, **by_account: str) -> None:
         self.by_account: dict[str, str] = by_account
         self.asked: list[str] = []
+        self.refused_repos: set[str] = set()
 
     def __call__(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
         assert request.get_header("Authorization") == "Bearer token"
         self.asked.append(request.full_url)
         account = request.full_url.rsplit("/", 2)[-2]
-        if account not in self.by_account:
+        repo = request.full_url.split("/repos/", 1)[-1].split("/collaborators/", 1)[0]
+        if account not in self.by_account or repo in self.refused_repos:
             raise urllib.error.HTTPError(request.full_url, NOT_FOUND, "Not Found", Message(), None)
         return io.BytesIO(json.dumps({"permission": self.by_account[account]}).encode())
 
@@ -1304,6 +1306,17 @@ def test_a_trailer_naming_an_item_in_another_repo_links_it(
     deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {elsewhere}"))
     assert all_items(conn) == [elsewhere]
     assert (store.get_item(conn, elsewhere) or {})["pr"] == PR_KEY
+
+
+def test_a_trailer_naming_an_item_in_a_repo_its_author_cannot_write_links_nothing(
+    trusting: TestClient, conn: sqlite3.Connection, permissions: Permissions
+) -> None:
+    """A writer of one repo cannot attach its PR, and so its merge, to another repo's item."""
+    elsewhere = seated(conn, repo="crunchtools/y", seat=None)
+    permissions.refused_repos.add("crunchtools/y")
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {elsewhere}"))
+    assert (store.get_item(conn, elsewhere) or {})["pr"] is None
+    assert intake.by_pr(conn, PR_KEY) != elsewhere
 
 
 def test_a_trailer_naming_a_closed_item_links_nothing(trusting: TestClient, conn: sqlite3.Connection) -> None:

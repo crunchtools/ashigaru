@@ -269,6 +269,16 @@ def _patch_item(
     with store.transaction(conn):
         item = writable_item(conn, item_id, who, checked)
         seat_may(who, fields)
+        if (
+            item["state"] == State.TRIAGE
+            and fields.get("state") == State.QUEUED
+            and fields.get("size", item["size"]) is None
+        ):
+            raise ProblemError(
+                status.HTTP_409_CONFLICT,
+                f"{item_id} has no size: triage sets its points before it is queued",
+                "unsized",
+            )
         reviewing = fields.get("state") == State.REVIEW and item["state"] != State.REVIEW
         if reviewing and not who.admin and (why := dispatch.unproven(conn, item)):
             raise ProblemError(status.HTTP_409_CONFLICT, why, "unproven")
@@ -384,7 +394,14 @@ def report(conn: Conn, who: Who, item_id: str, body: Report, checked: Guarded = 
     "/v1/items/{item_id}/pushes",
     tags=["items"],
     status_code=status.HTTP_201_CREATED,
-    responses=errors(401, 403, 404, 409),
+    responses={
+        **errors(401, 403, 404),
+        409: {
+            "model": Problem,
+            "description": "`not-holder`: the seat does not hold the item, open; `stale-session`: the push"
+            " comes from a session the Desk ended, or one other than the session that took the item.",
+        },
+    },
 )
 def report_push(
     conn: Conn, who: Who, item_id: str, body: PushReport, checked: Guarded = UNGUARDED

@@ -37,7 +37,10 @@ All notable changes to this project are documented here. The format follows
   by `Ashigaru-Item: aN`, its head branch or `(aN)` is linked to it in any repo, even when the item
   already has a PR, and on every delivery, not just the first. A subject with an intake item nobody
   has touched, edited to name another item, is linked there and its own item folded in (closed
-  `abandoned`); the sweep folds the same way when it reads a subject back. Settling follows every
+  `abandoned`); the sweep folds the same way when it reads a subject back. A link to an item in another repo
+  counts only when the forge says the author writes there too (or the author is trusted), so a
+  writer of one repo cannot close another repo's item by merging its own PR. An item leaves
+  `triage` for `queued` only with a `size` (409 `unsized`). Settling follows every
   linked subject as it does `pr`. These caused the nine duplicate items of 2026-11-29.
 
 - The seat brief, in the Desk and in the skill's hand-brief template, is rewritten for the

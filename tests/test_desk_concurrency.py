@@ -222,7 +222,7 @@ def test_a_claim_racing_the_end_of_its_session_leaves_the_item_queued(rounds: Ca
 
 def _a_claim_racing_the_end_of_its_session(db: Path) -> tuple[str, str | None, str | None]:
     _, work = setup(db, seat, insert(state="queued", mode="auto"))
-    start = SessionStart(session_id="s1", source="startup")
+    start = SessionStart(session_id="s1", source="startup", rejoin=False)
     setup(db, lambda conn: dispatch.start_session(conn, SEAT, start, SEAT))
     own = dispatch.Own(epoch=1, session="s1", sent=True)
 

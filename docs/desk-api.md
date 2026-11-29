@@ -40,7 +40,8 @@ can return. A 409, 410 or 412 body also carries a `code`: `stale-session`,
 `busy`, `held`, `unseen`, `no-lane`, `missing`, `derived`, `not-ready` (a wrap
 before CC-DONE or mid-turn), `unproven` (a seat's DONE with no passing push for
 its PR's head), `not-holder` (a push for an item the seat does not hold),
-`unready` (an assign or claim of an item in `triage` or `proposed`), `retired`
+`unready` (an assign or claim of an item in `triage` or `proposed`), `unsized`
+(a move from `triage` to `queued` with no `size`), `retired`
 (410) or `version`.
 
 A seat's requests carry `X-Ashigaru-Session`, the Claude Code session id its
@@ -313,8 +314,9 @@ GitHub's merge gate does; without one, any run or status of that name counts.
 **Linking.** A seat's brief says to branch `fix/aN-<short-slug>` (or another
 type prefix) and end the PR body with `Ashigaru-Item: aN`. Intake, by webhook
 and by sweep alike, links a subject whose author it trusts (a writer, or a
-trusted author such as the app's bot) to the first open item it names, in any
-repo and whether or not that item has a PR already, by the trailer line, else a
+trusted author such as the app's bot) to the first open item it names, in its
+own repo or another the author may also write to (the forge is asked; a trusted
+author may name any), whether or not that item has a PR already, by the trailer line, else a
 head branch `aN-` or `aN/` after one type prefix (`fix/aN-...`) or none, else
 `(aN)` in the title or body: the link goes in `item_subjects`, a PR becomes the
 item's `pr` when it has none, and no item is inserted. Linking runs on every

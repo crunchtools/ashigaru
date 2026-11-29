@@ -2691,7 +2691,7 @@
                 "type": "null"
               }
             ],
-            "description": "What a 409, 410 or 412 is, for a client that acts on it: stale-session (the seat session has ended), busy or held (the seat holds an item, or Scott does), unseen (never reported), no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), not-ready (a wrap before CC-DONE or mid-turn), unproven (a seat's DONE with no passing push for its PR's head), not-holder (a push for an item the seat does not hold), unready (an assign or claim of an item still in triage or proposed), retired (410: a route the Desk no longer serves), version (412: the item moved since If-Match).",
+            "description": "What a 409, 410 or 412 is, for a client that acts on it: stale-session (the seat session has ended), busy or held (the seat holds an item, or Scott does), unseen (never reported), no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), not-ready (a wrap before CC-DONE or mid-turn), unproven (a seat's DONE with no passing push for its PR's head), not-holder (a push for an item the seat does not hold), unready (an assign or claim of an item still in triage or proposed), unsized (an item leaving triage with no size), retired (410: a route the Desk no longer serves), version (412: the item moved since If-Match).",
             "title": "Code"
           },
           "detail": {
@@ -6804,7 +6804,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "`not-holder`: the seat does not hold the item, open; `stale-session`: the push comes from a session the Desk ended, or one other than the session that took the item."
           },
           "422": {
             "content": {

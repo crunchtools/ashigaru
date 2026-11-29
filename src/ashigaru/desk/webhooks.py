@@ -164,26 +164,31 @@ def _judged(db_path: str, adapter: Forge, access: Access, signed: str, delivery:
         folds = [
             intake.may_fold(conn, found, item) for item, found in zip(delivery.intake, existing, strict=True)
         ]
+        others = [
+            set() if owned else intake.elsewhere(conn, item)
+            for item, owned in zip(delivery.intake, named, strict=True)
+        ]
     finally:
         conn.close()
     items = tuple(
         dataclasses.replace(
             item if owned else _judge(adapter, access, item, found),
             judged_at=version,
-            links=fold and _authored(adapter, access, item),
+            links=fold and _writes_to(adapter, access, item.repo, item.author),
+            crosses=frozenset(repo for repo in repos if _writes_to(adapter, access, repo, item.author)),
         )
-        for item, found, version, owned, fold in zip(
-            delivery.intake, existing, versions, named, folds, strict=True
+        for item, found, version, owned, fold, repos in zip(
+            delivery.intake, existing, versions, named, folds, others, strict=True
         )
     )
     return dataclasses.replace(delivery, intake=items)
 
 
-def _authored(adapter: Forge, access: Access, item: IntakeItem) -> bool:
-    """The subject's author is trusted to name its item: a trusted author, or a writer by the forge."""
-    if item.author in access.authors:
+def _writes_to(adapter: Forge, access: Access, repo: str | None, author: str | None) -> bool:
+    """The author may name an item in the repo: a trusted author, or a writer there by the forge."""
+    if author in access.authors:
         return True
-    return bool(item.repo and item.author and adapter.may_write(item.repo, item.author, access.token))
+    return bool(repo and author and adapter.may_write(repo, author, access.token))
 
 
 class Stale(Exception):

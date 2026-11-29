@@ -318,10 +318,12 @@ def _found(
     if asked in counts.unasked:
         raise Unanswered(f"may {item.author} write? {counts.unasked[asked]}")
     writes = item.author in settings.authors or (member and counts.writers.get(asked, False))
+    crosses = _crosses(conn, settings, item) if writes else frozenset()
     with store.transaction(conn):
         placed: str | None = None
         if store.item_by_subject(conn, item.subject_key) is None:
-            placed = intake.upsert(conn, dataclasses.replace(item, author_writes=writes, judged_at=0))
+            judged = dataclasses.replace(item, author_writes=writes, crosses=crosses, judged_at=0)
+            placed = intake.upsert(conn, judged)
             counts.new += placed is not None and store.item_by_subject(conn, item.subject_key) is not None
         if placed is not None or store.item_by_subject(conn, item.subject_key) is not None:
             subjects.record(conn, item, SOURCE)
@@ -409,28 +411,33 @@ def _read(
                     counts.errors.append(f"{key}: {_why(failed)}")
                     LOG.warning("sweep could not read %s: %s", key, counts.errors[-1], exc_info=failed)
                     continue
-                links = intake.may_fold(conn, store.item_by_subject(conn, key), item) and _links(
-                    settings, item
+                links = intake.may_fold(conn, store.item_by_subject(conn, key), item) and _writes_to(
+                    settings, item.repo, item.author
                 )
+                judged = dataclasses.replace(item, links=True, crosses=_crosses(conn, settings, item))
                 with store.transaction(conn):
                     if links and (existing := store.item_by_subject(conn, key)):
-                        intake.relink(conn, existing, dataclasses.replace(item, links=True))
+                        intake.relink(conn, existing, judged)
                     if subjects.record(conn, item, SOURCE):
                         counts.closed += len(subjects.settle(conn, item.subject_key))
                     _stuck(conn, settings, item, started, counts)
                     counts.subjects += 1
 
 
-def _links(settings: Settings, item: IntakeItem) -> bool:
-    """The subject's author is trusted to name its item: a trusted author, or a writer by the forge."""
-    if item.author in settings.authors:
+def _writes_to(settings: Settings, repo: str | None, author: str | None) -> bool:
+    """The author may name an item in the repo: a trusted author, or a writer there by the forge; a
+    forge that cannot say is a no."""
+    if author in settings.authors:
         return True
     try:
-        return bool(
-            item.repo and item.author and settings.forge.may_write(item.repo, item.author, settings.token)
-        )
+        return bool(repo and author and settings.forge.may_write(repo, author, settings.token))
     except UNREADABLE:
         return False
+
+
+def _crosses(conn: sqlite3.Connection, settings: Settings, item: IntakeItem) -> frozenset[str]:
+    """The other repos of the items the subject names that its author may write to (`crosses`)."""
+    return frozenset(repo for repo in intake.elsewhere(conn, item) if _writes_to(settings, repo, item.author))
 
 
 def _ask(conn: sqlite3.Connection, settings: Settings, hits: list[Found], counts: Counts) -> None:

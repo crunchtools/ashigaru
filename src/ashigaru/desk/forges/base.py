@@ -82,6 +82,10 @@ class IntakeItem:
     """Set by the Desk, never by an adapter's parse: the author may name the item the subject belongs to
     (a writer, or a trusted author). Asked only of a subject with an untouched item of its own that
     names another; a new subject's author is `author_writes`."""
+    crosses: frozenset[str] = frozenset()
+    """Set by the Desk, never by an adapter's parse: the repos, other than the subject's, that hold an
+    item it names and that its author may write to (the forge says so, or the author is trusted), so
+    a link to an item there counts. Any other repo's item is not the author's to name."""
     judged_at: int | None = None
     """Set by the Desk, never by an adapter's parse: the item's last event when it was judged, 0 when
     there was no item. A row that changed since loses whatever the judging granted."""

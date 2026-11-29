@@ -147,15 +147,35 @@ def names_in(item: IntakeItem) -> list[str]:
     return [name.lower() for name in found]
 
 
+def repo_of(found: dict[str, Any]) -> str:
+    """The item's repo: its column, else the repo part of its subject_key; empty for neither."""
+    owner_repo = (found["subject_key"] or "").partition("#")[0]
+    return (found["repo"] or (owner_repo if "/" in owner_repo else "")).lower()
+
+
+def elsewhere(conn: sqlite3.Connection, item: IntakeItem) -> set[str]:
+    """The repos, other than the subject's, of the open items it names: whose write access the
+    author needs before a link there counts (`crosses`)."""
+    found = (store.get_item(conn, name) for name in names_in(item))
+    repos = {repo_of(row) for row in found if row and row["state"] not in CLOSED}
+    return repos - {"", (item.repo or "").lower()}
+
+
 def named(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
     """The first item `names_in` that is open, when the Desk trusts the subject's author (a writer, or a
-    trusted author: `author_writes`, else `links`); in any repo, with a PR or without. A stranger's
-    subject names nothing."""
+    trusted author: `author_writes`, else `links`), and in the subject's repo or one the author may
+    write to as well (`crosses`); with a PR or without. A stranger's subject names nothing."""
     if not (item.author_writes or item.links):
         return None
+    mine = {"", (item.repo or "").lower(), *item.crosses}
     for name in names_in(item):
         found = store.get_item(conn, name)
-        if found and found["state"] not in CLOSED and found["wrap"] != Wrap.CLEARED:
+        if (
+            found
+            and found["state"] not in CLOSED
+            and found["wrap"] != Wrap.CLEARED
+            and repo_of(found) in mine
+        ):
             return name
     return None
 

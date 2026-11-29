@@ -313,3 +313,15 @@ def test_a_seats_cost_delta_is_booked_to_the_item_it_holds(conn: sqlite3.Connect
     )
     spent = conn.execute("SELECT sum(cost_usd) FROM spend").fetchone()[0]
     assert spent == total, "the item's cost is the spend booked while it was held"
+
+
+def test_an_item_leaves_triage_for_the_queue_only_with_a_size(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work = in_triage(conn)
+    unsized = client.patch(f"/v1/items/{work}", headers=keys["Josui Prime"], json={"state": "queued"})
+    assert (unsized.status_code, unsized.json()["code"]) == (CONFLICT, "unsized")
+    sized = client.patch(
+        f"/v1/items/{work}", headers=keys["Josui Prime"], json={"state": "queued", "size": POINTS}
+    )
+    assert (sized.json()["state"], sized.json()["size"]) == ("queued", POINTS)

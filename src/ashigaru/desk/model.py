@@ -200,7 +200,7 @@ class _Fields(BaseModel):
     wrap: Wrap | None = None
     filed_by: str | None = None
     pr: str | None = None
-    size: int | None = Field(None, ge=0, description="Points, set at triage.")
+    size: int | None = Field(default=None, ge=0, description="Points, set at triage.")
     outcome: str | None = Field(
         default=None,
         description="The outcome it serves: an outcome's id, RT#N or an issue (recorded as an outcome if "
@@ -375,8 +375,8 @@ class Problem(BaseModel):
         "no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), "
         "not-ready (a wrap before CC-DONE or mid-turn), unproven (a seat's DONE with no passing push for "
         "its PR's head), not-holder (a push for an item the seat does not hold), unready (an assign or "
-        "claim of an item still in triage or proposed), retired (410: a route the Desk no longer serves), "
-        "version (412: the item moved since If-Match).",
+        "claim of an item still in triage or proposed), unsized (an item leaving triage with no size), "
+        "retired (410: a route the Desk no longer serves), version (412: the item moved since If-Match).",
     )
     session: str | None = Field(
         None,
