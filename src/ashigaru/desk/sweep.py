@@ -393,7 +393,8 @@ def _read(
 ) -> None:
     """Each open item's subject, and each PENDING one, read back FETCHERS at a time in batches of
     READ_BATCH, so the futures queued stay bounded however many items are open, then recorded and
-    settled in key order, a stuck dependency bot's PR queued; one it cannot read is an error."""
+    settled in key order, a stuck dependency bot's PR queued; one it cannot read is an error. One that
+    now names another item, from a trusted author, folds its untouched item there (`intake.relink`)."""
     wanted = [(key, found) for key in sorted(keys) if (found := _number(key))]
     with ThreadPoolExecutor(FETCHERS) as pool:
         for batch in itertools.batched(wanted, READ_BATCH):
@@ -407,11 +408,28 @@ def _read(
                     counts.errors.append(f"{key}: {_why(failed)}")
                     LOG.warning("sweep could not read %s: %s", key, counts.errors[-1], exc_info=failed)
                     continue
+                links = intake.may_fold(conn, store.item_by_subject(conn, key), item) and _links(
+                    settings, item
+                )
                 with store.transaction(conn):
+                    if links and (existing := store.item_by_subject(conn, key)):
+                        intake.relink(conn, existing, dataclasses.replace(item, links=True))
                     if subjects.record(conn, item, SOURCE):
                         counts.closed += len(subjects.settle(conn, item.subject_key))
                     _stuck(conn, settings, item, started, counts)
                     counts.subjects += 1
+
+
+def _links(settings: Settings, item: IntakeItem) -> bool:
+    """The subject's author is trusted to name its item: a trusted author, or a writer by the forge."""
+    if item.author in settings.authors:
+        return True
+    try:
+        return bool(
+            item.repo and item.author and settings.forge.may_write(item.repo, item.author, settings.token)
+        )
+    except UNREADABLE:
+        return False
 
 
 def _ask(conn: sqlite3.Connection, settings: Settings, hits: list[Found], counts: Counts) -> None:

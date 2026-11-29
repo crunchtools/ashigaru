@@ -1297,23 +1297,90 @@ def test_a_closed_items_pr_makes_no_second_item(trusting: TestClient, conn: sqli
     assert all_items(conn) == [work]
 
 
-def test_a_trailer_naming_an_item_in_another_repo_links_nothing(
+def test_a_trailer_naming_an_item_in_another_repo_links_it(
     trusting: TestClient, conn: sqlite3.Connection
 ) -> None:
     elsewhere = seated(conn, repo="crunchtools/y", seat=None)
     deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {elsewhere}"))
-    assert (store.get_item(conn, elsewhere) or {})["pr"] is None
-    assert (pr_item(conn)["mode"], pr_item(conn)["extra"]["trusted"]) == ("auto", True)
+    assert all_items(conn) == [elsewhere]
+    assert (store.get_item(conn, elsewhere) or {})["pr"] == PR_KEY
 
 
-@pytest.mark.parametrize("fields", [{"state": "done"}, {"pr": "crunchtools/ashigaru#7"}])
-def test_a_trailer_naming_a_closed_or_prd_item_links_nothing(
-    trusting: TestClient, conn: sqlite3.Connection, fields: dict[str, Any]
-) -> None:
-    work = seated(conn, seat=None, **fields)
+def test_a_trailer_naming_a_closed_item_links_nothing(trusting: TestClient, conn: sqlite3.Connection) -> None:
+    work = seated(conn, seat=None, state="done")
     deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
-    assert (store.get_item(conn, work) or {})["pr"] == fields.get("pr")
+    assert (store.get_item(conn, work) or {})["pr"] is None
     assert pr_item(conn)["extra"]["trusted"] is True
+
+
+def test_a_second_pr_naming_an_item_with_a_pr_is_linked_and_keeps_its_pr(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, seat=None, pr="crunchtools/ashigaru#7")
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
+    assert all_items(conn) == [work]
+    assert (store.get_item(conn, work) or {})["pr"] == "crunchtools/ashigaru#7"
+    assert set(store.subjects_of(conn, work)) == {"crunchtools/ashigaru#7", PR_KEY}
+
+
+def waiting(conn: sqlite3.Connection, **fields: Any) -> str:
+    """An open item no seat holds, so a writer's PR naming nothing is queued as its own item."""
+    return seated(conn, seat=None, state="queued", mode="auto", **fields)
+
+
+def test_an_edit_that_adds_an_id_folds_the_untouched_intake_item(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = waiting(conn)
+    deliver(trusting, "pull_request", seat_pr(title="fix: the thing"), "d-1")
+    duplicate = pr_item(conn)["id"]
+    deliver(trusting, "pull_request", seat_pr("edited", title=f"fix: the thing ({work})"), "d-2")
+    folded = store.get_item(conn, duplicate) or {}
+    assert (folded["state"], folded["note"]) == ("abandoned", f"folded into {work}: {PR_KEY} names it")
+    assert (store.get_item(conn, work) or {})["pr"] == PR_KEY and intake.by_pr(conn, PR_KEY) == work
+    deliver(trusting, "pull_request", seat_pr("edited", title="fix: renamed"), "d-3")
+    assert intake.by_pr(conn, PR_KEY) == work, "a link is never taken back by a later edit"
+
+
+def test_an_edit_never_folds_an_item_someone_touched(trusting: TestClient, conn: sqlite3.Connection) -> None:
+    work = waiting(conn)
+    deliver(trusting, "pull_request", seat_pr(title="fix: the thing"), "d-1")
+    duplicate = pr_item(conn)["id"]
+    with store.transaction(conn):
+        store.update_item(conn, duplicate, {"note": "mine"}, "Josui Prime")
+    deliver(trusting, "pull_request", seat_pr("edited", title=f"fix ({work})"), "d-2")
+    assert (store.get_item(conn, duplicate) or {})["state"] == "queued"
+    assert (store.get_item(conn, work) or {})["pr"] is None
+
+
+def test_a_strangers_edit_that_adds_an_id_folds_nothing(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = waiting(conn)
+    deliver(trusting, "pull_request", seat_pr(by="stranger"), "d-1")
+    duplicate = pr_item(conn)["id"]
+    deliver(trusting, "pull_request", seat_pr("edited", by="stranger", title=f"x ({work})"), "d-2")
+    assert (store.get_item(conn, duplicate) or {})["state"] != "abandoned"
+    assert (store.get_item(conn, work) or {})["pr"] is None
+
+
+def test_the_forge_is_asked_about_an_edits_author_only_when_it_names_an_item(
+    trusting: TestClient, conn: sqlite3.Connection, permissions: Permissions
+) -> None:
+    waiting(conn)
+    deliver(trusting, "pull_request", seat_pr(), "d-1")
+    asked = len(permissions.asked)
+    deliver(trusting, "pull_request", seat_pr("edited", title="no id here"), "d-2")
+    assert len(permissions.asked) == asked
+
+
+def test_a_linked_prs_merge_lands_the_item_it_belongs_to(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, pr="crunchtools/ashigaru#7")
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"), "d-1")
+    deliver(trusting, "pull_request", seat_pr("closed", state="closed", merged=True), "d-2")
+    assert (store.get_item(conn, work) or {})["landed_at"]
 
 
 def test_a_strangers_pr_with_a_trailer_is_not_linked(trusting: TestClient, conn: sqlite3.Connection) -> None:

@@ -159,10 +159,22 @@ def test_a_writers_pr_naming_an_item_becomes_its_pr(
         Found(subject(11), "CONTRIBUTOR", f"Hijack ({other})"),
     ]
     sweeping(db, FakeForge({77: subject(77)}, hits))
-    assert item(conn, story)["pr"] == "crunchtools/x#9" and item(conn, story)["state"] == "done"
-    assert item(conn, other)["pr"] is None
-    assert item(conn, elsewhere)["pr"] is None, "a PR links only to work in its own repo"
+    assert item(conn, elsewhere)["pr"] == "crunchtools/x#9", "the first item named, in any repo"
+    assert item(conn, elsewhere)["state"] == "done"
+    assert item(conn, story)["pr"] is None and item(conn, other)["pr"] is None
     assert item(conn, keyed)["pr"] == "crunchtools/x#10", "a repo-less item's repo is its subject's"
+
+
+def test_a_writers_edit_the_sweep_finds_folds_the_untouched_item(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
+) -> None:
+    story = create(client, keys, repo="crunchtools/y")
+    sweeping(db, FakeForge({12: subject(12)}, [Found(subject(12), "MEMBER", "no id yet")]))
+    duplicate = (store.item_by_subject(conn, "crunchtools/x#12") or {})["id"]
+    edited = subject(12, updated_at="2026-11-19T11:00:00Z", body=f"Ashigaru-Item: {story}")
+    sweeping(db, FakeForge({12: edited}, [Found(edited, "MEMBER", edited.body)]))
+    assert item(conn, duplicate)["state"] == "abandoned"
+    assert item(conn, story)["pr"] == "crunchtools/x#12"
 
 
 def test_a_subject_it_cannot_read_is_reported_and_the_rest_still_settle(

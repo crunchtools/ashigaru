@@ -2,7 +2,8 @@
 
 A webhook delivery records its subject here (open, closed or merged; head,
 draft, review, title, labels) in the same transaction as intake, then settles
-every item whose subject_key or pr names it. A merged change never goes back to
+every item whose subject_key or pr names it, or that owns it by the link table (`item_subjects`), where
+a linked subject counts as a `pr` does. A merged change never goes back to
 open or closed, and an older delivery (by the forge's `updated_at`) never
 overwrites a newer one.
 A subject intake did not queue because a seat may have opened it carries `unlinked_at`
@@ -60,6 +61,7 @@ DUE = f"""
     SELECT i.*, s.subject_key AS due_subject, s.kind AS due_kind, s.state AS due_state,
            s.head_sha AS due_head
     FROM subjects s JOIN items i ON s.subject_key IN (i.subject_key, i.pr)
+        OR i.id = (SELECT l.item_id FROM item_subjects l WHERE l.subject_key = s.subject_key)
     WHERE (:key IS NULL OR s.subject_key = :key)
       AND (
           {OPEN} AND s.state = 'merged' AND NOT ({PARKED}) AND i.landed_at IS NULL
@@ -68,7 +70,10 @@ DUE = f"""
           OR i.state IN ('done', 'wontdo') AND coalesce(i.wrap, '') != 'cleared'
               AND s.state = 'open' AND s.subject_key = i.subject_key AND {CLOSED_HERE}
               AND NOT EXISTS (
-                  SELECT 1 FROM subjects o WHERE o.subject_key IN (i.subject_key, i.pr) AND o.state != 'open'
+                  SELECT 1 FROM subjects o WHERE o.state != 'open' AND (
+                      o.subject_key IN (i.subject_key, i.pr)
+                      OR o.subject_key IN (SELECT l.subject_key FROM item_subjects l WHERE l.item_id = i.id)
+                  )
               )
       )
     ORDER BY i.id, s.state = 'merged' DESC, s.subject_key

@@ -161,13 +161,29 @@ def _judged(db_path: str, adapter: Forge, access: Access, signed: str, delivery:
             found is None and intake.by_pr(conn, item.subject_key)
             for item, found in zip(delivery.intake, existing, strict=True)
         ]
+        folds = [
+            intake.may_fold(conn, found, item) for item, found in zip(delivery.intake, existing, strict=True)
+        ]
     finally:
         conn.close()
     items = tuple(
-        dataclasses.replace(item if owned else _judge(adapter, access, item, found), judged_at=version)
-        for item, found, version, owned in zip(delivery.intake, existing, versions, named, strict=True)
+        dataclasses.replace(
+            item if owned else _judge(adapter, access, item, found),
+            judged_at=version,
+            links=fold and _authored(adapter, access, item),
+        )
+        for item, found, version, owned, fold in zip(
+            delivery.intake, existing, versions, named, folds, strict=True
+        )
     )
     return dataclasses.replace(delivery, intake=items)
+
+
+def _authored(adapter: Forge, access: Access, item: IntakeItem) -> bool:
+    """The subject's author is trusted to name its item: a trusted author, or a writer by the forge."""
+    if item.author in access.authors:
+        return True
+    return bool(item.repo and item.author and adapter.may_write(item.repo, item.author, access.token))
 
 
 class Stale(Exception):

@@ -78,6 +78,10 @@ class IntakeItem:
     """Set by the Desk, never by an adapter's parse: a writer removed the approved lane."""
     pushed_by_writer: bool = False
     """Set by the Desk, never by an adapter's parse: a writer pushed from the approved head to `head`."""
+    links: bool = False
+    """Set by the Desk, never by an adapter's parse: the author may name the item the subject belongs to
+    (a writer, or a trusted author). Asked only of a subject with an untouched item of its own that
+    names another; a new subject's author is `author_writes`."""
     judged_at: int | None = None
     """Set by the Desk, never by an adapter's parse: the item's last event when it was judged, 0 when
     there was no item. A row that changed since loses whatever the judging granted."""

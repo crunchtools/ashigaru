@@ -21,14 +21,20 @@ the sweep keeps (RECORDS): the inbox and the red issue carry strangers' text, an
 app's bot, would make them trusted and claimable. One queued before that is held on its next delivery,
 for good: nothing it carries can trust it again.
 
-A subject an item already names in `pr` is never queued again, and a writer's PR is linked, not queued,
-when it names an open item of its repo that has no `pr` (`link`): by a body line `Ashigaru-Item: aN`,
-else its head branch `fix/aN-...` (any one type prefix, or none, and `/` or `-`), else `(aN)` in its
-title or body; the item gets the PR as its `pr`. A stranger's PR links nothing. A writer's PR that names
-nothing, in a repo where a seat holds an open item with no `pr`, is not queued either (a bot's still
-is): a seat opened it as the writer, and Josui links it (`unlinked` lists them, until an item names
-one). The same rules serve a webhook and the sweep's search. A delivery older than the last one seen by
-the forge's `updated_at` leaves the source's title, labels, state and ref as they were.
+A subject an item already owns (the link table, `item_subjects`, else a `pr` a 6.1 Desk wrote) is never
+queued again. A subject whose author the Desk trusts (a writer, or a trusted author such as the app's
+bot) belongs to the first open item it names (`link`), in any repo, whether or not that item has a PR
+already: by a body line `Ashigaru-Item: aN`, else its head branch `fix/aN-...` (any one type prefix, or
+none, and `/` or `-`), else `(aN)` in its title or body. The link is written, and a PR becomes the
+item's `pr` when it has none. A stranger's subject links nothing. Linking runs on every delivery, not
+just the first: a subject with an item of its own that a later edit makes name another (`relink`) is
+linked there, and its own item, if intake made it and nobody has touched it since, is folded in:
+closed abandoned, its note naming the item. A subject already linked elsewhere stays where it is. A
+writer's PR that names nothing, in a repo where a seat holds an open item with no `pr`, is not queued
+either (a bot's still is): a seat opened it as the writer, and Josui links it (`unlinked` lists them,
+until an item names one). The same rules serve a webhook and the sweep's search. A delivery older than
+the last one seen by the forge's `updated_at` leaves the source's title, labels, state and ref as they
+were.
 """
 
 import dataclasses
@@ -60,11 +66,17 @@ UNLINKED = """
     SELECT s.subject_key, s.repo, s.title, s.author, s.unlinked_at AS since FROM subjects s
     WHERE s.state = 'open' AND s.unlinked_at IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM items i WHERE s.subject_key IN (i.subject_key, i.pr)
-    )
+    ) AND NOT EXISTS (SELECT 1 FROM item_subjects l WHERE l.subject_key = s.subject_key)
     ORDER BY s.unlinked_at, s.subject_key
     LIMIT :limit
 """
 """Open subjects a writer's seat may have opened that no item names: NEEDS YOU's to link."""
+TOUCHED = """
+    SELECT 1 FROM events WHERE item_id = :id AND actor NOT IN (:intake, 'desk') LIMIT 1
+"""
+"""Anyone but intake, or the Desk settling it, has written the item."""
+FOLDABLE = frozenset({State.QUEUED})
+"""The states an untouched intake item waits in, which a fold may close."""
 
 
 def held(existing: dict[str, Any]) -> bool:
@@ -115,19 +127,16 @@ def _older(existing: dict[str, Any], item: IntakeItem) -> bool:
 
 
 def by_pr(conn: sqlite3.Connection, key: str) -> str | None:
-    """The id of an item, open or closed, whose `pr` is the subject."""
-    row = conn.execute("SELECT id FROM items WHERE pr = ? LIMIT 1", (key,)).fetchone()
+    """The id of the item, open or closed, that owns the subject: by the link table, else by a `pr`
+    a 6.1 Desk wrote without one."""
+    if (linked := store.linked_item(conn, key)) is not None:
+        return linked
+    row = conn.execute("SELECT id FROM items WHERE pr = ? ORDER BY created_at, id LIMIT 1", (key,)).fetchone()
     return str(row[0]) if row else None
 
 
-def _repo(found: dict[str, Any]) -> str:
-    """The item's repo: its column, else the repo part of its subject_key."""
-    owner_repo = (found["subject_key"] or "").partition("#")[0]
-    return (found["repo"] or (owner_repo if "/" in owner_repo else "")).lower()
-
-
-def _named(item: IntakeItem) -> list[str]:
-    """The item ids a PR names, in the order they count: trailer lines, head branch, then `(aN)`."""
+def names_in(item: IntakeItem) -> list[str]:
+    """The item ids a subject names, in the order they count: trailer lines, head branch, then `(aN)`."""
     branch = BRANCH.match(item.head_ref or "")
     found = [
         *TRAILER.findall(item.body),
@@ -137,24 +146,63 @@ def _named(item: IntakeItem) -> list[str]:
     return [name.lower() for name in found]
 
 
-def link(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
-    """The id of the item the subject belongs to: the one whose `pr` it already is, else (for a PR
-    whose author the Desk judged a writer, never a stranger's) the first item `_named` that is open, has
-    no `pr` and is in the PR's repo."""
-    known = by_pr(conn, item.subject_key)
-    if known or item.kind != Kind.STORY or not item.author_writes or not item.repo:
-        return known
-    for name in _named(item):
+def named(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
+    """The first item `names_in` that is open, when the Desk trusts the subject's author (a writer, or a
+    trusted author: `author_writes`, else `links`); in any repo, with a PR or without. A stranger's
+    subject names nothing."""
+    if not (item.author_writes or item.links):
+        return None
+    for name in names_in(item):
         found = store.get_item(conn, name)
-        if (
-            found
-            and _repo(found) == item.repo.lower()
-            and not found["pr"]
-            and found["state"] not in CLOSED
-            and found["wrap"] != Wrap.CLEARED
-        ):
+        if found and found["state"] not in CLOSED and found["wrap"] != Wrap.CLEARED:
             return name
     return None
+
+
+def link(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
+    """The id of the item the subject belongs to: the one that owns it already (`by_pr`), else the
+    open item a trusted author's subject names (`named`)."""
+    return by_pr(conn, item.subject_key) or named(conn, item)
+
+
+def _attach(conn: sqlite3.Connection, item_id: str, item: IntakeItem) -> None:
+    """Link the subject to the item; a PR becomes the item's `pr` when it has none."""
+    store.link_subject(conn, item.subject_key, item_id, ACTOR)
+    found = store.get_item(conn, item_id) or {}
+    if item.kind == Kind.STORY and not found.get("pr"):
+        store.update_item(conn, item_id, {"pr": item.subject_key}, ACTOR, SOURCE)
+
+
+def untouched(conn: sqlite3.Connection, existing: dict[str, Any]) -> bool:
+    """Intake made the item and nobody else has written it: it waits, seatless, in FOLDABLE."""
+    if existing["state"] not in FOLDABLE or existing["seat"] is not None:
+        return False
+    return conn.execute(TOUCHED, {"id": existing["id"], "intake": ACTOR}).fetchone() is None
+
+
+def may_fold(conn: sqlite3.Connection, existing: dict[str, Any] | None, item: IntakeItem) -> bool:
+    """A delivery for a subject with an untouched item of its own that names an item: whether its
+    author is trusted decides a fold, so it is worth asking (`links`)."""
+    if existing is None or not names_in(item) or not untouched(conn, existing):
+        return False
+    return by_pr(conn, item.subject_key) in (None, existing["id"])
+
+
+def relink(conn: sqlite3.Connection, existing: dict[str, Any], item: IntakeItem) -> str:
+    """The id the subject belongs to after a delivery for a subject with an item of its own: the open
+    item a trusted author's subject now names (`named`), when its own item is `untouched`, which is
+    folded into it (closed abandoned); else its own. A subject another item owns already stays there,
+    and a touched item is Josui's to fold."""
+    owner = by_pr(conn, item.subject_key)
+    if owner not in (None, existing["id"]):
+        return str(owner)
+    target = named(conn, item)
+    if target is None or target == existing["id"] or not untouched(conn, existing):
+        return str(existing["id"])
+    _attach(conn, target, item)
+    folded = {"state": State.ABANDONED, "note": f"folded into {target}: {item.subject_key} names it"}
+    store.update_item(conn, existing["id"], folded, ACTOR, SOURCE)
+    return target
 
 
 def unlinked(conn: sqlite3.Connection, limit: int = -1) -> list[dict[str, Any]]:
@@ -260,8 +308,7 @@ def upsert(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
     existing = store.item_by_subject(conn, item.subject_key)
     if existing is None:
         if (linked := link(conn, item)) is not None:
-            if not (store.get_item(conn, linked) or {}).get("pr"):
-                store.update_item(conn, linked, {"pr": item.subject_key}, ACTOR, SOURCE)
+            _attach(conn, linked, item)
             return linked
         if item.closed or RECORDS & set(item.labels) or _untrusted_bot(item):
             return None
@@ -312,4 +359,4 @@ def upsert(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
         patch["ref"] = item.ref
     if patch:
         store.update_item(conn, existing["id"], patch, ACTOR, SOURCE)
-    return str(existing["id"])
+    return relink(conn, store.item_by_subject(conn, item.subject_key) or existing, item)
