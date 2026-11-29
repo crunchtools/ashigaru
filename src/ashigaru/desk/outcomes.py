@@ -130,10 +130,12 @@ def resolve(conn: sqlite3.Connection, name: str | None, text: str | None, actor:
 
 def close_finished(conn: sqlite3.Connection) -> list[str]:
     """Close each open auto outcome no seat holds once it has stories and all of them are closed, from
-    a read, as subjects.hygiene settles: one lookup, then a transaction only when one is due."""
+    a read, as subjects.hygiene settles: one lookup, then a transaction only when one is due, which
+    reads what is due again, so readers racing close it once."""
     due = [row[0] for row in conn.execute(FINISHED)]
     if due:
         with store.transaction(conn):
+            due = [row[0] for row in conn.execute(FINISHED)]
             for outcome in due:
                 store.update_item(
                     conn, outcome, {"state": State.DONE, "result": "all its stories closed"}, ACTOR, "outcome"
