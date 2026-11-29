@@ -395,13 +395,12 @@ def unproven(conn: sqlite3.Connection, item: dict[str, Any]) -> str | None:
     """Why the item may not move to review yet, or None when its evidence holds: its PR's head, as the
     forge last reported it, has a passing push from the seat holding it, in the session that took it.
     This is the one place review reads its evidence, the seam where CI's `check` run will replace the
-    seat's own row."""
+    seat's own row. An item with no PR is work that ships no code (research, a host change): it goes
+    to review on the seat's word, for Prime to verify as before."""
     if not item["seat"]:
         return f"{item['id']} has no seat: review needs a push from the seat that holds it"
     if not item["pr"]:
-        return (
-            f"{item['id']} has no PR: DONE needs a PR titled ({item['id']}) whose head passed the push hook"
-        )
+        return None
     head = (subjects.get(conn, item["pr"]) or {}).get("head_sha")
     if not head:
         return f"the Desk has not seen {item['pr']}'s head yet: push again, then report DONE"

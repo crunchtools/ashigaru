@@ -294,7 +294,8 @@ The report contract. A seat's `DONE a7: ...` is
 `ashigaru report a7 DONE --text "<result>" --learned "<Learned line>"`, through
 the heredoc form in the Rules when the text came from the seat. A seat's own
 DONE is refused (409 `unproven`, saying why) until its PR head has a passing
-push from it; Prime's report is an override, kept in the item's events. BLOCKED takes
+push from it; an item with no PR ships no code and goes to review on the seat's
+word, for Prime to verify; Prime's report is an override, kept in the item's events. BLOCKED takes
 the blocker as `--text`, WORKING a progress note, and `CC-DONE` marks the
 item's learnings memorized. A Learned of `none` records nothing.
 

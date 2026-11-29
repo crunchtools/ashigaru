@@ -30,7 +30,8 @@ All notable changes to this project are documented here. The format follows
   a seat's findings go to Prime in its report.
 - **Breaking:** a seat's DONE report, or its patch to `review`, moves the item only when its PR head,
   as the forge last reported it, has a passing push from that seat in the session that took the
-  item; otherwise 409 `unproven`, saying why, and the item stays `working`. An admin's move to review
+  item; otherwise 409 `unproven`, saying why, and the item stays `working`. An item with no PR
+  ships no code and goes to review on the seat's word, for Prime to verify. An admin's move to review
   is Josui's override.
 - Linking: a writer's or trusted author's subject (the app's bot included) that names an open item
   by `Ashigaru-Item: aN`, its head branch or `(aN)` is linked to it in any repo, even when the item

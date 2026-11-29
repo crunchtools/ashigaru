@@ -254,14 +254,14 @@ def test_a_later_fail_at_the_head_undoes_a_pass(
     assert done(client, work, own).json()["code"] == "unproven"
 
 
-def test_done_with_no_pr_or_an_unseen_head_says_so(
+def test_done_with_an_unseen_head_says_so_and_with_no_pr_goes_to_review(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     work, own = held(client, keys, conn)
     conn.execute("UPDATE subjects SET head_sha = NULL")
     assert "has not seen" in done(client, work, own).json()["detail"]
     conn.execute("UPDATE items SET pr = NULL")
-    assert "has no PR" in done(client, work, own).json()["detail"]
+    assert done(client, work, own).json()["state"] == "review"
 
 
 def test_a_seats_patch_to_review_needs_the_same_evidence_and_an_admins_does_not(
