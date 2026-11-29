@@ -6,15 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Changed
-
-- Pull requests build and smoke-test the RPMs in `sdlc ci` (a1790): the `rpm-fc43`, `rpm-fc45` and `rpm-el10` checks build `packaging/rpm.Containerfile`, which runs `rpmbuild-in-container.sh` on the target and `smoke-in-container.sh` in a fresh one. `rpm.yml` no longer runs on pull requests; it keeps the release attach, which has no sdlc route yet (crunchtools/sdlc#263).
-
-## [6.1.0] - 2026-11-27
+## [6.1.0] - 2026-11-29
 
 ### Added
 
 - `DELETE /v1/identities/{name}` retires an identity (admin): disabled, every API key and MCP code revoked, and its seat off the board, so a seat its host removed stops showing as missing forever. Its items and events keep its name. 409 while its seat holds open work. A later `POST /v1/identities` of the same name brings it back enabled with no keys. The Ashigaru Worker's seat removal now retires the seat's identity after revoking its keys, and passes over a Desk before 6.1.0, which answers 405.
+
+### Changed
+
+- Pull requests build and smoke-test the RPMs in `sdlc ci` (a1790): the `rpm-fc43`, `rpm-fc45` and `rpm-el10` checks build `packaging/rpm.Containerfile`, which runs `rpmbuild-in-container.sh` on the target and `smoke-in-container.sh` in a fresh one. `rpm.yml` no longer runs on pull requests; it keeps the release attach, which has no sdlc route yet (crunchtools/sdlc#263).
 
 ### Fixed
 
