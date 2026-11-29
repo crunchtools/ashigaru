@@ -133,6 +133,11 @@ ADD_SPEND = """
     ON CONFLICT (billing, day) DO UPDATE SET cost_usd = cost_usd + excluded.cost_usd
 """
 
+ADD_ITEM_COST = """
+    UPDATE items SET cost_usd = coalesce(cost_usd, 0) + :cost WHERE id = :id
+"""
+"""Book a cost to an item as a column, not an item write: no event, so its version does not move."""
+
 SPEND = """
     SELECT b.billing,
            coalesce((SELECT cost_usd FROM spend WHERE billing = b.billing AND day = :day), 0) AS today_usd,
@@ -748,7 +753,8 @@ def report_usage(
     report too, and renews its lease. Once the seat has registered a session, only `start_session`
     sets its id: a report for another session, from anyone, is refused, so two never take turns
     resetting what is booked and an ended session is never written back. Until a billing is known the
-    cost waits."""
+    cost waits. What is booked is booked to the item the seat holds too (`items.cost_usd`), in the same
+    transaction, so an item's actual cost is what its seats spent while they held it."""
     lane_first = own is not None
     with store.transaction(conn):
         found = store.get_seat(conn, seat)
@@ -775,6 +781,8 @@ def report_usage(
                     conn.execute(
                         ADD_SPEND, {"billing": billing, "day": store.now()[:10], "cost": cost - booked}
                     )
+                    if holding := store.seat_holder(conn, seat):
+                        conn.execute(ADD_ITEM_COST, {"id": holding, "cost": cost - booked})
                 fields["session_booked_usd"] = max(cost, booked)
             elif not same:
                 fields["session_booked_usd"] = 0.0

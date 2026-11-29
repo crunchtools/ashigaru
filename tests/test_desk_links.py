@@ -285,3 +285,31 @@ def test_evidence_from_the_seat_that_lost_the_item_does_not_count(
     dispatch.assign(conn, work, {"seat": OTHER}, "Josui Prime", version)
     assert done(client, work, theirs).json()["code"] == "unproven"
     assert push(client, work, own).json()["code"] in {"not-holder", "stale-session"}
+
+
+def test_a_seats_cost_delta_is_booked_to_the_item_it_holds(conn: sqlite3.Connection) -> None:
+    up_seat(conn, SEAT, lane=LANE)
+    with store.transaction(conn):
+        first = store.insert_item(conn, {"task": "t", "lane": LANE}, "test")
+        second = store.insert_item(conn, {"task": "t", "lane": LANE}, "test")
+    dispatch.report_usage(conn, SEAT, {"session_id": "s1", "cost_usd": 0.5})  # holding nothing yet
+    dispatch.assign(conn, first, {"seat": SEAT}, "Josui Prime")
+    version = (store.get_item(conn, first) or {})["version"]
+    for running in (1.5, 2.0, 2.0):
+        dispatch.report_usage(conn, SEAT, {"session_id": "s1", "cost_usd": running})
+    found = store.get_item(conn, first) or {}
+    assert (found["cost_usd"], found["version"]) == (1.5, version), "booked without an item write"
+    with store.transaction(conn):
+        store.update_item(conn, first, {"state": "done"}, "Josui Prime")
+    dispatch.assign(conn, second, {"seat": SEAT}, "Josui Prime")
+    total = 3.0
+    dispatch.report_usage(conn, SEAT, {"session_id": "s1", "cost_usd": total})
+    assert (
+        (store.get_item(conn, first) or {})["cost_usd"],
+        (store.get_item(conn, second) or {})["cost_usd"],
+    ) == (
+        1.5,
+        1.0,
+    )
+    spent = conn.execute("SELECT sum(cost_usd) FROM spend").fetchone()[0]
+    assert spent == total, "the item's cost is the spend booked while it was held"
