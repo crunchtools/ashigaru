@@ -6,7 +6,38 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `POST /v1/items/{id}/pushes` (seats only) records a push, `{sha, result}`, for the item the seat
+  holds, at its session's epoch: the evidence a DONE needs. 409 `not-holder` unless the seat holds
+  the item, open; 409 `stale-session` from a session the Desk ended or one that did not take it.
+- Items carry `size` (points, set at triage with `ashigaru update --size`) and `cost_usd`: each
+  seat's usage report books its cost delta to the item the seat holds, in the same transaction,
+  without an item write.
+- Schema 16, additive only so a 6.1 Desk still runs on it: the `item_subjects` link table (each
+  subject owned by one item, backfilled from `pr`, then `subject_key`), `items.size`,
+  `items.cost_usd` and `push_evidence`.
+
 ### Changed
+
+- **Breaking:** every new intake item, and the sweep's stuck Dependabot or Renovate PR, enters a new
+  `triage` state. Assign, claim and `next` refuse an item in `triage` or `proposed` (409 `unready`)
+  until triage moves it to `queued`. It settles when its subject closes, like a queued item, and a
+  held one still shows under NEEDS YOU.
+- **Breaking:** `POST /v1/items` is retired: always 410 `retired`, recording nothing, so an id comes
+  only from intake. `ashigaru create`, `ashigaru assign --task` and `desk_create` get the refusal.
+- **Breaking:** filing a proposed child (`ashigaru file`, `desk_file`) is Josui Prime's (admin) only;
+  a seat's findings go to Prime in its report.
+- **Breaking:** a seat's DONE report, or its patch to `review`, moves the item only when its PR head,
+  as the forge last reported it, has a passing push from that seat in the session that took the
+  item; otherwise 409 `unproven`, saying why, and the item stays `working`. An admin's move to review
+  is Josui's override.
+- Linking: a writer's or trusted author's subject (the app's bot included) that names an open item
+  by `Ashigaru-Item: aN`, its head branch or `(aN)` is linked to it in any repo, even when the item
+  already has a PR, and on every delivery, not just the first. A subject with an intake item nobody
+  has touched, edited to name another item, is linked there and its own item folded in (closed
+  `abandoned`); the sweep folds the same way when it reads a subject back. Settling follows every
+  linked subject as it does `pr`. These caused the nine duplicate items of 2026-11-29.
 
 - The seat brief, in the Desk and in the skill's hand-brief template, is rewritten for the
   rebooted pipeline. Seats never file or touch issues or tickets: what they notice goes to Josui
@@ -15,6 +46,11 @@ All notable changes to this project are documented here. The format follows
   end with `(aN)`. Commits and pushes go only through the sdlc hooks, and code is done only as a PR
   whose head passed the push hook. Gatehouse findings are fixed or answered "Not a bug", never
   deferred. The brief shows the item's size in points when triage has set one.
+
+### Fixed
+
+- A finished outcome is closed once when several reads find it due at the same time; each used to
+  close it again, one event apiece.
 
 ## [6.1.0] - 2026-11-29
 

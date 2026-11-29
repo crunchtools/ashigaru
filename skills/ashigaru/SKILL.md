@@ -71,9 +71,13 @@ free (`ashigaru assign a7 --seat "Dolza 1 - Max"`), never the reverse.
 ## The Desk's model
 
 - **Items** are `a1`, `a2`, ..., numbered by the Desk. `mode` is `auto` (Prime
-  runs it to ground) or `manual` (Scott is driving). `state` moves (`queued` →)
-  `assigned` → `working` → `review` → `done`, or `blocked`, `wontdo`,
-  `abandoned`. `wrap` is separate: `wrapping` once `/cc seat` is sent,
+  runs it to ground) or `manual` (Scott is driving). `state` moves `triage` →
+  `queued` → `assigned` → `working` → `review` → `done`, or `blocked`, `wontdo`,
+  `abandoned`. Every new item comes from intake (an issue, a PR, an RT ticket)
+  and starts in `triage`; nothing assigns or claims it until Prime sizes it
+  (`--size`, points) and moves it to `queued`. A seat's DONE reaches `review`
+  only when its PR head has a passing push from that seat (the sdlc push hook
+  records it); otherwise the Desk refuses it, saying why, and it stays `working`. `wrap` is separate: `wrapping` once `/cc seat` is sent,
   `cleared` once the seat is. `after` lists the ids an item waits on.
 - **Seats** are `free`, `busy-auto` (Prime's item), `busy-manual` (Scott's
   hold) or `missing` (never checked in, or its lease lapsed: no request from the
@@ -171,7 +175,7 @@ what moved since you last looked instead of the whole table.
 
 The catch-up is the Desk's own record of the org webhook, so no `gh` sweep
 runs (the Desk's own `sweep` searches the org too). **New** lists every issue and PR first seen in the window: the Desk has
-already queued it, `auto` in its lane when its author may write to the repo or
+already recorded it in `triage`, `auto` in its lane when its author may write to the repo or
 is a trusted author (`ashigaru-crunchtools-com[bot]`), otherwise `held` (no lane, `manual`) until a maintainer adds a lane label. A bot that is not a trusted author (`dependabot[bot]`, `renovate[bot]`) is not queued when first seen; a Dependabot or Renovate PR still open a day later is queued `auto` on exedore-max to land or close, and never listed as an outsider. Its
 title is the source's text, never a brief. **Reopened** lists subjects open
 again at the source whose item is closed: requeue the ones that need work with
@@ -226,7 +230,7 @@ sweep that used to run here is `work`'s catch-up.
 token. It re-reads every open item's subject and PR, searches the org for
 issues and PRs updated since the `sweep-search` mark (queuing a member's or a
 trusted author's, held unless the author writes to that repo; anyone else's, other bots included, is only listed under NEEDS
-YOU as `outsider`, never stored: create it by hand if it is work), and
+YOU as `outsider`, never stored: if it is work, open an issue of ours for it and intake records that), and
 settles everything. A writer's PR links to the open item it names (an
 `Ashigaru-Item: a7` trailer, a branch `fix/a7-<slug>`, or `(a7)`) as that item's
 `pr`. The trailer is the one that always works: a sweep hit carries no branch. It
@@ -259,13 +263,14 @@ or the most recently updated with a ref (`ashigaru get --ref https://github.com/
 
 ## `create`
 
-Record an item without assigning it; it is `queued` unless `--state` says
-otherwise. `--subject-key` only when there is a ref. `--mode manual` keeps a
-queued item for Scott, so `queue` skips it. The task is in Prime's words, never
-the issue's title verbatim:
+Retired: the Desk refuses it (410) and records nothing, so no id is minted
+outside intake. File the work where it lives, an issue, a PR or an RT ticket;
+intake records it in `triage`, and Prime triages it. The first line exits 1, the
+second is what replaces it:
 
 ```sh
-ashigaru create --task "Retry PyPI timeouts in pip-audit" --done-when "PR open, CI green" --ref https://github.com/crunchtools/python-sdlc/issues/66 --subject-key crunchtools/python-sdlc#66 --repo crunchtools/python-sdlc --lane exedore-max --mode auto --filed-by fatherlinux
+ashigaru create --task "Retry PyPI timeouts in pip-audit"
+ashigaru update a7 --size 3 --state queued --task "Retry PyPI timeouts in pip-audit" --done-when "PR open, CI green" --lane exedore-max
 ```
 
 ## `update`
@@ -273,6 +278,8 @@ ashigaru create --task "Retry PyPI timeouts in pip-audit" --done-when "PR open, 
 Set an item's fields; `--clear FIELD` nulls one. Prime uses it for
 `check_after`, closing an item done elsewhere, and requeueing:
 `ashigaru update a7 --check-after 2026-11-18T15:00Z`, `ashigaru update a7 --clear check_after`.
+Triage is an update too: `--size N` (points) and `--state queued` make an intake
+item ready.
 
 ## `mark`
 
@@ -285,7 +292,9 @@ only to replay a window.
 
 The report contract. A seat's `DONE a7: ...` is
 `ashigaru report a7 DONE --text "<result>" --learned "<Learned line>"`, through
-the heredoc form in the Rules when the text came from the seat. BLOCKED takes
+the heredoc form in the Rules when the text came from the seat. A seat's own
+DONE is refused (409 `unproven`, saying why) until its PR head has a passing
+push from it; Prime's report is an override, kept in the item's events. BLOCKED takes
 the blocker as `--text`, WORKING a progress note, and `CC-DONE` marks the
 item's learnings memorized. A Learned of `none` records nothing.
 
@@ -297,10 +306,11 @@ item's learnings memorized. A Learned of `none` records nothing.
 2. **Scale the effort.** One seat for one well-bounded task. Split only along
    lines that cannot collide: separate repositories, or separate files with
    no shared edits. Three to five seats at once is the useful ceiling.
-3. **Record and assign** in one step before briefing, so the brief carries the Desk's id (the item is never seen queued, and a refused assign records nothing):
-   `ashigaru assign --task "<one line>" --done-when "<one line>" --ref <url> --subject-key <key> --repo <owner/repo> --lane exedore-max --outcome RT#1652`,
-   or `ashigaru assign a7 --lane exedore-max` for an item already recorded
-   (`--outcome`/`--outcome-text` set its outcome first; see `outcomes`).
+3. **Assign** the triaged item before briefing, so the brief carries the Desk's id:
+   `ashigaru assign a7 --lane exedore-max` (`--outcome`/`--outcome-text` set its
+   outcome first; see `outcomes`). Only a `queued` item is assigned: one still
+   in `triage` is refused until it is sized and queued. `assign --task`, which
+   recorded a new item, is retired with `create`.
    The Desk picks the lane's seat that has been free longest and isn't held by
    Scott, and never a busy one; `--seat` names a seat instead. If the assign is
    refused, the CLI says why and, for `--task`, nothing was recorded: tell Scott
@@ -426,10 +436,10 @@ assigns instead.
 
 ## `file`
 
-A seat's one proposed child per assignment:
-`ashigaru file a7 --task "Split the parser" --done-when "PR open"` files it
-under the story's outcome as `proposed`, which `queue` lists until Prime
-queues it or it expires.
+Prime only: one proposed child per assignment of a story,
+`ashigaru file a7 --task "Split the parser" --done-when "PR open"`, under the
+story's outcome as `proposed`, which `queue` lists until Prime queues it or it
+expires. A seat is refused; what it finds comes to Prime as its Findings: line.
 
 ## `mcp`
 
