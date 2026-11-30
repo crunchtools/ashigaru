@@ -438,7 +438,7 @@ Settings are flags on `ashigaru-desk serve`, else these environment variables:
 | `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` | a file holding that App's private key (PEM); one that is not an RSA key stops `serve` | none |
 | `ASHIGARU_FORGE_AUTHORS_GITHUB` | comma-separated accounts, such as the app's bot, whose own issues and PRs are trusted as a writer's, so a lane label on one makes it auto-claimable; each forge has its own `ASHIGARU_FORGE_AUTHORS_<FORGE>` | none; the image sets `ashigaru-crunchtools-com[bot]` |
 | `ASHIGARU_FORGE_ORG_GITHUB` | the GitHub org the sweep searches; the sweep runs only with this and the token | none: no sweep |
-| `ASHIGARU_SWEEP_EVERY` | seconds between sweeps | `600` |
+| `ASHIGARU_SWEEP_EVERY` | seconds between sweeps | `3600` |
 | `ASHIGARU_DEPENDABOT_AFTER` | seconds a Dependabot or Renovate PR may stay open before the sweep queues it for an exedore-max seat to land or close | `86400` |
 | `ASHIGARU_TURN_MAX` | seconds a seat turn may stay active, with no write to its row for 10 minutes, before seat reconcile ends it | `10800` |
 | `ASHIGARU_SILENT_AFTER` | seconds a busy seat may go without a write before seat reconcile flags it silent | `900` |

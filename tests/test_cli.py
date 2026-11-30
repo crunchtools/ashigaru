@@ -1835,17 +1835,17 @@ def test_status_renders_the_board(
     ("state", "said"),
     [
         ({"configured": False, "every": None, "running": False, "last": None}, "no sweep runs here"),
-        ({"configured": True, "every": 600, "running": False, "last": None}, "every 10m; no sweep yet"),
+        ({"configured": True, "every": 3600, "running": False, "last": None}, "every 1h00m; no sweep yet"),
         (
             {
-                "configured": True, "every": 600, "running": True, "requested": True,
+                "configured": True, "every": 3600, "running": True, "requested": True,
                 "last": {"started_at": "2026-11-19T10:00:00Z", "finished_at": None},
             },
-            "run requested; running now; every 10m; sweep running for",
+            "run requested; running now; every 1h00m; sweep running for",
         ),
         (
             {
-                "configured": True, "every": 600, "running": False,
+                "configured": True, "every": 3600, "running": False,
                 "last": {
                     "started_at": "2026-11-19T10:00:00Z", "finished_at": "2026-11-19T10:00:05Z",
                     "subjects": 31, "new": 2, "closed": 2, "error": "search: HTTP 403",
@@ -1864,7 +1864,7 @@ def test_sweep_says_whether_it_runs_and_how_the_last_run_went(
 
 
 def test_sweep_run_posts(desk: FakeDesk) -> None:
-    desk.on("POST", "/v1/sweep", (200, {"configured": True, "every": 600, "running": True, "last": None}))
+    desk.on("POST", "/v1/sweep", (200, {"configured": True, "every": 3600, "running": True, "last": None}))
     assert main(["sweep", "--run"]) == 0
     assert [seen.method for seen in desk.seen] == ["POST"]
 

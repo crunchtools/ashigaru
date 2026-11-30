@@ -26,7 +26,7 @@ SETTINGS = {
     "ASHIGARU_DESK_DB": "the SQLite file (serve, health); the image sets /data/desk.db",
     "ASHIGARU_BIND": "the address serve listens on; 127.0.0.1 by default, 0.0.0.0 in the image",
     "ASHIGARU_PORT": "the port serve listens on; 8080 by default",
-    "ASHIGARU_SWEEP_EVERY": "seconds between sweeps of the forge (serve); 600 by default",
+    "ASHIGARU_SWEEP_EVERY": "seconds between sweeps of the forge (serve); 3600 by default",
     "ASHIGARU_DEPENDABOT_AFTER": "seconds a Dependabot or Renovate PR may stay open before the sweep queues "
     "it for an exedore-max seat to land or close (serve); 86400 by default",
     "ASHIGARU_TURN_MAX": "seconds a silent seat turn may stay active before seat reconcile ends it (serve); "

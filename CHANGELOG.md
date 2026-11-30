@@ -39,6 +39,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The sweep runs every hour, not every 10 minutes (`ASHIGARU_SWEEP_EVERY` now defaults to 3600):
+  webhooks are the fast path, and the sweep only catches what they missed. It still runs at startup
+  and on `ashigaru sweep --run`, and the hourly release check still runs on each.
 - **Breaking:** every new intake item, and the sweep's stuck Dependabot or Renovate PR, enters a new
   `triage` state. Assign, claim and `next` refuse an item in `triage` or `proposed` (409 `unready`)
   until triage moves it to `queued`. It settles when its subject closes, like a queued item, and a

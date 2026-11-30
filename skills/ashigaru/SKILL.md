@@ -236,7 +236,7 @@ YOU as `outsider`, never stored: if it is work, open an issue of ours for it and
 settles everything. A writer's PR links to the open item it names (an
 `Ashigaru-Item: a7` trailer, a branch `fix/a7-<slug>`, or `(a7)`) as that item's
 `pr`. The trailer is the one that always works: a sweep hit carries no branch. It
-runs at startup, every 10 minutes and on request, and never writes to GitHub.
+runs at startup, every hour and on request, and never writes to GitHub.
 Prime no longer runs `gh search` or per-PR lookups. The board's last line shows
 `swept 4m ago (31 subjects, 2 new, 2 closed)`; when it shows an error, run
 `ashigaru sweep` to read it, and `ashigaru sweep --run` to run one now (admin;

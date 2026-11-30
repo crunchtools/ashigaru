@@ -59,8 +59,9 @@ from . import intake, releases, store, subjects
 from .forges import Found, IntakeItem, Search, Token
 from .model import Kind, Lane, Mode, State
 
-EVERY = 600.0
-"""Seconds between runs; ASHIGARU_SWEEP_EVERY."""
+EVERY = 3600.0
+"""Seconds between runs, an hour: webhooks are the fast path, and this only catches what they missed;
+ASHIGARU_SWEEP_EVERY."""
 MARK = "sweep-search"
 """The forge time the last finished run's search started from, so the next one reads on."""
 FIRST = timedelta(days=1)
