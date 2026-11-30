@@ -162,6 +162,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `--markdown` reads on a phone (a2074, RT#1679): the Claude app over Remote Control stacked the
+  board's nine-column tables into cards. Every item view (`work`, `status`, `changes`, `list`,
+  `get`, `queue`, `agents`) now prints one list entry per item, `**aN** · seat · mode · state ·
+  size · burned: N/M · outcome — task — next: step`, task and next clipped to 100 characters; views
+  without a task stay tables. The plain terminal tables are unchanged.
+- The board's WORK column was blank on the seat and NEEDS YOU rows: it read `id`, and those rows
+  carry `work`.
 - The catalogue's 34 references are rewritten, not copied from the Desk (constitution P4): ids `r01`-`r34`
   and generic descriptions; their measured points and hours are unchanged.
 - The `desk` extra takes `pyjwt>=2.8` and `cryptography` instead of `pyjwt[crypto]>=2.10`, so the EL10 RPM
@@ -180,6 +187,11 @@ All notable changes to this project are documented here. The format follows
 - Folding an untouched duplicate is one event: the delivery's refresh of the duplicate's `extra`
   (title, labels, source state) used to be written alone, an event with nothing a reader acts on,
   just before the fold.
+
+### Removed
+
+- `ASHIGARU_MD_COLUMNS` and the tmux-pane width `--markdown` fitted its tables to: a list needs no
+  width.
 
 ## [6.1.0] - 2026-11-29
 
