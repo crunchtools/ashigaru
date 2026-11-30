@@ -15,6 +15,10 @@ All notable changes to this project are documented here. The format follows
 
 - NEEDS YOU flags an untagged CHANGELOG version only above the repo's newest tagged release: a gap
   below one is history. About 135 hand-cut versions across the fleet buried the board's real rows.
+- The web UI labels Scott's manual work "Manual" (not "Your session"), tags it manual on the Working
+  station, and leaves its reminders (a seat's question, a quiet hold) off Needs you: he works those as he
+  has time. The stage after Working reads "Finished", not "Review". A Red Hat item Prime runs reads
+  "Red Hat work".
 
 ## [7.1.0] - 2026-11-30
 

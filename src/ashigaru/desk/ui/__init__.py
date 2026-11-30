@@ -20,6 +20,7 @@ import hmac
 import re
 import sqlite3
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
@@ -59,9 +60,14 @@ OVER = 2.0
 MINUTE, HOUR, DAY = 60, 3600, 86400
 CONTEXT_WARN = 70
 """Context use past this percentage turns a seat's bar amber: clear it before a big job."""
-PRIVATE = "Your session"
-PRIVATE_ITEM = "Your item"
-"""A private item no seat of his holds."""
+PRIVATE = "Manual session"
+PRIVATE_ITEM = "Manual item"
+"""A manual item no seat of his holds."""
+RED_HAT = "Red Hat work"
+"""A Vertex-lane item Prime runs: private, but not Scott's manual work."""
+REMINDERS = frozenset({"waiting", "stale"})
+"""NEEDS YOU rows that only remind Scott of his own manual sessions: he works them as he has time,
+so the board leaves them out, at his word. The Seats page and the Working station show them."""
 HOSTS = {
     "Exedore": "Crunchtools builds and code",
     "Dolza": "Host work, and Red Hat work on the Vertex seats",
@@ -72,14 +78,14 @@ STAGES = (
     ("Triage", (State.TRIAGE,), "Nothing waits for triage."),
     ("Queued", (State.QUEUED,), "Nothing queued."),
     ("Working", (State.ASSIGNED, State.WORKING, State.BLOCKED), "No seat is working."),
-    ("Review", (State.REVIEW,), "Nothing in review."),
+    ("Finished", (State.REVIEW,), "Nothing waits to merge."),
     ("Shipped", (State.DONE,), "Nothing shipped today."),
 )
 """The pipeline, left to right: each stage's label, the states it holds, and what an empty station
 says. The board's stations and an item's step bar both come from it; the board's last station holds
 only the done items of the last day."""
 STEP_OF = {state: i for i, (_, states, _) in enumerate(STAGES) for state in states}
-HOT = ("Working", "Review")
+HOT = ("Working", "Finished")
 SHIPPED = "Shipped today"
 """The board's last station: its done items carry the seal."""
 NEEDS_TITLE = {
@@ -194,7 +200,7 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     held = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
     summary = found["summary"]
     return {
-        "needs": [_need(need, owned) for need in found["needs_you"]],
+        "needs": [_need(need, owned) for need in found["needs_you"] if not _reminder(need, owned)],
         "stations": [
             _station(
                 SHIPPED if State.DONE in states else label,
@@ -206,6 +212,13 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
         ],
         "tally": f"{summary['up']} of {summary['seats']} seats up · {summary['open']} open",
     }
+
+
+def _reminder(need: Mapping[str, Any], owned: set[str]) -> bool:
+    """A row that only points Scott at his own manual work: a seat's question, a quiet hold, or his
+    own blocked manual item."""
+    manual = need.get("mode") == Mode.MANUAL or need.get("seat") in owned
+    return need["why"] in REMINDERS or (manual and need["why"] == "blocked")
 
 
 def _shipped(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -234,6 +247,7 @@ def _card(row: dict[str, Any], owned: set[str], sealed: bool) -> dict[str, Any]:
     sized = {"text": f"{size_label(row['size'])} · {row['size']}", "tone": ""} if row.get("size") else None
     pills = (
         (sealed, None),
+        (row.get("mode") == Mode.MANUAL or row.get("seat") in owned, {"text": "manual", "tone": "ai"}),
         (state == State.BLOCKED, {"text": f"blocked {_age(row.get('since'))}".strip(), "tone": "bad"}),
         (bool(meter and meter["ratio"] > 1), {"text": "past its estimate", "tone": "warn"}),
         (state == State.TRIAGE and bool(triage.get("awaiting")), {"text": "needs you", "tone": "warn"}),
@@ -245,7 +259,7 @@ def _card(row: dict[str, Any], owned: set[str], sealed: bool) -> dict[str, Any]:
     pill = next((shown for applies, shown in pills if applies), sized)
     return {
         "id": row["id"],
-        "title": _private_title(row) if private(row, owned) else _clip(row["task"], TITLE_WIDTH),
+        "title": _private_title(row, owned) if private(row, owned) else _clip(row["task"], TITLE_WIDTH),
         "href": f"/ui/items/{row['id']}",
         "seat": _seat_label(row["seat"]) if row.get("seat") else None,
         "pill": pill,
@@ -264,8 +278,10 @@ def private(row: Mapping[str, Any], owned: set[str]) -> bool:
     return row.get("seat") in owned or row.get("mode") == Mode.MANUAL or row.get("lane") == Lane.VERTEX
 
 
-def _private_title(row: Mapping[str, Any]) -> str:
-    return PRIVATE if row.get("seat") else PRIVATE_ITEM
+def _private_title(row: Mapping[str, Any], owned: AbstractSet[str] = frozenset()) -> str:
+    """Manual session or item for Scott's own work, Red Hat work for a Vertex item Prime runs."""
+    manual = row.get("mode") == Mode.MANUAL or row.get("seat") in owned
+    return (PRIVATE if row.get("seat") else PRIVATE_ITEM) if manual else RED_HAT
 
 
 def _meter(row: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -329,7 +345,7 @@ def _state_pill(row: Mapping[str, Any]) -> dict[str, str]:
     tone = {State.BLOCKED: "bad", State.DONE: "ok", State.REVIEW: ""}.get(
         state, "idle" if state in CLOSED else ""
     )
-    text = "won't do" if state == State.WONTDO else str(state)
+    text = {State.WONTDO: "won't do", State.REVIEW: "finished"}.get(state, str(state))
     if state == State.BLOCKED and row.get("since"):
         text = f"blocked {_age(row['since'])}"
     return {"text": text, "tone": tone}
@@ -457,7 +473,7 @@ def seats(conn: sqlite3.Connection) -> dict[str, Any]:
 def _seat(seat: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     work = tasks.get(seat["item"] or "", {})
     if seat["owner"]:
-        pill, task = {"text": "yours", "tone": ""}, PRIVATE
+        pill, task = {"text": "manual", "tone": "ai"}, PRIVATE
     elif seat["missing"]:
         pill = {"text": "missing", "tone": "idle"}
         task = f"Last seen {_age(seat['updated_at'])} ago" if seat.get("updated_at") else "Never checked in"
@@ -465,7 +481,11 @@ def _seat(seat: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]]) -> di
         pill, task = {"text": "free", "tone": "ok"}, "Waiting for work"
     else:
         pill = _busy_pill(seat, work)
-        task = PRIVATE if private(work, set()) else _clip(work.get("task") or "Working", TITLE_WIDTH)
+        task = (
+            _private_title(work)
+            if private(work, set())
+            else _clip(work.get("task") or "Working", TITLE_WIDTH)
+        )
     used, window = seat.get("context_used"), seat.get("context_window")
     pct = round(100 * used / window) if used is not None and window else None
     seen = _age(seat.get("updated_at"))
@@ -487,7 +507,7 @@ def _busy_pill(seat: Mapping[str, Any], work: Mapping[str, Any]) -> dict[str, st
     if state == State.BLOCKED:
         return {"text": "blocked", "tone": "bad"}
     if state == State.REVIEW:
-        return {"text": "review", "tone": ""}
+        return {"text": "finished", "tone": ""}
     if seat["turn"] != "active":
         return {"text": "paused", "tone": "warn"}
     return {"text": "working", "tone": "ok"}

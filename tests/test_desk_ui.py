@@ -91,7 +91,7 @@ def body(ui: TestClient, path: str) -> str:
 
 def test_the_board_shows_needs_you_and_every_station(ui: TestClient, seeded: dict[str, str]) -> None:
     page = body(ui, "/ui")
-    for label in ("Needs you", "Intake", "Triage", "Queued", "Working", "Review", "Shipped today"):
+    for label in ("Needs you", "Intake", "Triage", "Queued", "Working", "Finished", "Shipped today"):
         assert label in page
     shown = (
         "Retry PyPI timeouts in the audit step",
@@ -128,7 +128,7 @@ def test_the_seats_page_groups_by_host(ui: TestClient, seeded: dict[str, str]) -
         assert f"<h3>{host}" in page
     assert "31%" in page, "context use"
     assert "Waiting for work" in page and "Never checked in" in page
-    assert "yours" in page and "Your session" in page
+    assert "manual" in page and "Manual session" in page
 
 
 @pytest.mark.parametrize("page", ["board", "seats", "item"])
@@ -143,7 +143,7 @@ def test_an_unknown_fragment_is_404(ui: TestClient, seeded: dict[str, str]) -> N
 
 
 def test_scotts_own_session_never_shows_its_text(ui: TestClient, seeded: dict[str, str]) -> None:
-    """A manual seat shows "Your session": never its task, prompt, question, done-when or blocker,
+    """A manual seat shows "Manual session": never its task, prompt, question, done-when or blocker,
     on any page or fragment, nor the item it holds, nor its history."""
     paths = [
         "/ui", "/ui/seats", f"/ui/items/{seeded['mine']}", f"/ui/items/{seeded['blocked']}",
@@ -154,7 +154,7 @@ def test_scotts_own_session_never_shows_its_text(ui: TestClient, seeded: dict[st
         for secret in SECRETS:
             assert secret not in page, f"{secret} leaked on {path}"
         assert "redhat/secret-repo" not in page, f"the private item's repo leaked on {path}"
-    assert "Your session" in body(ui, f"/ui/items/{seeded['mine']}")
+    assert "Manual session" in body(ui, f"/ui/items/{seeded['mine']}")
 
 
 def test_the_static_files_are_served(ui: TestClient) -> None:
@@ -210,4 +210,13 @@ def test_the_meter_is_full_at_twice_the_estimate(
 
 
 def test_a_private_item_no_seat_holds_reads_as_yours(ui: TestClient, seeded: dict[str, str]) -> None:
-    assert "Your item" in body(ui, "/ui")
+    assert "Manual item" in body(ui, "/ui")
+
+
+def test_manual_sessions_are_not_reminders_on_the_board(ui: TestClient, seeded: dict[str, str]) -> None:
+    """Scott works his manual sessions as he has time: no NEEDS YOU row for a seat's question, but
+    the Working station tags his item manual and the Seats page lists his seat."""
+    page = body(ui, "/ui")
+    assert "A seat asked you a question" not in page
+    assert ">manual<" in page.replace(" ", "")
+    assert "Manual session" in body(ui, "/ui/seats")
