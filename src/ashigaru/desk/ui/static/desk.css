@@ -146,3 +146,36 @@ nav.tabs a[aria-current="page"] { background: var(--ai); color: var(--sheet); }
   .steps { grid-template-columns: repeat(3, 1fr); }
 }
 @media (prefers-reduced-motion: no-preference) { .card { transition: border-color .15s; } }
+
+/* actions (phase 2): plain forms; one that asks for something opens in place first */
+.btn { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); border-radius: var(--r); padding: 5px 12px; font: 500 13px/1.5 var(--f-body); cursor: pointer; display: inline-block; }
+.btn.primary { background: var(--ai); border-color: var(--ai); color: var(--sheet); }
+.btn.danger { color: var(--bad); }
+.btn:hover { border-color: var(--ai); text-decoration: none; }
+.acts { align-items: flex-start; }
+.acts form { margin: 0; }
+details.more { display: contents; }
+details.more > summary { list-style: none; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more[open] > form { flex-basis: 100%; }
+.acting { display: grid; gap: 8px; }
+.actions { display: grid; gap: 0; }
+.act { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--rule); }
+.act:first-child { border-top: 0; }
+.act p { margin: 0; font-size: 13px; color: var(--ink-2); }
+.act strong { display: block; color: var(--ink); font-size: 14px; }
+.act details.more[open] > form { grid-column: 1 / -1; }
+.act > form { margin: 0; }
+.fill, .confirm { display: grid; gap: 8px; font-size: 13px; margin: 0; }
+.confirm { border: 1px solid var(--bad); background: var(--bad-wash); border-radius: var(--r); padding: 12px; }
+.confirm p { margin: 0; }
+textarea, select, input[type="password"] { font: inherit; border: 1px solid var(--rule); border-radius: var(--r); padding: 6px 8px; background: var(--paper); color: var(--ink); max-width: 100%; }
+textarea { width: 100%; min-height: 64px; }
+input[type="password"] { width: 100%; font-family: var(--f-mono); }
+.status { background: var(--ok-wash); color: var(--ink); border-left: 4px solid var(--ok); border-radius: var(--r); padding: 10px 14px; margin: 0; font-size: 13px; }
+.status.bad { background: var(--bad-wash); border-left-color: var(--bad); }
+nav.tabs form.out { margin: 0; display: inline; }
+nav.tabs form.out button { border: 1px solid transparent; background: none; color: var(--ink-2); padding: 6px 12px; border-radius: 999px; font: 500 14px/1.5 var(--f-body); cursor: pointer; }
+nav.tabs form.out button:hover { color: var(--ink); }
+.narrow { max-width: 560px; }
+.narrow p { margin: 0; }

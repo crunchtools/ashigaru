@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="panel narrow">
+  {% if signed %}
+  <h2>Signed in</h2>
+  <p>This device can act on the Desk. Sign out above to stop.</p>
+  <p><a class="btn" href="/ui">Back to the board</a></p>
+  {% else %}
+  <h2>Sign in to act</h2>
+  <p>Paste your own Desk API key. The Desk keeps a session for this device for 30 days, never the key itself. Only your key signs in; a seat's cannot.</p>
+  <form method="post" action="/ui/signin" class="fill">
+    <label for="key" class="label">Desk API key</label>
+    <input id="key" name="key" type="password" autocomplete="off" required spellcheck="false">
+    <div class="row"><button class="btn primary" type="submit">Sign in</button></div>
+  </form>
+  {% endif %}
+</main>
+{% endblock %}
