@@ -1999,20 +1999,73 @@ def test_bare_work_is_the_seat_board_in_one_call_and_marks_what_changed_seen(
     assert len(desk.calls("POST", "/v1/changes")) == 1
 
 
-def test_work_markdown_links_the_outcome_and_pads_every_table_alike(
-    desk: FakeDesk, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+def test_work_markdown_is_a_list_per_item_that_reads_at_phone_width(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("ASHIGARU_MD_COLUMNS", "136")
     desk.on("GET", "/v1/status", (200, board_()))
     desk.on("POST", "/v1/changes", (200, {}))
     assert main(["work", "--markdown"]) == 0
     out = capsys.readouterr().out
-    assert "[python-sdlc#66](https://github.com/crunchtools/python-sdlc/issues/66)" in out
+    assert "|" not in out, "no table: the Claude app stacks a wide one into cards"
+    outcome = "[python-sdlc#66](https://github.com/crunchtools/python-sdlc/issues/66)"
+    seat = f"- **a7** · Dolza 1 - Max · auto · 🟢 working · {outcome}"
+    assert f"{seat} — Retry PyPI timeouts in the pip-audit step — next: Open the PR" in out
     assert "[RT#1656](https://rt.fatherlinux.com/Ticket/Display.html?id=1656)" in out
-    heads = [line for line in out.splitlines() if line.startswith("| SEAT")]
-    assert len(heads) == len(("seats", "needs you", "changed")), "three tables"
-    assert len(set(heads)) == 1, "the three tables share their widths"
-    assert "🟢 working" in out
+    assert [line for line in out.splitlines() if line.startswith("### ")] == [
+        "### On the seats", "### Needs you", "### Changed since you looked"
+    ]  # fmt: skip
+
+
+def test_a_markdown_entry_names_size_and_burn_and_drops_what_is_empty() -> None:
+    render.MARKDOWN = True
+    try:
+        row = {"work": "a70", "seat": "Exedore 3 - Max", "mode": "auto", "state": "review",
+               "size": 3, "burn": 2.2, "task": "x" * 150, "step": None}  # fmt: skip
+        (entry,) = render.table([row], render.WORK).splitlines()
+    finally:
+        render.MARKDOWN = False
+    assert entry.startswith("- **a70** · Exedore 3 - Max · auto · 👀 review · S·3 · burned: 2/3 — x")
+    assert entry.endswith("x" * (render.PROSE_WIDTH - 1) + "…"), "a long task is clipped"
+    assert "next" not in entry, "an empty next step is left out"
+
+
+@pytest.mark.parametrize(
+    ("row", "columns", "entry"),
+    [
+        ({"id": "a5", "lane": "exedore-max", "mode": "auto", "task": "Ship it",
+          "waits_on": [{"id": "a4", "state": "working"}]}, render.QUEUED,
+         "- **a5** · exedore-max · auto · waits on: a4 working — Ship it"),
+        ({"id": "a6", "parent": "a1", "filed_by": "Exedore 2 - Max", "task": "Split it",
+          "expires_at": "2026-12-01T00:00:00Z"}, render.PROPOSED,
+         "- **a6** · under: a1 · filed by: Exedore 2 - Max · expires: 2026-12-01T00:00:00Z — Split it"),
+        ({"name": "Exedore 4 - Max", "status": "free", "item": None, "since": None, "turn": "idle",
+          "updated_at": None, "task": ""}, render.AGENTS,
+         "- **Exedore 4 - Max** · free · idle · never"),
+    ],
+    ids=["queued", "proposed", "no-lead-falls-back-to-the-first-column"],
+)  # fmt: skip
+def test_a_markdown_entry_is_led_by_its_id_else_its_first_column(
+    row: dict[str, Any], columns: list[render.Column], entry: str
+) -> None:
+    render.MARKDOWN = True
+    try:
+        assert render.table([row], columns) == entry
+    finally:
+        render.MARKDOWN = False
+
+
+def test_a_markdown_table_without_a_task_stays_a_table() -> None:
+    render.MARKDOWN = True
+    try:
+        out = render.table([{"name": "build", "verdict": "pass", "url": None}], render.CHECKS)
+    finally:
+        render.MARKDOWN = False
+    assert out.splitlines()[:2] == ["| CHECK | VERDICT | URL |", "|---|---|---|"]
+
+
+def test_the_work_column_reads_a_board_rows_work_field() -> None:
+    assert render.BOARD_COLUMN["WORK"]({"work": "a7"}) == "a7"
+    assert render.BOARD_COLUMN["WORK"]({"id": "a8"}) == "a8"
 
 
 def test_work_wide_adds_the_id_time_pr_done_when_and_check(
@@ -2058,11 +2111,6 @@ def test_a_needs_you_row_with_no_state_renders(desk: FakeDesk, capsys: pytest.Ca
     assert main(["work", "--markdown"]) == 0
 
 
-def test_a_bad_markdown_width_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ASHIGARU_MD_COLUMNS", "abc")
-    assert config.markdown_columns() > 0
-
-
 def test_a_board_with_nothing_changed_acks_nothing(
     desk: FakeDesk, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -2085,7 +2133,6 @@ def test_a_board_with_nothing_changed_acks_nothing(
     ],
 )  # fmt: skip
 def test_a_markdown_cell_escapes_clips_and_marks(value: Any, header: str, cell: str) -> None:
-    render.MD_CLIP.clear()  # a board an earlier test drew leaves its clip widths behind
     assert render._md_cell(value, header) == cell
 
 

@@ -6,7 +6,6 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from ashigaru.cli import config
 from ashigaru.desk.model import size_label
 
 Column = tuple[str, Callable[[dict[str, Any]], Any]]
@@ -132,6 +131,8 @@ def table(rows: Sequence[dict[str, Any]], columns: Sequence[Column], width: int 
     others are clipped, none below CLIP_MIN and none widened. Every row is one line; `get` shows a
     task in full."""
     raw = [[get(row) for _, get in columns] for row in rows]
+    if MARKDOWN and any(isinstance(value, Whole) for line in raw for value in line):
+        return _md_list(raw, columns)
     if MARKDOWN:
         return _markdown(raw, columns)
     whole, tail = (
@@ -166,18 +167,10 @@ def table(rows: Sequence[dict[str, Any]], columns: Sequence[Column], width: int 
     return "\n".join(lines)
 
 
-MD_CLIP: dict[str, int] = {}
-"""How much text a FLEX column keeps: its width, on one line; `get` shows the rest."""
-MD_WIDTH: dict[str, int] = {}
-"""Each Markdown column's width across every table on the board, set by seat_board(): a header is
-padded to it with PAD, so all three tables share their columns."""
 STATE_MARK = {
     "working": "🟢", "assigned": "🔵", "review": "👀", "blocked": "🛑", "queued": "⏳", "done": "✅",
 }  # fmt: skip
 """Before the state in a Markdown STATE cell."""
-PAD = "\u2800"
-"""A blank cell filler a renderer keeps: a no-break space is whitespace to JavaScript's trim(), so
-Claude Code's table drops it and sizes each table to its own text; the braille blank is not."""
 WIDE_CHAR = 0x2600
 """Above this, a character (an emoji) takes two terminal columns."""
 LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -185,13 +178,15 @@ MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|#~])")
 """What Markdown would read as markup in a cell; seat and forge text is escaped, never rendered."""
 
 
-def _md_cell(value: Any, header: str) -> str:
+def _md_cell(value: Any, header: str, width: int | None = None) -> str:
+    """A value as Markdown: escaped unless it is a link, a mark before a state, and clipped with "…"
+    to `width` (a fixed column's CAP when none is given)."""
     text = " ".join(("" if value is None else str(value)).split())
     if not LINK.fullmatch(text):
         text = MD_SPECIAL.sub(r"\\\1", text)
     if header == "STATE" and text:
         text = f"{STATE_MARK.get(text.split('/')[0], '⚪')} {text}"
-    width = MD_CLIP.get(header) if header in FLEX else CAP.get(header)
+    width = width or CAP.get(header)
     if width and _shown(text) > width:
         if found := LINK.fullmatch(text):
             label = found.group(1)
@@ -207,37 +202,46 @@ def _shown(text: str) -> int:
 
 
 CAP = {"SEAT": 18, "OUTCOME": 20}
-"""The most a fixed column takes before its text is clipped with "…": a longer seat name or outcome
-label never pushes TASK and NEXT out of the terminal."""
-FLEX = ("TASK", "NEXT", "DONE WHEN")
-"""The columns that share what room is left and are clipped to it; every other column is as wide as
-its longest cell, never cut."""
+"""The most a fixed column takes before its text is clipped with "…"."""
+PROSE = ("TASK", "TEXT", "DONE WHEN", "NEXT")
+"""The free-text columns a Markdown list puts after its short fields, each clipped to PROSE_WIDTH."""
+PROSE_WIDTH = 100
+"""How much of a task or next step a Markdown list keeps; `get` shows the rest."""
+LEAD = ("WORK", "QUEUED", "PROPOSED")
+"""The column whose value leads a Markdown list entry, in bold, when the row has one."""
+LABEL = {
+    "BURN": "burned", "BY": "by", "CHANGED": "changed", "CHECK": "check", "DONE WHEN": "done when",
+    "EXPIRES": "expires", "FILED BY": "filed by", "NEXT": "next", "UNDER": "under", "WAITS ON": "waits on",
+}  # fmt: skip
+"""Fields a Markdown list names, where the value alone would not say what it is."""
 
 
-def _fit(rows: list[dict[str, Any]], columns: Sequence[Column]) -> None:
-    """Size the board for the reader's terminal: each fixed column as wide as its longest cell, the
-    FLEX columns an even share of the rest with their text clipped to it, so the table is never wider
-    than the terminal and the renderer never squeezes a short column. Every header is padded to its
-    width, so all three tables share their columns."""
-    MD_WIDTH.clear()
-    MD_CLIP.clear()
-    natural = {h: max([len(h), *(_shown(_md_cell(get(r), h)) for r in rows)]) for h, get in columns}
-    flex = [h for h, _ in columns if h in FLEX]
-    room = (
-        config.markdown_columns()
-        - 4
-        - 3 * len(columns)
-        - 1
-        - sum(w for h, w in natural.items() if h not in FLEX)
-    )
-    share = max(CLIP_MIN, room // max(1, len(flex)))
-    MD_CLIP.update({h: share for h in flex})
-    MD_WIDTH.update({h: min(w, share) if h in FLEX else w for h, w in natural.items()})
+def _md_list(raw: list[list[Any]], columns: Sequence[Column]) -> str:
+    """An item table as a Markdown list, one entry per row, for a chat at phone width (the Claude app
+    turns a wide table into stacked cards): the id in bold, the short fields joined by " · ", then the
+    task and the next step after " — ". Empty and `-` fields are left out."""
+    headers = [h for h, _ in columns]
+    entries = []
+    for line in raw:
+        cells = dict(zip(headers, line, strict=True))
+        lead = next((h for h in LEAD if h in cells and cells[h]), headers[0])
+        short: list[str] = []
+        prose: list[str] = []
+        for header in headers:
+            if header == lead:
+                continue
+            text = _md_cell(cells[header], header, PROSE_WIDTH if header in PROSE else None)
+            if text in ("", "-"):
+                continue
+            named = f"{LABEL[header]}: {text}" if header in LABEL else text
+            (prose if header in PROSE else short).append(named)
+        head = f"**{_md_cell(cells[lead], lead)}**"
+        entries.append("- " + " — ".join([" · ".join([head, *short]), *prose]))
+    return "\n".join(entries)
 
 
 def _markdown(raw: list[list[Any]], columns: Sequence[Column]) -> str:
-    head = [h + PAD * max(0, MD_WIDTH.get(h, 0) - len(h)) for h, _ in columns]
-    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(columns)]
+    lines = ["| " + " | ".join(h for h, _ in columns) + " |", "|" + "---|" * len(columns)]
     lines += [
         "| " + " | ".join(_md_cell(v, h) or " " for v, (h, _) in zip(line, columns, strict=True)) + " |"
         for line in raw
@@ -354,8 +358,6 @@ def seat_board(board: dict[str, Any]) -> str:
     needs = [n for n in board["needs_you"] if n["why"] not in ("held", "outsider")]
     held = len(board["needs_you"]) - len(needs)
     waiting = f"{held} PRs and issues wait for a lane label or a close: ashigaru queue" if held else ""
-    if MARKDOWN:
-        _fit([*rows, *needs, *changed[:CHANGED_SHOWN]], columns)
     sections = [
         ("On the seats", table(rows, columns) if rows else "no seat is busy", ""),
         ("Needs you", table(needs, columns) if needs else "", waiting),
@@ -498,7 +500,7 @@ def burn(row: dict[str, Any]) -> str:
 
 
 BOARD_COLUMN: dict[str, Callable[[dict[str, Any]], Any]] = {
-    "WORK": lambda r: r.get("id"),
+    "WORK": lambda r: r.get("id") or r.get("work"),
     "TIME": lambda r: age(r.get("since") or r.get("updated_at")),
     "SEAT": lambda r: r.get("seat"),
     "MODE": lambda r: r.get("mode"),
