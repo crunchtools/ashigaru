@@ -1,6 +1,8 @@
 ---
 ashigaru_url: https://ashigaru.crunchtools.com
 seat_image: quay.io/crunchtools/claude:latest
+# The test VM is a server: no desktop, so its seats reach none.
+seat_desktops: {}
 seat_access_targets:
   - {host: vm, users: [root, alice], kinds: [vertex, prime], own_kinds: [max], own_users: [root]}
 seat_root_from: ["{{ lookup('env', 'ASHIGARU_VM') }}"]

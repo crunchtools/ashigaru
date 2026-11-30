@@ -82,19 +82,11 @@
   register: seat_fp_out
   changed_when: false
 
-# --- its logins: root (and the desktop user for vertex and prime) ----------
+# --- its logins on the servers: never a desktop, whose keys seat-ssh writes --
 
 - name: Where this seat logs in
   ansible.builtin.set_fact:
-    seat_logins: >-
-      {%- set out = [] -%}
-      {%- for t in seat_access_targets -%}
-        {%- if seat_kind in t.kinds -%}{%- set users = t.users -%}
-        {%- elif seat_kind in (t.own_kinds | default([])) and t.host == inventory_hostname -%}{%- set users = t.own_users -%}
-        {%- else -%}{%- set users = [] -%}{%- endif -%}
-        {%- for u in users -%}{%- set _ = out.append({'host': t.host, 'user': u, 'pin': seat_ssh_from[t.host]}) -%}{%- endfor -%}
-      {%- endfor -%}
-      {{ out }}
+    seat_logins: "{{ seat_access_targets | seat_key_logins(seat_kind, inventory_hostname, seat_ssh_from, seat_desktops) }}"
 
 - name: Its key is a login on each target, pinned to where it arrives from
   ansible.builtin.lineinfile:

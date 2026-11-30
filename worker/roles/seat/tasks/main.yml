@@ -11,6 +11,11 @@
       seat_kind one of max, vertex, prime that this host's seat_kinds defines,
       seat_state present or absent
 
+- name: The inventory names the desktops, whose keys seat-ssh alone writes
+  ansible.builtin.assert:
+    that: seat_desktops is defined and seat_desktops is mapping
+    fail_msg: "seat_desktops must map each desktop to its addresses (worker/README.md, Inventory)"
+
 - name: The seat user's uid
   ansible.builtin.getent:
     database: passwd
