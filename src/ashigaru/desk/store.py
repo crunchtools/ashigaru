@@ -1189,6 +1189,7 @@ def ui_session_owner(conn: sqlite3.Connection, digest: str) -> sqlite3.Row | Non
 
 
 def delete_ui_session(conn: sqlite3.Connection, digest: str) -> None:
+    """End the web UI session whose id hashes to `digest` (sign-out); no row, no change."""
     conn.execute("DELETE FROM ui_sessions WHERE id_sha256 = ?", (digest,))
 
 

@@ -521,6 +521,7 @@ def test_scotts_key_signs_in_and_out(https: TestClient, keys: Keys, desk: dict[s
     found = https.post("/ui/signin", data={"key": keys.scott}, headers=ORIGIN, follow_redirects=False)
     assert found.status_code == HTTPStatus.SEE_OTHER and found.headers["location"] == "/ui?said=signed-in"
     assert "Signed in on this device." in status_line(https.get("/ui?said=signed-in").text)
+    assert "Signed in on this device." in status_line(https.get("/ui/seats?said=signed-in").text)
     out = https.post("/ui/signout", headers=ORIGIN, follow_redirects=False)
     assert out.status_code == HTTPStatus.SEE_OTHER
     assert "Sign in to act" in body(https, "/ui")
