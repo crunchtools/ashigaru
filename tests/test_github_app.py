@@ -90,6 +90,7 @@ class FakeGitHub:
             return self.answer({"id": INSTALLATION})
         if url == f"{github.API}/app/installations/{INSTALLATION}/access_tokens":
             assert method == "POST" and request.data is not None
+            assert isinstance(request.data, bytes)
             assert json.loads(request.data) == {"permissions": github_app.READ}
             self.minted += 1
             return self.answer({"token": f"ghs_{self.minted}", "expires_at": stamp(self.clock.now + HOUR)})

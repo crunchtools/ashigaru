@@ -16,7 +16,7 @@ import pytest
 from test_desk_sweep import FakeForge, sweeping
 
 from ashigaru.desk import dispatch, releases, store, sweep
-from ashigaru.desk.forges import Releases, github
+from ashigaru.desk.forges import Releases, Token, github
 
 REPO = "crunchtools/x"
 CHANGELOG = """# Changelog
@@ -40,7 +40,7 @@ class ReleasingForge(FakeForge):
     shelves: dict[str, Releases | Exception] = dataclasses.field(default_factory=dict)
     read: list[str] = dataclasses.field(default_factory=list)
 
-    def releases(self, repo: str, token: str) -> Releases:
+    def releases(self, repo: str, token: Token) -> Releases:
         assert token == "token"
         self.read.append(repo)
         found = self.shelves[repo]
