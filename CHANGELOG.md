@@ -12,6 +12,12 @@ All notable changes to this project are documented here. The format follows
   the commit (the Desk's `Finisher`, woken by `writeback.kick` from item writes, new webhook deliveries
   and the settling `status` and `work`), not at the next hourly sweep, which stays the retry.
 
+### Fixed
+
+- An item's burn stops when its seat hands it to review, as the catalogue's rate per point is
+  measured, instead of running on while it waits on Prime's merge or release; back in the seat's
+  hands, it runs again. A merged item awaiting release showed four times its size.
+
 ## [7.0.0] - 2026-11-30
 
 ### Added

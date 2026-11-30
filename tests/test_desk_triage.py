@@ -270,6 +270,23 @@ def test_burn_is_the_points_a_seats_hours_come_to(
     assert client.get(f"/v1/items/{waiting}", headers=keys[JOSUI]).json()["burn"] is None
 
 
+def test_burn_stops_when_the_seat_hands_it_to_review(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = held_for(conn, client, 3.0)
+    with store.transaction(conn):
+        handed = _stamp(datetime.now(UTC) - timedelta(hours=2))
+        store.update_item(conn, item, {"state": "review", "at": handed}, JOSUI)
+    per_hour, _ = catalogue.rate(conn)
+    assert per_hour is not None
+    burned = client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["burn"]
+    assert burned == pytest.approx(1.0 / per_hour, abs=0.2), "two hours waiting on Prime are not the seat's"
+    with store.transaction(conn):
+        store.update_item(conn, item, {"state": "working"}, JOSUI)
+    back = client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["burn"]
+    assert back == pytest.approx(3.0 / per_hour, abs=0.2), "back in the seat's hands, it runs again"
+
+
 def test_a_seat_reads_its_own_push_rows_and_an_admin_every_seats(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
