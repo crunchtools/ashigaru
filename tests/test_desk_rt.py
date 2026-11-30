@@ -579,6 +579,16 @@ def test_every_new_delivery_wakes_the_write_back(
     assert woken == ["kick"]
 
 
+@pytest.mark.parametrize("settle", [dispatch.status, dispatch.work], ids=["status", "work"])
+def test_the_settling_views_wake_the_write_back(
+    conn: sqlite3.Connection, settle: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    woken: list[str] = []
+    monkeypatch.setattr(writeback, "KICKS", [lambda: woken.append("kick")])
+    settle(conn)
+    assert woken == ["kick"]
+
+
 def test_kick_with_no_finisher_running_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(writeback, "KICKS", [])
     writeback.kick()
