@@ -14,11 +14,12 @@ import os
 import sqlite3
 import sys
 import urllib.request
+from collections.abc import Mapping
 from datetime import timedelta
 from http import HTTPStatus
 
 from . import auth, importer, reconcile, store, sweep
-from .forges import DEFAULT, FORGES
+from .forges import APPS, DEFAULT, FORGES, Token, app_token
 from .model import Role
 
 SETTINGS = {
@@ -48,6 +49,14 @@ for _forge in FORGES:
         f"comma-separated {_forge} accounts, such as the app's bot, whose own issues and PRs are "
         "trusted as a writer's, so auto-claimable: a lane label on one sets its lane and mode auto (serve)"
     )
+    if _forge in APPS:
+        SETTINGS[f"ASHIGARU_FORGE_APP_ID_{_forge.upper()}"] = (
+            f"the {_forge} App's Client ID (or App ID) the Desk reads as (serve); with the key file "
+            "and the org, it replaces the token for every read"
+        )
+        SETTINGS[f"ASHIGARU_FORGE_APP_KEY_{_forge.upper()}_FILE"] = (
+            f"a file holding that {_forge} App's private key, PEM (serve)"
+        )
     SETTINGS[f"ASHIGARU_FORGE_ORG_{_forge.upper()}"] = (
         f"the {_forge} org the sweep searches (serve); with the token, the Desk reads it back on a timer"
     )
@@ -90,11 +99,22 @@ def webhook_secrets() -> dict[str, list[bytes]]:
     return found
 
 
-def forge_tokens() -> dict[str, str]:
-    """Each forge's API token from ASHIGARU_FORGE_TOKEN_<FORGE>, else the first line of its file."""
-    found: dict[str, str] = {}
+def forge_tokens() -> dict[str, Token]:
+    """Each forge's API credential. For a forge in APPS with ASHIGARU_FORGE_APP_ID_<FORGE>,
+    ASHIGARU_FORGE_APP_KEY_<FORGE>_FILE and ASHIGARU_FORGE_ORG_<FORGE> all set, its App's installation
+    token (a key that cannot be read or is not an RSA key raises, so serve stops rather than every
+    read failing); else the token in ASHIGARU_FORGE_TOKEN_<FORGE>, else the first line of its file."""
+    found: dict[str, Token] = {}
     for forge in FORGES:
-        values = [value.strip() for value in _secrets_in(f"ASHIGARU_FORGE_TOKEN_{forge.upper()}")]
+        name = forge.upper()
+        app_id = setting(f"ASHIGARU_FORGE_APP_ID_{name}").strip() if forge in APPS else ""
+        key_file = setting(f"ASHIGARU_FORGE_APP_KEY_{name}_FILE") if forge in APPS else ""
+        org = setting(f"ASHIGARU_FORGE_ORG_{name}").strip()
+        if app_id and key_file and org:
+            with open(key_file, encoding="utf-8") as held:
+                found[forge] = app_token(forge, app_id, held.read(), org)
+            continue
+        values = [value.strip() for value in _secrets_in(f"ASHIGARU_FORGE_TOKEN_{name}")]
         found[forge] = next((value for value in values if value), "")
     return found
 
@@ -104,10 +124,14 @@ def forge_authors() -> dict[str, list[str]]:
     return {forge: proxies(setting(f"ASHIGARU_FORGE_AUTHORS_{forge.upper()}")) for forge in FORGES}
 
 
-def sweeper(db: str) -> sweep.Sweeper | None:
-    """The default forge's sweep, every ASHIGARU_SWEEP_EVERY seconds, when it has both a token and an
-    org (ASHIGARU_FORGE_ORG_<FORGE>); else None, and nothing is swept."""
-    token, org = forge_tokens()[DEFAULT], setting(f"ASHIGARU_FORGE_ORG_{DEFAULT.upper()}").strip()
+def sweeper(db: str, tokens: Mapping[str, Token] | None = None) -> sweep.Sweeper | None:
+    """The default forge's sweep, every ASHIGARU_SWEEP_EVERY seconds, when it has both a token (or an
+    App) and an org (ASHIGARU_FORGE_ORG_<FORGE>); else None, and nothing is swept. `tokens` is
+    forge_tokens(), passed by serve so the sweep and the app share one App token."""
+    token, org = (
+        (forge_tokens() if tokens is None else tokens)[DEFAULT],
+        setting(f"ASHIGARU_FORGE_ORG_{DEFAULT.upper()}").strip(),
+    )
     if not (token and org):
         return None
     every = float(setting("ASHIGARU_SWEEP_EVERY", str(sweep.EVERY)))
@@ -141,14 +165,15 @@ def serve(args: argparse.Namespace) -> int:
 
     from .api import create_app
 
+    tokens = forge_tokens()
     app = create_app(
         args.db,
         trusted_proxies=proxies(args.trusted_proxies),
         webhook_secrets=webhook_secrets(),
-        forge_tokens=forge_tokens(),
+        forge_tokens=tokens,
         forge_authors=forge_authors(),
     )
-    app.state.sweeper = sweeper(args.db)
+    app.state.sweeper = sweeper(args.db, tokens)
     app.state.reconciler = reconciler(args.db)
     # The app applies the proxy headers itself, and only from trusted_proxies; uvicorn's own
     # handling would trust 127.0.0.1 by default.

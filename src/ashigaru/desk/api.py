@@ -22,6 +22,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from . import auth, changes, dispatch, store, subjects, sweep
 from . import outcomes as served
+from .forges import Token
 from .model import (
     CLOSED,
     MARK_NAME,
@@ -961,7 +962,7 @@ def create_app(
     db_path: str | Path,
     trusted_proxies: Sequence[str] = (),
     webhook_secrets: Mapping[str, Sequence[bytes]] | None = None,
-    forge_tokens: Mapping[str, str] | None = None,
+    forge_tokens: Mapping[str, Token] | None = None,
     forge_authors: Mapping[str, Sequence[str]] | None = None,
 ) -> FastAPI:
     """The service over one SQLite file, migrated before the first request.
@@ -969,7 +970,8 @@ def create_app(
     The client address and scheme come from X-Forwarded-For and X-Forwarded-Proto only when the
     request arrives from one of `trusted_proxies` (addresses or CIDRs); with none, never.
     `webhook_secrets` maps a forge adapter's name to its secrets; with none, every delivery is refused.
-    `forge_tokens` maps it to an API token for permission checks and required checks; with none, all
+    `forge_tokens` maps it to an API token (or a source of one) for permission checks and required
+    checks; with none, all
     intake is held and no commit's CI is success.
     `forge_authors` maps it to accounts whose own subjects are trusted as a writer's: the app's bot.
     A `sweep.Sweeper` set as `app.state.sweeper` before startup runs while the app does (serve sets

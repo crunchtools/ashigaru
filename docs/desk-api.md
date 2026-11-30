@@ -217,7 +217,15 @@ requests and Pull request reviews (`pull_request_review`: submitted or dismissed
 sets the subject's review to approved, changes_requested or dismissed). Its permission checks call the collaborator permission API with
 `ASHIGARU_FORGE_TOKEN_GITHUB`, which needs read access to the repos'
 collaborators, metadata (rulesets, branches), checks and commit statuses, issues and pull requests, and the search API, and
-nothing more. GitHub never calls an app's bot a writer, so
+nothing more. With `ASHIGARU_FORGE_APP_ID_GITHUB`, `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` and
+`ASHIGARU_FORGE_ORG_GITHUB` set, every read goes instead as the App's installation token for the
+org, which covers each repo the App is installed on, new private ones included (a fine-grained PAT
+limited to selected repos gets 403 on those). The Desk mints it as sdlc does (an RS256 JWT, then
+`POST /app/installations/{id}/access_tokens`), asking for read alone: metadata (collaborator
+permissions, rulesets, tags), contents, issues, pull requests, checks and commit statuses, all of
+which the App must hold or GitHub refuses to mint. The collaborator permission API needs only
+metadata, so no organization permission is involved. A token is reused until five minutes before
+it expires, and a failed renewal keeps the old one while it lasts. GitHub never calls an app's bot a writer, so
 the accounts in `ASHIGARU_FORGE_AUTHORS_GITHUB` (the image sets
 `ashigaru-crunchtools-com[bot]`) are trusted as authors of their own issues and
 PRs, so listing an account makes its own subjects auto-claimable: a `lane:*`
@@ -241,7 +249,7 @@ a day shows under NEEDS YOU as `stale` (migration 10 adds the column). A busy
 seat with no write for `ASHIGARU_SILENT_AFTER` (an hour) gets `silent_since`
 and shows as `silent`; any write clears it (migration 11).
 
-**Sweep.** With `ASHIGARU_FORGE_TOKEN_GITHUB` and `ASHIGARU_FORGE_ORG_GITHUB`
+**Sweep.** With `ASHIGARU_FORGE_TOKEN_GITHUB` (or the App, above) and `ASHIGARU_FORGE_ORG_GITHUB`
 set, `serve` runs a sweep at startup, every `ASHIGARU_SWEEP_EVERY` seconds and
 on `POST /sweep`. A run re-reads every open item's subject and PR and settles
 them as a delivery does; searches the org for subjects updated since the
@@ -426,6 +434,8 @@ Settings are flags on `ashigaru-desk serve`, else these environment variables:
 | `ASHIGARU_WEBHOOK_SECRET_GITHUB_FILE` | a file of GitHub's secrets, one per line, all accepted while one rotates | none |
 | `ASHIGARU_FORGE_TOKEN_GITHUB` | a GitHub token that can read collaborator permissions, rulesets, branches, checks, commit statuses, issues and pull requests, and use the search API; each forge has its own `ASHIGARU_FORGE_TOKEN_<FORGE>` | none: all intake is held for Josui, and no commit's CI is `success` |
 | `ASHIGARU_FORGE_TOKEN_GITHUB_FILE` | a file holding that token | none |
+| `ASHIGARU_FORGE_APP_ID_GITHUB` | the Ashigaru App's Client ID (or numeric App ID); with the key file and `ASHIGARU_FORGE_ORG_GITHUB`, every GitHub read goes as the App's installation token and the token above is unused | none: the token above |
+| `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` | a file holding that App's private key (PEM); one that is not an RSA key stops `serve` | none |
 | `ASHIGARU_FORGE_AUTHORS_GITHUB` | comma-separated accounts, such as the app's bot, whose own issues and PRs are trusted as a writer's, so a lane label on one makes it auto-claimable; each forge has its own `ASHIGARU_FORGE_AUTHORS_<FORGE>` | none; the image sets `ashigaru-crunchtools-com[bot]` |
 | `ASHIGARU_FORGE_ORG_GITHUB` | the GitHub org the sweep searches; the sweep runs only with this and the token | none: no sweep |
 | `ASHIGARU_SWEEP_EVERY` | seconds between sweeps | `600` |

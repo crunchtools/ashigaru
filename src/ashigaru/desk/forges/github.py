@@ -27,11 +27,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from ..model import Kind, Verdict, subject_key
-from .base import CIUpdate, Delivery, Found, IntakeItem, Releases, Search, payload_get
+from .base import CIUpdate, Delivery, Found, IntakeItem, Releases, Search, Token, bearer, payload_get
 
 SIGNATURE = "x-hub-signature-256"
 EVENT = "x-github-event"
@@ -75,16 +75,16 @@ def _verdict(status: Any, conclusion: Any) -> Verdict:
     return CONCLUSIONS.get(str(conclusion), Verdict.FAILURE) if status == "completed" else Verdict.PENDING
 
 
-def _headers(token: str) -> dict[str, str]:
+def _headers(token: Token) -> dict[str, str]:
     return {
-        "Authorization": f"Bearer {token}",
+        "Authorization": f"Bearer {bearer(token)}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "ashigaru-desk",
     }
 
 
-def _get(url: str, token: str, timeout: int = 5) -> Any:
+def _get(url: str, token: Token, timeout: int = 5) -> Any:
     """An authenticated GET, parsed as JSON. HTTPError, OSError and ValueError propagate."""
     request = urllib.request.Request(url, headers=_headers(token))
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -117,14 +117,14 @@ _rules: dict[tuple[str, str | None], tuple[float, tuple[str, tuple[Requirement, 
 _clock = time.monotonic
 
 
-def _valid(repo: str, token: str) -> str:
+def _valid(repo: str, token: Token) -> str:
     repo = repo.lower()
     if not (token and REPO.match(repo)):
         raise ValueError("a repo as owner/name and a token are needed")
     return repo
 
 
-def _default_branch(base: str, token: str) -> str:
+def _default_branch(base: str, token: Token) -> str:
     found = _get(base, token)
     name = found.get("default_branch") if isinstance(found, Mapping) else None
     if not isinstance(name, str) or not name:
@@ -132,7 +132,7 @@ def _default_branch(base: str, token: str) -> str:
     return name
 
 
-def _ruleset_checks(base: str, quoted: str, token: str) -> set[Requirement]:
+def _ruleset_checks(base: str, quoted: str, token: Token) -> set[Requirement]:
     """Every `required_status_checks` rule on the branch, repo and org rulesets alike, all pages."""
     names: set[Requirement] = set()
     page = 1
@@ -147,7 +147,7 @@ def _ruleset_checks(base: str, quoted: str, token: str) -> set[Requirement]:
         page += 1
 
 
-def _classic_checks(base: str, quoted: str, token: str) -> set[Requirement]:
+def _classic_checks(base: str, quoted: str, token: Token) -> set[Requirement]:
     """The branch's classic protection: its `checks`, and the legacy `contexts` GitHub mirrors them
     into, kept only for a name `checks` does not carry; none when it is unprotected."""
     classic = payload_get(_get(f"{base}/branches/{quoted}", token), "protection", "required_status_checks")
@@ -161,7 +161,7 @@ def _classic_checks(base: str, quoted: str, token: str) -> set[Requirement]:
     }
 
 
-def required_checks(repo: str, branch: str | None, token: str) -> tuple[str, tuple[Requirement, ...]]:
+def required_checks(repo: str, branch: str | None, token: Token) -> tuple[str, tuple[Requirement, ...]]:
     """The branch (the default one when None) and the sorted checks it requires, by ruleset (org
     rulesets included) or classic protection, each with the App it must come from; remembered for
     RULES_TTL seconds."""
@@ -196,7 +196,7 @@ def _combine(verdicts: list[Verdict]) -> Verdict:
     return next((v for v in verdicts if v in PASSING), Verdict.FAILURE)
 
 
-def _pages(url: str, key: str, token: str) -> list[Mapping[str, Any]]:
+def _pages(url: str, key: str, token: Token) -> list[Mapping[str, Any]]:
     """Every entry under `key` across the pages of `url` (which takes `&page=`), up to `total_count`."""
     entries: list[Mapping[str, Any]] = []
     page = 1
@@ -210,7 +210,7 @@ def _pages(url: str, key: str, token: str) -> list[Mapping[str, Any]]:
         page += 1
 
 
-def reported(repo: str, sha: str, token: str) -> dict[Requirement, Verdict]:
+def reported(repo: str, sha: str, token: Token) -> dict[Requirement, Verdict]:
     """What each check has reported on the commit, by name and the App that ran it: check runs
     (latest) and commit statuses (App None). Never cached."""
     repo = _valid(repo, token)
@@ -426,17 +426,25 @@ class GitHub:
             return Delivery(event, intake=_intake(payload, "pull_request", Kind.STORY, review=True))
         return Delivery(event)
 
-    def may_write(self, repo: str, account: str, token: str) -> bool:
+    def app(self, app_id: str, key_pem: str, org: str) -> Callable[[], str]:
+        """The org installation's token, as github_app mints it (PyJWT and cryptography are loaded
+        only when an App is configured)."""
+        from .github_app import InstallationToken
+
+        return InstallationToken(app_id, key_pem, org)
+
+    def may_write(self, repo: str, account: str, token: Token) -> bool:
         """The collaborator permission API: write, maintain or admin. A bot, an outsider (404), a
         failed call or a name that is not a plain account or repo is no; a failure is logged with
         its status or type, never the token or the response."""
         if not (token and REPO.match(repo) and ACCOUNT.match(account)):
             return False
-        request = urllib.request.Request(
-            f"{API}/repos/{repo}/collaborators/{account}/permission",
-            headers=_headers(token),
-        )
         try:
+            # Inside the try: an App's token is minted here, and a failure to mint is a no too.
+            request = urllib.request.Request(
+                f"{API}/repos/{repo}/collaborators/{account}/permission",
+                headers=_headers(token),
+            )
             with urllib.request.urlopen(request, timeout=5) as response:
                 found = json.load(response)
         except urllib.error.HTTPError as error:
@@ -449,7 +457,7 @@ class GitHub:
             return False
         return isinstance(found, Mapping) and found.get("permission") in WRITERS
 
-    def subject(self, repo: str, number: int, token: str) -> IntakeItem:
+    def subject(self, repo: str, number: int, token: Token) -> IntakeItem:
         """One issue or PR as a delivery would have mapped it, read from the API; a PR takes a second
         call for its merged, draft and head. Read-only."""
         if not (token and REPO.match(repo)):
@@ -465,7 +473,7 @@ class GitHub:
             raise ValueError("the pull request is not an object")
         return _item(pull, repo, Kind.STORY, "pull_request", merged_in=pull)
 
-    def updated(self, org: str, since: str, token: str) -> Search:
+    def updated(self, org: str, since: str, token: Token) -> Search:
         """Every issue and PR in `org` changed at or after `since`, oldest change first, by search.
         GitHub's search refuses (422) a query that does not say `is:issue` or `is:pull-request`, so
         it runs once for each and merges the hits. Not `complete` when the cap of SEARCH_PAGES full
@@ -498,7 +506,7 @@ class GitHub:
         found.sort(key=lambda hit: hit.item.updated_at or "")
         return Search(found, complete=not cut, reached=min(cut) if cut else None)
 
-    def releases(self, repo: str, token: str) -> Releases:
+    def releases(self, repo: str, token: Token) -> Releases:
         """CHANGELOG.md on the default branch (contents API; a 404 is none) and every tag, a page of
         PAGE at a time. Read-only."""
         base = f"{API}/repos/{_valid(repo, token)}"
@@ -524,7 +532,9 @@ class GitHub:
                 return Releases(changelog, frozenset(tags))
             page += 1
 
-    def required(self, repo: str, sha: str, branch: str | None, token: str) -> tuple[str, dict[str, Verdict]]:
+    def required(
+        self, repo: str, sha: str, branch: str | None, token: Token
+    ) -> tuple[str, dict[str, Verdict]]:
         """The branch and each required check's verdict on `sha`; one nobody has reported is pending.
         Names match exactly, and a check required from an App counts only that App's check runs, as
         GitHub's merge gate does: a same-named status or another App's run does not satisfy it."""

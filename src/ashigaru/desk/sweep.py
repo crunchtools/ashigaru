@@ -56,7 +56,7 @@ from typing import Any, Protocol
 from starlette.concurrency import run_in_threadpool
 
 from . import intake, releases, store, subjects
-from .forges import Found, IntakeItem, Search
+from .forges import Found, IntakeItem, Search, Token
 from .model import Kind, Lane, Mode, State
 
 EVERY = 600.0
@@ -146,11 +146,11 @@ in one statement per run."""
 class Reader(Protocol):
     """What a sweep asks of a forge adapter (forges.Forge has all three)."""
 
-    def subject(self, repo: str, number: int, token: str) -> IntakeItem: ...
+    def subject(self, repo: str, number: int, token: Token) -> IntakeItem: ...
 
-    def updated(self, org: str, since: str, token: str) -> Search: ...
+    def updated(self, org: str, since: str, token: Token) -> Search: ...
 
-    def may_write(self, repo: str, account: str, token: str) -> bool: ...
+    def may_write(self, repo: str, account: str, token: Token) -> bool: ...
 
 
 @dataclasses.dataclass(frozen=True)
@@ -159,7 +159,7 @@ class Settings:
     accounts whose own subjects are trusted as a writer's."""
 
     forge: Reader
-    token: str
+    token: Token
     org: str
     authors: frozenset[str] = frozenset()
     every: float = EVERY

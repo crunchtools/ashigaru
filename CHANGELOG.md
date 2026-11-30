@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The Desk reads GitHub as the Ashigaru App when `ASHIGARU_FORGE_APP_ID_GITHUB`,
+  `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` and `ASHIGARU_FORGE_ORG_GITHUB` are set: the sweep, the
+  intake permission check and the required-check gate all use the org installation's token, minted
+  in-process as sdlc mints it (PyJWT, RS256) with read-only permissions, reused until five minutes
+  before it expires. A fine-grained PAT limited to selected repos got 403 on every new private repo;
+  the App's installation covers them. Without the App settings, `ASHIGARU_FORGE_TOKEN_GITHUB` is
+  used exactly as before. `pyjwt[crypto]` joins the `desk` extra.
+
 - `ashigaru hook pre-push before|after`: the Desk's step around sdlc's hook in a seat's git pre-push
   chain, so sdlc never calls the Desk. `before` asks `GET /v1/items/{id}/holder` and exits 1 on a
   409 (`not-holder`, `stale-session`): a seat that no longer holds the item at its session cannot

@@ -30,7 +30,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import ci, intake, store, subjects
 from .api import Conn, Who, errors
-from .forges import FORGES, Delivery, Forge, IntakeItem
+from .forges import FORGES, Delivery, Forge, IntakeItem, Token
 from .model import CIResult, CIWait, Kind, Problem, WebhookAck
 
 MAX_BODY = 2 * 1024 * 1024
@@ -77,7 +77,7 @@ class Access:
     which the forge never calls a writer) whose own subjects are trusted as a writer's. Only as an
     author: such an account's lane label approves nothing."""
 
-    token: str
+    token: Token
     authors: frozenset[str] = frozenset()
 
 

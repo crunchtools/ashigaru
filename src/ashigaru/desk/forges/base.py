@@ -1,6 +1,6 @@
 """The shapes every forge adapter maps into, and the protocol it implements."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -131,10 +131,21 @@ class Releases:
     tags: frozenset[str]
 
 
+Token = str | Callable[[], str]
+"""A forge API credential: a fixed token, or a source asked for the current one before each request
+(an App's installation token, minted and renewed as it nears expiry)."""
+
+
+def bearer(token: Token) -> str:
+    """The token to send now. A source's own errors propagate: OSError when the forge would not mint
+    one, ValueError when its answer could not be read."""
+    return token if isinstance(token, str) else token()
+
+
 class Forge(Protocol):
     name: str
     """The adapter's settings name: its secret is ASHIGARU_WEBHOOK_SECRET_<NAME>, its API token
-    ASHIGARU_FORGE_TOKEN_<NAME>."""
+    ASHIGARU_FORGE_TOKEN_<NAME> (or, for a forge in forges.APPS, an App's installation token)."""
 
     def verify(self, headers: Mapping[str, str], body: bytes, secret: bytes) -> bool:
         """Timing-safe: True only when `body` was signed with `secret`."""
@@ -144,30 +155,41 @@ class Forge(Protocol):
         """Map a verified delivery. Raises ValueError for one it cannot read."""
         ...
 
-    def may_write(self, repo: str, account: str, token: str) -> bool:
+    def may_write(self, repo: str, account: str, token: Token) -> bool:
         """True only when the forge says `account` may write to `repo`; False on any doubt (no
         answer, an error, a name it would not ask about)."""
         ...
 
-    def required(self, repo: str, sha: str, branch: str | None, token: str) -> tuple[str, dict[str, Verdict]]:
+    def required(
+        self, repo: str, sha: str, branch: str | None, token: Token
+    ) -> tuple[str, dict[str, Verdict]]:
         """The branch (`branch`, else the repo's default) and the verdict on `sha` of each check it
         requires, pending for one that has not reported. Raises OSError or ValueError when the forge
         cannot say."""
         ...
 
-    def subject(self, repo: str, number: int, token: str) -> IntakeItem:
+    def subject(self, repo: str, number: int, token: Token) -> IntakeItem:
         """One issue or PR as a delivery would have mapped it, read from the forge. Raises OSError or
         ValueError when the forge cannot say."""
         ...
 
-    def updated(self, org: str, since: str, token: str) -> Search:
+    def updated(self, org: str, since: str, token: Token) -> Search:
         """Every subject in `org` changed at or after `since` (a UTC time as ISO 8601 with a Z),
         oldest change first. Raises OSError or ValueError when the forge cannot say."""
         ...
 
-    def releases(self, repo: str, token: str) -> Releases:
+    def releases(self, repo: str, token: Token) -> Releases:
         """The repo's CHANGELOG.md on its default branch and its tags. Raises OSError or ValueError
         when the forge cannot say."""
+        ...
+
+
+class AppForge(Forge, Protocol):
+    """A forge whose API can be read as an App installed on an org, not with a person's token."""
+
+    def app(self, app_id: str, key_pem: str, org: str) -> Callable[[], str]:
+        """A source of the org installation's token, minted on first use and renewed as it nears
+        expiry. Raises ValueError for an org it cannot name or a key it cannot sign with."""
         ...
 
 
