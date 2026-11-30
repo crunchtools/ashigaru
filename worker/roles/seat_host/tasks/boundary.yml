@@ -1,0 +1,12 @@
+---
+# Seat ssh follows the server a seat runs on, not its billing: a desktop's
+# seats reach every desktop, any other host's reach none, and no
+# seat_access_targets entry names a desktop (seat-ssh writes those keys).
+# Its own file so tests/test_worker_access.py runs it through Ansible.
+- name: Seat ssh stays inside this server's boundary (desktop seats reach every desktop, others none)
+  ansible.builtin.assert:
+    that: seat_boundary | length == 0
+    fail_msg: "{{ seat_boundary | join('; ') }}"
+    quiet: true
+  vars:
+    seat_boundary: "{{ inventory_hostname | seat_boundary_violations(seat_fence_ssh, seat_desktops, seat_access_targets) }}"

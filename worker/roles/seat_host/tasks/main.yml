@@ -18,8 +18,12 @@
       - seat_services_dir is defined
       - seat_pools is defined
       - seat_fence_ssh.max is defined and seat_fence_ssh.vertex is defined
+      - seat_desktops is defined
       - seat_root_from is defined
     fail_msg: "host_vars for {{ inventory_hostname }} are incomplete (worker/README.md, Inventory)"
+
+- name: Seat ssh stays inside this server's boundary
+  ansible.builtin.import_tasks: boundary.yml
 
 - name: Installed packages
   ansible.builtin.package_facts:

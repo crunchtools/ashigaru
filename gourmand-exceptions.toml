@@ -105,3 +105,13 @@ path = "pyproject.toml"
 pattern = "/tmp"
 justification = "the py315 command's venv lives on the sdlc command container's /tmp tmpfs because /repo is mounted read-only; a container path, never a host one"
 classification = "by_design"
+
+# Ansible's plugin loader imports filter_plugins/*.py and instantiates
+# FilterModule itself; nothing in the repo constructs it, by design.
+[[exceptions]]
+check = "dead_structs"
+path = "worker/filter_plugins/seat_access.py"
+pattern = "FilterModule"
+justification = "Ansible's filter plugin loader instantiates FilterModule from filter_plugins/ (ansible.cfg filter_plugins); no repo code constructs it, by contract"
+classification = "by_design"
+

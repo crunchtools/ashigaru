@@ -36,7 +36,9 @@ ansible-playbook -i <inventory>/hosts.yml playbooks/adopt.yml
 
 Adding a seat: the host's registry gives it an address from its kind's pool and
 a PID slot; an ssh key is made on tmpfs and kept in the host's OpenBao; the key
-becomes a login on each target `seat_access_targets` allows its kind, and its
+becomes a login on each server `seat_access_targets` allows its kind (never a
+desktop: `seat-ssh` in crunchtools/josui alone writes a desktop's
+`authorized_keys`), and its
 fingerprint joins every audit host's key map; the address joins its kind's
 gateway egress grant; the Desk gets an identity and a key for it; then the unit
 is written and started, and a shortcut named after it attaches to its pane.
@@ -97,7 +99,15 @@ documented in `inventory.example/`. The ones every seat host needs:
 `seat_user`, `seat_network`, `seat_gateway`, `seat_gateway_unit`,
 `seat_gateway_profiles`, `seat_services_dir` and its siblings, `seat_pools`,
 `seat_fence_ssh`, `seat_ssh_from`, `seat_kinds`; and in `all`,
-`seat_access_targets` and `seat_root_from`.
+`seat_desktops`, `seat_access_targets` and `seat_root_from`.
+
+Seat ssh is bounded by the server a seat runs on, not by its billing. Seats on
+a desktop (`seat_desktops`: Dolza, breetai) may ssh into every desktop; seats
+on any other host (Exedore, gloval) never may. Each host's `seat_fence_ssh`
+lists encode that, and `host.yml` fails when a desktop's lists miss a desktop,
+another host's lists name one, or `seat_access_targets` names one. The seat
+role never writes or removes a key on a desktop; gloval and Exedore stay
+`seat_access_targets`' to manage.
 
 ## Not yet
 
