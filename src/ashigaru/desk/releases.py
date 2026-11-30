@@ -20,7 +20,8 @@ The invariant. A release PR merges the CHANGELOG heading `## [1.2.3]`, and sdlc'
 the merge `v1.2.3`. When the tag never comes (the job refused with an `::error::` nobody read), the
 version is merged but not released. Once every CHECK_EVERY, a sweep run reads each repo the Desk saw
 in the last ACTIVE (a subject, or an item's repo) back from the forge: its default branch CHANGELOG.md
-and its tags. A version heading with neither `v<version>` nor `<version>` as a tag is untagged. It shows
+and its tags. A version heading above the newest tagged one, with neither `v<version>` nor
+`<version>` as a tag, is untagged; a gap below a tagged release is history. It shows
 under NEEDS YOU (`untagged`) once it has been untagged for GRACE, so a tag the release job is about
 to push is not flagged; it leaves as soon as a check finds the tag.
 
@@ -236,10 +237,16 @@ def lease_due(conn: sqlite3.Connection) -> bool:
 
 
 def untagged(changelog: str | None, tags: Iterable[str]) -> list[str]:
-    """The versions the CHANGELOG heads that no tag names, as `v<version>` or `<version>`, in order."""
+    """The versions the CHANGELOG heads above its newest tagged one that no tag names, as `v<version>`
+    or `<version>`, newest first. A gap below a tagged release is history, not a release to finish:
+    a repo's hand-cut years left dozens, and they buried what NEEDS YOU is for."""
     have = frozenset(tags)
-    found = dict.fromkeys(HEADING.findall(changelog or ""))
-    return [version for version in found if f"v{version}" not in have and version not in have]
+    found = []
+    for version in dict.fromkeys(HEADING.findall(changelog or "")):
+        if f"v{version}" in have or version in have:
+            break
+        found.append(version)
+    return found
 
 
 def _stamp(when: datetime) -> str:
@@ -305,6 +312,17 @@ def needs(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[st
             "state": None,
             "text": f"{repo}: CHANGELOG heads {version} but no tag v{version}: tag it or cut it again",
             "since": first,
+            "repo": repo,
+            "version": version,
         }
         for first, repo, version in sorted(rows)
     ]
+
+
+LEASED = "SELECT item FROM releases WHERE repo = ? AND version = ? ORDER BY id DESC LIMIT 1"
+
+
+def leased_by(conn: sqlite3.Connection, repo: str, version: str) -> str | None:
+    """The item whose release lease last named this version, if any: where a note about it goes."""
+    row = conn.execute(LEASED, (repo, version)).fetchone()
+    return str(row[0]) if row else None

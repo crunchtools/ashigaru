@@ -382,6 +382,17 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE items ADD COLUMN fixes TEXT;
     CREATE INDEX items_fixes ON items(fixes) WHERE fixes IS NOT NULL;
     """,
+    # Additive: the web UI's sign-ins, one per device. Each holds the digest of a random id the browser's
+    # cookie carries, never the key, and the key it signed in with, so revoking the key ends them.
+    """
+    CREATE TABLE ui_sessions (
+        id_sha256 TEXT PRIMARY KEY,
+        key_id TEXT NOT NULL REFERENCES api_keys(key_id),
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+    );
+    CREATE INDEX ui_sessions_expiry ON ui_sessions(expires_at);
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {
@@ -1151,6 +1162,35 @@ def key_owner(conn: sqlite3.Connection, key_id: str) -> sqlite3.Row | None:
 
 def touch_key(conn: sqlite3.Connection, key_id: str) -> None:
     conn.execute("UPDATE api_keys SET last_used_at = ? WHERE key_id = ?", (now(), key_id))
+
+
+# Web UI sign-ins
+
+
+def insert_ui_session(conn: sqlite3.Connection, digest: str, key_id: str, expires_at: str) -> None:
+    """Store a sign-in by its id's digest, and drop the ones that have run out."""
+    at = now()
+    conn.execute("DELETE FROM ui_sessions WHERE expires_at <= ?", (at,))
+    conn.execute(
+        "INSERT INTO ui_sessions (id_sha256, key_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+        (digest, key_id, at, expires_at),
+    )
+
+
+def ui_session_owner(conn: sqlite3.Connection, digest: str) -> sqlite3.Row | None:
+    """The identity a live sign-in belongs to, or None for an unknown or expired one, or one whose key
+    was revoked or whose identity was disabled since."""
+    return conn.execute(
+        "SELECT i.name, i.role, k.key_id FROM ui_sessions s"
+        " JOIN api_keys k ON k.key_id = s.key_id JOIN identities i ON i.name = k.identity"
+        " WHERE s.id_sha256 = ? AND s.expires_at > ? AND k.revoked_at IS NULL AND i.disabled_at IS NULL",
+        (digest, now()),
+    ).fetchone()
+
+
+def delete_ui_session(conn: sqlite3.Connection, digest: str) -> None:
+    """End the web UI session whose id hashes to `digest` (sign-out); no row, no change."""
+    conn.execute("DELETE FROM ui_sessions WHERE id_sha256 = ?", (digest,))
 
 
 # Webhooks and CI

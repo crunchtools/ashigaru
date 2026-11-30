@@ -6,8 +6,20 @@
   var dot = document.querySelector(".dot");
   var busy = false;
 
+  // Scott midway through a form: an open confirmation, a typed note, a lane or seat picked. The swap
+  // would throw it away, so the poll waits until he submits or cancels.
+  function touched() {
+    if (main.querySelector("details[open]")) return true;
+    var fields = main.querySelectorAll("textarea, select");
+    for (var i = 0; i < fields.length; i++) {
+      var f = fields[i];
+      if (f.tagName === "TEXTAREA" ? f.value !== f.defaultValue : !f.options[f.selectedIndex].defaultSelected) return true;
+    }
+    return false;
+  }
+
   function poll() {
-    if (document.hidden || busy) return;
+    if (document.hidden || busy || touched()) return;
     busy = true;
     fetch(main.dataset.fragment, { credentials: "same-origin", headers: { "Accept": "text/html" } })
       .then(function (r) {
@@ -37,6 +49,12 @@
     var s = Math.max(0, Math.round((Date.now() - t) / 1000));
     fresh.textContent = "Live · updated " + (s > 90 ? Math.round(s / 60) + " min" : s + " s") + " ago";
   }
+
+  main.addEventListener("click", function (e) {
+    var close = e.target.closest("[data-close]");
+    var open = close && close.closest("details");
+    if (open) open.open = false;
+  });
 
   setInterval(poll, 15000);
   setInterval(tick, 1000);

@@ -144,7 +144,7 @@ back as a tool error carrying the same status and detail.
 
 ## Web UI
 
-`/ui` is a read-only page set for Scott's browser, his phone included (`src/ashigaru/desk/ui/`):
+`/ui` is a page set for Scott's browser, his phone included (`src/ashigaru/desk/ui/`):
 Jinja2 templates and one CSS file, no build step and no framework. Only a private vhost, reachable
 over the WireGuard network alone and proxying nothing but `/ui`, serves it: the vhost sets `X-Ashigaru-Front` to a secret the Desk holds, `ASHIGARU_UI_FRONT_SECRET`, compared in
 constant time. Without the setting, or with the header missing or wrong, every `/ui` path, the CSS and
@@ -161,11 +161,56 @@ pages. The secret opens nothing under `/v1`, `/mcp` or `/webhook/`, and an API k
 
 Scott's own work stays off the page: a seat he holds, and an item it holds, that is manual or that
 sits in the Vertex lane, shows as "Your session" (or "Your item") with its id, state and meter,
-never its task, prompt, question, done-when, blocker, PR or the text in its history. No route
-writes: actions are phase 2 (#300).
+never its task, prompt, question, done-when, blocker, PR or the text in its history. The pages
+above only read. The writes are phase 2, below. A subject held for Scott's approval is not his
+session: its row shows the subject's title and source.
 
 The secret is the vhost's to set and the Desk's to check: a client that sends the header itself
-still needs the secret. Write actions (phase 2) get their own sign-in.
+still needs the secret.
+
+### Phase 2: sign-in and actions (#305)
+
+| Route | |
+|---|---|
+| `GET /ui/signin` | the sign-in form: one field for Scott's own Desk API key |
+| `POST /ui/signin` | opens a session for this device, then 303 to `/ui?said=signed-in`. Only the identity Scott with the `admin` role signs in; any other key, a seat's included, is 403 |
+| `POST /ui/signout` | ends the session and clears the cookie, then 303 to `/ui?said=signed-out` |
+| `POST /ui/items/{id}/{verb}` | one action on one item (below); 404 for an unknown item or verb |
+
+The cookie is `__Host-desk-session`: HttpOnly, Secure, SameSite=Strict, path `/`, 30 days. It holds
+a random id, never the key. The Desk stores the id's SHA-256 in `ui_sessions` (migration 18) with the
+key the browser signed in with, so a copy of the database opens no session. A session ends at
+sign-out, at expiry, or when that key is revoked or its identity disabled.
+
+Every POST passes three checks, in order: the front header (else the 404 an unknown path gets),
+an `Origin` equal to the `Host` it was sent to (else 403), and a session (else 403, "Sign in to
+act"). Sign-in needs the first two. A refusal answers a small HTML page, not the API's JSON.
+
+An action form carries `version`, the item's version when the page was read, which the Desk sends as
+`If-Match`; and `back` (`board` or `item`), the page to return to. Each verb calls what the API's
+route for it calls, as Scott, so the rules are the route's own:
+
+| Verb | Field | Calls |
+|---|---|---|
+| `approve` | `lane` (Exedore, Dolza Max or Vertex) | the triage verdict with Scott's approval (`POST /items/{id}/triage`); for a subject intake held for a maintainer, the approval a lane label would give (trusted, in that lane, `auto`) |
+| `return` | `note` | an item patch: back to triage with the note, no longer awaiting his approval; 409 if it is not awaiting it |
+| `requeue` | | an item patch to `queued`, freeing its seat |
+| `reassign` | `seat` | `POST /items/{id}/assign` |
+| `wontdo` | | an item patch to `wontdo` |
+| `ask` | `note` (at most 2000 characters) | an item patch setting `note`, which Josui's `changes` round lists |
+| `release` | `repo`, `release` | a note on the item whose release lease named that version, asking Josui to release it; 409 once the version has a tag or another item holds the lease |
+
+A stale `version` is 409 with "It changed since you loaded it." and a reload link. Any other refusal
+keeps its own code and says why. A done action is 303 to the page it came from with `?said=` and
+`on=` set, and that page's status line says what happened. A form body over 16 KB is 413.
+
+Each NEEDS YOU row carries the actions its item allows: a subject held for Scott or held by triage,
+`approve` and `wontdo`; an item awaiting his approval at triage, `approve` and `return`; a blocked or
+over-envelope item, `requeue`, `ask` and `wontdo`; an untagged CHANGELOG version, `release`. The Item
+page offers every action that fits its state, `reassign` among them when a free seat sits in the
+item's lane. The fragment poll pauses while a form is open. Untagged rows offer "Ask Prime to
+release" only when a release lease named that version: item creation is retired, so the note goes on
+that item. Without a session the buttons are a "Sign in to act" link.
 
 ## Scott's hold
 
@@ -236,7 +281,7 @@ is additive only, so a 6.1 Desk still runs on it: the `item_subjects` link table
 (each subject owned by one item, backfilled from `pr`, then `subject_key`),
 `items.size`, `items.cost_usd` and `push_evidence`. Migration 16 is additive too,
 so the Desk that applied 15 still runs on it: `items.source_closed_at` and the
-`releases` table.
+`releases` table. Migration 18 is additive too: `ui_sessions`, the web UI's sign-ins.
 Times are UTC, `YYYY-MM-DDTHH:MM:SSZ`.
 
 **Work trees.** One level deep: an outcome's stories name it as `parent`, and a

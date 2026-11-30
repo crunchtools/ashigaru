@@ -261,6 +261,15 @@ def _approval(item: IntakeItem) -> dict[str, Any]:
     }
 
 
+def approve(existing: dict[str, Any], lane: Lane, who: str) -> dict[str, Any]:
+    """The patch a maintainer's approval on the Desk makes to a held item, as a lane label at the source
+    would (`_trust`): trusted, tied to the head it was held at, in that lane, auto."""
+    extra = existing["extra"]
+    approval = {"approved_by": who, "approved_at": store.now(), "approved_lane": lane}
+    head = {"approved_head": extra["held_head"]} if extra.get("held_head") else {}
+    return {"extra": {**extra, "trusted": True, **approval, **head}, "lane": lane, "mode": Mode.AUTO}
+
+
 def _authored(item: IntakeItem) -> dict[str, Any]:
     """A writer's own subject is tied to its head like an approval, so a push by anyone else holds it."""
     return {"approved_head": item.head} if item.head is not None else {}

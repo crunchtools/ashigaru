@@ -19,8 +19,10 @@
       <a href="/ui"{% if page == "board" %} aria-current="page"{% endif %}>Board</a>
       {% if page == "item" %}<a aria-current="page">Item</a>{% endif %}
       <a href="/ui/seats"{% if page == "seats" %} aria-current="page"{% endif %}>Seats</a>
+      {% if signed %}<form method="post" action="/ui/signout" class="out"><button type="submit">Sign out</button></form>{% else %}<a href="/ui/signin"{% if page == "signin" %} aria-current="page"{% endif %}>Sign in</a>{% endif %}
     </nav>
   </header>
+  {% if status_line %}<p class="status{% if status_line.tone %} {{ status_line.tone }}{% endif %}" role="status">{{ status_line.text }}{% if status_line.reload %} <a href="{{ status_line.reload }}">Reload</a>{% endif %}</p>{% endif %}
 {% block body %}{% endblock %}
 </div>
 </body>

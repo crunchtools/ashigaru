@@ -1,3 +1,4 @@
+{% from "_actions.html" import forms %}
 <div class="panel item">
   <div class="row"><span class="id">{{ item.id }}{% if item.repo %} · {{ item.repo }}{% endif %}</span>{% for p in item.pills %}<span class="pill {{ p.tone }}">{{ p.text }}</span>{% endfor %}</div>
   <h2>{{ item.title }}</h2>
@@ -17,6 +18,11 @@
     {% for term, value, href in item.facts %}<dt>{{ term }}</dt><dd>{% if href %}<a href="{{ href }}">{{ value }}</a>{% else %}{{ value }}{% endif %}</dd>
     {% endfor %}
   </dl>
+  {% endif %}
+  {% if item.actions %}
+  <div class="acting"><span class="label">Actions</span>
+    {{ forms(item.actions, item.id, item.version, "item", signed, True) }}
+  </div>
   {% endif %}
   <div><span class="label">History</span>
     {% if item.history %}

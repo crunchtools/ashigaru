@@ -448,7 +448,9 @@ def test_the_migration_is_additive_so_the_desk_before_it_still_runs(tmp_path: Pa
     after = columns(old)
     for table, cols in before.items():
         assert after[table][: len(cols)] == cols, table
-    assert set(after) - set(before) == {"releases"}
+    assert set(after) - set(before) == {"releases", "ui_sessions"}, (
+        "the web UI's sign-ins, a table of their own"
+    )
     added, fixes = after["items"][len(before["items"]) :]
     assert (added[1], added[3], added[4]) == ("source_closed_at", 0, None)  # nullable, no default
     assert (fixes[1], fixes[3], fixes[4]) == ("fixes", 0, None), "Phase 6's link, additive too"

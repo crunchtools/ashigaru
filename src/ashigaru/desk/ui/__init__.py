@@ -8,8 +8,13 @@ API keys are their own. Write actions (phase 2) get their own sign-in.
 
 The pages read what the views already compute: the board's NEEDS YOU (dispatch.status), the check
 table with each item's burn (store.check, catalogue.annotate), the done items, an item's events, and
-the seats (dispatch.seats). Nothing here writes. GET /ui/fragment/{page} answers the live part of a
-page alone, which a few lines of JS swap in every 15 s.
+the seats (dispatch.seats). GET /ui/fragment/{page} answers the live part of a page alone, which a few
+lines of JS swap in every 15 s, unless Scott is midway through a form.
+
+Phase 2 puts Scott's unblock buttons on each NEEDS YOU row they answer and on the Item page (`actions`);
+the forms post to actions.py, which needs his sign-in (session.py). Without one, the buttons are a
+"Sign in to act" link. A subject held for his approval is not his session: its row shows its title and
+source.
 
 Scott's own sessions are his: a seat he holds (`owner`), and any item it holds, is manual, or sits in
 the Vertex lane, shows as "Your session" with its id, state and meter, never its task, prompt,
@@ -20,6 +25,7 @@ import hmac
 import re
 import sqlite3
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
@@ -28,9 +34,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from .. import catalogue, dispatch, store, subjects
+from .. import auth, catalogue, dispatch, releases, store, subjects
 from .. import outcomes as served
-from ..model import CLOSED, Lane, Mode, State, size_label
+from ..model import CLOSED, Lane, Mode, SeatStatus, State, Wrap, size_label
+from . import session
 
 HERE = Path(__file__).parent
 TEMPLATES = Environment(
@@ -59,9 +66,14 @@ OVER = 2.0
 MINUTE, HOUR, DAY = 60, 3600, 86400
 CONTEXT_WARN = 70
 """Context use past this percentage turns a seat's bar amber: clear it before a big job."""
-PRIVATE = "Your session"
-PRIVATE_ITEM = "Your item"
-"""A private item no seat of his holds."""
+PRIVATE = "Manual session"
+PRIVATE_ITEM = "Manual item"
+"""A manual item no seat of his holds."""
+RED_HAT = "Red Hat work"
+"""A Vertex-lane item Prime runs: private, but not Scott's manual work."""
+REMINDERS = frozenset({"waiting", "stale"})
+"""NEEDS YOU rows that only remind Scott of his own manual sessions: he works them as he has time,
+so the board leaves them out, at his word. The Seats page and the Working station show them."""
 HOSTS = {
     "Exedore": "Crunchtools builds and code",
     "Dolza": "Host work, and Red Hat work on the Vertex seats",
@@ -72,14 +84,14 @@ STAGES = (
     ("Triage", (State.TRIAGE,), "Nothing waits for triage."),
     ("Queued", (State.QUEUED,), "Nothing queued."),
     ("Working", (State.ASSIGNED, State.WORKING, State.BLOCKED), "No seat is working."),
-    ("Review", (State.REVIEW,), "Nothing in review."),
+    ("Finished", (State.REVIEW,), "Nothing waits to merge."),
     ("Shipped", (State.DONE,), "Nothing shipped today."),
 )
 """The pipeline, left to right: each stage's label, the states it holds, and what an empty station
 says. The board's stations and an item's step bar both come from it; the board's last station holds
 only the done items of the last day."""
 STEP_OF = {state: i for i, (_, states, _) in enumerate(STAGES) for state in states}
-HOT = ("Working", "Review")
+HOT = ("Working", "Finished")
 SHIPPED = "Shipped today"
 """The board's last station: its done items carry the seal."""
 NEEDS_TITLE = {
@@ -104,6 +116,20 @@ SPOKEN = ("blocked_reason", "result", "next", "note")
 FIELDS = ("state", "seat", "pr", "lane", "mode", "size")
 """An event's short fields the history names with their values."""
 QUIET = frozenset({"updated_at", "version", "epoch", "queued_at", "assigned_at", "closed_at", "cleared_at"})
+LANES: dict[str, str] = {Lane.EXEDORE_MAX: "Exedore", Lane.DOLZA_MAX: "Dolza Max", Lane.VERTEX: "Vertex"}
+"""The lanes Scott approves work into, and what the buttons call them."""
+ROW_ACTS = {
+    "held": ("approve", "wontdo"),
+    "triage-held": ("approve", "wontdo"),
+    "triage-approval": ("approve", "return"),
+    "blocked": ("requeue", "ask", "wontdo"),
+    "over-envelope": ("requeue", "ask", "wontdo"),
+    "untagged": ("release",),
+}
+"""The actions each NEEDS YOU row carries, of those its item allows (`actions`)."""
+REQUEUES = frozenset({State.ASSIGNED, State.WORKING, State.BLOCKED})
+REASSIGNS = frozenset({State.QUEUED, *REQUEUES})
+STALE = "It changed since you loaded it."
 
 router = APIRouter(include_in_schema=False)
 
@@ -111,8 +137,12 @@ router = APIRouter(include_in_schema=False)
 def mount(app: Any) -> None:
     """Serve the UI on `app`. Until serve sets `app.state.ui_front` (ASHIGARU_UI_FRONT_SECRET), every
     /ui path is 404."""
+    from . import actions  # its routes read this module's pages
+
     app.state.ui_front = None
     app.include_router(router)
+    app.include_router(actions.router)
+    app.add_exception_handler(actions.Refused, actions.refused)
 
 
 def front(request: Request) -> str:
@@ -137,36 +167,57 @@ Conn = Annotated[sqlite3.Connection, Depends(connection)]
 Scott = Annotated[str, Depends(front)]
 
 
+Said = Annotated[str, Query()]
+
+
 @router.get("/ui", response_class=HTMLResponse)
-def board_page(who: Scott, conn: Conn) -> HTMLResponse:
-    fragment_url = "/ui/fragment/board"
-    return _render("board.html", {**board(conn), "page": "board", "title": "Board", "fragment": fragment_url})
+def board_page(who: Scott, request: Request, conn: Conn, said: Said = "", on: Said = "") -> HTMLResponse:
+    """The board, its buttons shown when this device is signed in, and what the last action did."""
+    signed = session.holder(conn, request)
+    return page(conn, "board", signed, status_line=told(conn, said, on))
 
 
 @router.get("/ui/seats", response_class=HTMLResponse)
-def seats_page(who: Scott, conn: Conn) -> HTMLResponse:
-    fragment_url = "/ui/fragment/seats"
-    return _render("seats.html", {**seats(conn), "page": "seats", "title": "Seats", "fragment": fragment_url})
+def seats_page(who: Scott, request: Request, conn: Conn, said: Said = "") -> HTMLResponse:
+    """Every seat by host, and what the last action did (sign-in and sign-out land here too)."""
+    signed = session.holder(conn, request)
+    return page(conn, "seats", signed, status_line=told(conn, said, ""))
 
 
 @router.get("/ui/items/{item_id}", response_class=HTMLResponse)
-def item_page(who: Scott, conn: Conn, item_id: str) -> HTMLResponse:
-    found = item(conn, item_id)
-    shown = found["item"]["id"]
-    return _render(
-        "item.html", {**found, "page": "item", "title": shown, "fragment": f"/ui/fragment/item?id={shown}"}
-    )
+def item_page(who: Scott, request: Request, conn: Conn, item_id: str, said: Said = "") -> HTMLResponse:
+    """One item, its buttons shown when this device is signed in, and what the last action did."""
+    signed = session.holder(conn, request)
+    return page(conn, "item", signed, item_id, told(conn, said, item_id))
+
+
+def page(
+    conn: sqlite3.Connection,
+    name: str,
+    signed: auth.Caller | None,
+    item_id: str = "",
+    status_line: dict[str, Any] | None = None,
+) -> HTMLResponse:
+    """A whole page, `board`, `seats` or `item`, with the line that says what an action did; a refused
+    action's line carries the status `code` the page answers with."""
+    found = item(conn, item_id) if name == "item" else board(conn) if name == "board" else seats(conn)
+    shown = found["item"]["id"] if name == "item" else name.title()
+    fragment = f"/ui/fragment/item?id={shown}" if name == "item" else f"/ui/fragment/{name}"
+    context = {**found, "title": shown, "fragment": fragment, "page": name}
+    context |= {"signed": signed is not None, "status_line": status_line}
+    return _render(f"{name}.html", context, (status_line or {}).get("code", status.HTTP_200_OK))
 
 
 @router.get("/ui/fragment/{page}", response_class=HTMLResponse)
 def fragment(
-    who: Scott, conn: Conn, page: str, item_id: Annotated[str, Query(alias="id")] = ""
+    who: Scott, request: Request, conn: Conn, page: str, item_id: Annotated[str, Query(alias="id")] = ""
 ) -> HTMLResponse:
     """The live part of a page alone, for the poll; `id` names the item for `item`."""
+    signed = session.holder(conn, request)
     if page not in PAGES:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     context = item(conn, item_id) if page == "item" else board(conn) if page == "board" else seats(conn)
-    return _render(f"{page}_body.html", context)
+    return _render(f"{page}_body.html", {**context, "signed": signed is not None, "page": page})
 
 
 @router.get("/ui/static/{name}")
@@ -178,10 +229,39 @@ def static_file(who: Scott, name: str) -> FileResponse:
     return FileResponse(path, media_type=media)
 
 
-def _render(template: str, context: dict[str, Any]) -> HTMLResponse:
+def _render(template: str, context: dict[str, Any], code: int = status.HTTP_200_OK) -> HTMLResponse:
     updated = store.now()
     body = TEMPLATES.get_template(template).render(**context, updated=updated)
-    return HTMLResponse(body, headers={UPDATED: updated, "Cache-Control": "no-store"})
+    return HTMLResponse(body, code, headers={UPDATED: updated, "Cache-Control": "no-store"})
+
+
+def told(conn: sqlite3.Connection, said: str, item_id: str) -> dict[str, Any] | None:
+    """The status line after an action (SAID), from what the item is now: `said` names the action,
+    `on` its item. None for nothing said, or a word no action says."""
+    needs_item = said == "approved" or "{" in SAID.get(said, "")
+    row = store.get_item(conn, item_id) if item_id and needs_item else None
+    if said == "approved" and row is not None and row["state"] == State.TRIAGE:
+        said = "approved-triage"
+    if said not in SAID or (row is None and "{" in SAID[said]):
+        return None
+    lane = LANES.get(row["lane"], row["lane"] or "") if row else ""
+    seat = _seat_label(row["seat"]) if row and row.get("seat") else "a seat"
+    return {"text": SAID[said].format(lane=lane, seat=seat, id=row["id"] if row else ""), "tone": "ok"}
+
+
+SAID = {
+    "approved": "Approved. It goes to the next free {lane} seat.",
+    "approved-triage": "Approved for {lane}. Prime sizes it at triage.",
+    "returned": "Sent back to triage. Prime reads your note on its next round.",
+    "requeued": "Requeued. It goes to the next free {lane} seat.",
+    "reassigned": "Reassigned to {seat}.",
+    "wontdo": "Closed as won't do.",
+    "asked": "Asked. Prime picks it up on its next round.",
+    "release": "Asked. Prime picks up the release on its next round, from {id}.",
+    "signed-in": "Signed in on this device.",
+    "signed-out": "Signed out.",
+}
+"""What the status line says after each action, by the word the action redirects with."""
 
 
 # The pages' data
@@ -194,7 +274,7 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     held = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
     summary = found["summary"]
     return {
-        "needs": [_need(need, owned) for need in found["needs_you"]],
+        "needs": [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)],
         "stations": [
             _station(
                 SHIPPED if State.DONE in states else label,
@@ -206,6 +286,13 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
         ],
         "tally": f"{summary['up']} of {summary['seats']} seats up · {summary['open']} open",
     }
+
+
+def _reminder(need: Mapping[str, Any], owned: set[str]) -> bool:
+    """A row that only points Scott at his own manual work: a seat's question, a quiet hold, or his
+    own blocked manual item."""
+    manual = need.get("mode") == Mode.MANUAL or need.get("seat") in owned
+    return need["why"] in REMINDERS or (manual and need["why"] == "blocked")
 
 
 def _shipped(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -234,6 +321,10 @@ def _card(row: dict[str, Any], owned: set[str], sealed: bool) -> dict[str, Any]:
     sized = {"text": f"{size_label(row['size'])} · {row['size']}", "tone": ""} if row.get("size") else None
     pills = (
         (sealed, None),
+        (
+            (row.get("mode") == Mode.MANUAL or row.get("seat") in owned) and not held(row),
+            {"text": "manual", "tone": "ai"},
+        ),
         (state == State.BLOCKED, {"text": f"blocked {_age(row.get('since'))}".strip(), "tone": "bad"}),
         (bool(meter and meter["ratio"] > 1), {"text": "past its estimate", "tone": "warn"}),
         (state == State.TRIAGE and bool(triage.get("awaiting")), {"text": "needs you", "tone": "warn"}),
@@ -245,7 +336,7 @@ def _card(row: dict[str, Any], owned: set[str], sealed: bool) -> dict[str, Any]:
     pill = next((shown for applies, shown in pills if applies), sized)
     return {
         "id": row["id"],
-        "title": _private_title(row) if private(row, owned) else _clip(row["task"], TITLE_WIDTH),
+        "title": _private_title(row, owned) if private(row, owned) else _clip(_title(row), TITLE_WIDTH),
         "href": f"/ui/items/{row['id']}",
         "seat": _seat_label(row["seat"]) if row.get("seat") else None,
         "pill": pill,
@@ -259,13 +350,31 @@ def _owned(conn: sqlite3.Connection) -> set[str]:
     return {seat["name"] for seat in dispatch.seats(conn) if seat["owner"]}
 
 
-def private(row: Mapping[str, Any], owned: set[str]) -> bool:
-    """Scott's own: held by a seat he holds, manual, or in the Vertex (Red Hat) lane."""
-    return row.get("seat") in owned or row.get("mode") == Mode.MANUAL or row.get("lane") == Lane.VERTEX
+def private(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
+    """Scott's own: held by a seat he holds, manual, or in the Vertex (Red Hat) lane. A subject held for
+    his approval is manual only until he approves it: it is not his session."""
+    mine = row.get("seat") in owned or row.get("mode") == Mode.MANUAL
+    return row.get("lane") == Lane.VERTEX or (mine and not held(row))
 
 
-def _private_title(row: Mapping[str, Any]) -> str:
-    return PRIVATE if row.get("seat") else PRIVATE_ITEM
+def held(row: Mapping[str, Any]) -> bool:
+    """Waiting, seatless, for Scott's approval: a subject intake held for a maintainer's, or an item
+    triage held for his."""
+    extra = row.get("extra") or {}
+    waiting = extra.get("trusted") is False or extra.get("triage", {}).get("awaiting") == "held"
+    return waiting and not row.get("seat") and row.get("state") in (State.TRIAGE, State.QUEUED)
+
+
+def _title(row: Mapping[str, Any]) -> str:
+    """The item's task, or for a held subject its source's title: intake's task only says to read it."""
+    title = (row.get("extra") or {}).get("title") if held(row) else None
+    return str(title or row["task"])
+
+
+def _private_title(row: Mapping[str, Any], owned: AbstractSet[str] = frozenset()) -> str:
+    """Manual session or item for Scott's own work, Red Hat work for a Vertex item Prime runs."""
+    manual = row.get("mode") == Mode.MANUAL or row.get("seat") in owned
+    return (PRIVATE if row.get("seat") else PRIVATE_ITEM) if manual else RED_HAT
 
 
 def _meter(row: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -284,21 +393,111 @@ def _meter(row: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _need(need: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
-    why = need["why"]
-    hidden = need.get("seat") in owned or why == "waiting" or private(need, owned)
-    ident = need.get("work") or (_seat_label(need["seat"]) if need.get("seat") else "")
-    if hidden:
-        text = f"{_seat_label(need['seat'])}: {PRIVATE.lower()}" if need.get("seat") else PRIVATE_ITEM
-    else:
-        text = _clip(" ".join(part for part in (need.get("task"), need.get("text")) if part), TEXT_WIDTH)
+def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
+    """A NEEDS YOU row, with the actions that answer it: for an untagged version, a note to the item
+    whose release lease named it, when one did."""
+    why, work = need["why"], need.get("work")
+    if why == "untagged":
+        work = releases.leased_by(conn, need.get("repo") or "", need.get("version") or "")
+    row = store.get_item(conn, work) if work else None
+    order = ROW_ACTS.get(why, ())
+    asked = [a for a in offered(conn, row, owned, need) if a["verb"] in order] if row is not None else []
     return {
+        **_need_text(need, row if work == need.get("work") else None, owned),
         "title": NEEDS_TITLE.get(why, why),
-        "ident": ident,
-        "text": text or None,
+        "ident": need.get("work") or (_seat_label(need["seat"]) if need.get("seat") else ""),
         "tone": "bad" if why in BAD else "ai" if why in AI else "",
         "href": f"/ui/items/{need['work']}" if need.get("work") else None,
+        "target": {"id": row["id"], "version": row["version"]} if row is not None else None,
+        "actions": sorted(asked, key=lambda a: order.index(a["verb"])),
     }
+
+
+def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: set[str]) -> dict[str, Any]:
+    """What a NEEDS YOU row says: nothing of Scott's own sessions, a held subject's title and source,
+    else the task and why it waits."""
+    if need.get("seat") in owned or need["why"] == "waiting" or private(row or need, owned):
+        seat = need.get("seat")
+        return {"text": f"{_seat_label(seat)}: {PRIVATE.lower()}" if seat else PRIVATE_ITEM, "source": None}
+    if row is not None and held(row):
+        ref = row.get("ref") or ""
+        source = {"text": row.get("subject_key") or ref, "href": ref} if ref.startswith("https://") else None
+        return {"text": _clip(_title(row), TEXT_WIDTH), "source": source}
+    told = _clip(" ".join(part for part in (need.get("task"), need.get("text")) if part), TEXT_WIDTH)
+    return {"text": told or None, "source": None}
+
+
+def offered(
+    conn: sqlite3.Connection,
+    row: Mapping[str, Any],
+    owned: AbstractSet[str],
+    need: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """What Scott can do to the item from here, gentlest first. Each is a form actions.py answers:
+    `verb`, its button `label` and `tone`, a `blurb` for the Item page, what it asks for (`input`: a
+    lane, a note or a seat), and the inline `confirm` it takes when it closes the item or takes it
+    from a seat."""
+    state, extra = row["state"], row.get("extra") or {}
+    named = _private_title(row, owned) if private(row, owned) else _clip(_title(row), TITLE_WIDTH)
+    lane = LANES.get(row.get("lane") or "", row.get("lane") or "its lane")
+    holder = _seat_label(row["seat"]) if row.get("seat") else None
+    awaiting = extra.get("triage", {}).get("awaiting") if state == State.TRIAGE else None
+    auto = row.get("mode") == Mode.AUTO
+    free = _free_seats(conn, row.get("lane")) if auto and state in REASSIGNS else []
+    untagged = need if need is not None and need["why"] == "untagged" else None
+    chosen = row.get("lane") or Lane.EXEDORE_MAX
+    lanes = [{"value": value, "label": label, "selected": value == chosen} for value, label in LANES.items()]
+    seats = [{"value": name, "label": _seat_label(name), "selected": False} for name in free]
+    moves = f"Frees {holder} and gives it to" if holder else "Gives it to"
+    offers = (
+        (
+            bool(awaiting or held(row)),
+            ("approve", "Approve", "Queue it in the lane you pick.", "primary", "lane"),
+        ),
+        (
+            awaiting == "approval",
+            ("return", "Send back to triage", "Prime sizes it again, with your note.", "", "note"),
+        ),
+        (auto and state in REQUEUES, ("requeue", "Requeue", f"{moves} the next free {lane} seat.", "", None)),
+        (bool(free), ("reassign", "Reassign", f"Pick a free {lane} seat yourself.", "", "seat")),
+        (
+            untagged is not None,
+            ("release", "Ask Prime to release", "Prime cuts or tags it on its next round.", "", None),
+        ),
+        (True, ("ask", "Ask Prime", "Prime picks it up on its next round.", "", "note")),
+        (
+            state not in CLOSED and row.get("wrap") != Wrap.CLEARED,
+            ("wontdo", "Won't do", "Closes it without shipping.", "danger", None),
+        ),
+    )
+    more: dict[str, dict[str, Any]] = {
+        "approve": {"options": lanes},
+        "requeue": {"confirm": f"Requeue “{named}”? {holder} loses its work on it." if holder else None},
+        "reassign": {
+            "options": seats,
+            "confirm": f"{holder} loses “{named}” and its work on it." if holder else None,
+        },
+        "release": {"repo": (untagged or {}).get("repo"), "version": (untagged or {}).get("version")},
+        "wontdo": {"confirm": f"Close “{named}” as won't do?"},
+    }
+    return [_act(*shown) | more.get(shown[0], {}) for applies, shown in offers if applies]
+
+
+def _act(verb: str, label: str, blurb: str, tone: str, needs: str | None) -> dict[str, Any]:
+    return {"verb": verb, "label": label, "blurb": blurb, "tone": tone, "input": needs, "confirm": None}
+
+
+def _free_seats(conn: sqlite3.Connection, lane: str | None) -> list[str]:
+    """The seats in the lane that are up, free and not Scott's: the ones an assign takes."""
+    return sorted(
+        seat["name"]
+        for seat in dispatch.seats(conn)
+        if lane
+        and seat.get("lane") == lane
+        and seat["status"] == SeatStatus.FREE
+        and not seat["missing"]
+        and not seat["owner"]
+    )
 
 
 def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
@@ -307,13 +506,16 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item")
     (found,) = catalogue.annotate(conn, [found])
-    hidden = private(found, _owned(conn))
+    owned = _owned(conn)
+    hidden = private(found, owned)
     events = store.latest_events(conn, found["id"], HISTORY)
     return {
         "item": {
             "id": found["id"],
+            "version": found["version"],
+            "actions": offered(conn, found, owned),
             "repo": None if hidden else found["repo"],
-            "title": _private_title(found) if hidden else found["task"],
+            "title": _private_title(found) if hidden else _title(found),
             "pills": [pill for pill in (_state_pill(found), _size_pill(found)) if pill],
             "steps": _steps(found["state"]),
             "meter": _big_meter(conn, found),
@@ -329,7 +531,7 @@ def _state_pill(row: Mapping[str, Any]) -> dict[str, str]:
     tone = {State.BLOCKED: "bad", State.DONE: "ok", State.REVIEW: ""}.get(
         state, "idle" if state in CLOSED else ""
     )
-    text = "won't do" if state == State.WONTDO else str(state)
+    text = {State.WONTDO: "won't do", State.REVIEW: "finished"}.get(state, str(state))
     if state == State.BLOCKED and row.get("since"):
         text = f"blocked {_age(row['since'])}"
     return {"text": text, "tone": tone}
@@ -457,7 +659,7 @@ def seats(conn: sqlite3.Connection) -> dict[str, Any]:
 def _seat(seat: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     work = tasks.get(seat["item"] or "", {})
     if seat["owner"]:
-        pill, task = {"text": "yours", "tone": ""}, PRIVATE
+        pill, task = {"text": "manual", "tone": "ai"}, PRIVATE
     elif seat["missing"]:
         pill = {"text": "missing", "tone": "idle"}
         task = f"Last seen {_age(seat['updated_at'])} ago" if seat.get("updated_at") else "Never checked in"
@@ -465,7 +667,11 @@ def _seat(seat: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]]) -> di
         pill, task = {"text": "free", "tone": "ok"}, "Waiting for work"
     else:
         pill = _busy_pill(seat, work)
-        task = PRIVATE if private(work, set()) else _clip(work.get("task") or "Working", TITLE_WIDTH)
+        task = (
+            _private_title(work)
+            if private(work, set())
+            else _clip(work.get("task") or "Working", TITLE_WIDTH)
+        )
     used, window = seat.get("context_used"), seat.get("context_window")
     pct = round(100 * used / window) if used is not None and window else None
     seen = _age(seat.get("updated_at"))
@@ -487,7 +693,7 @@ def _busy_pill(seat: Mapping[str, Any], work: Mapping[str, Any]) -> dict[str, st
     if state == State.BLOCKED:
         return {"text": "blocked", "tone": "bad"}
     if state == State.REVIEW:
-        return {"text": "review", "tone": ""}
+        return {"text": "finished", "tone": ""}
     if seat["turn"] != "active":
         return {"text": "paused", "tone": "warn"}
     return {"text": "working", "tone": "ok"}
