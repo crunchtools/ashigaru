@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 # seat-fence-load: the seat egress fence, in one seat container's own netns.
 # a1038, per container since a1711. Installed root-owned at
-# /usr/local/libexec/seat-fence-load on Dolza and breetai (the same file on
+# /var/lib/ashigaru/libexec/seat-fence-load on Dolza and breetai (the same file on
 # both, beside seat-fence-hook, which runs it) and at
 # ~/.local/libexec/seat-fence-load for the units and the check.
 #
@@ -191,8 +191,8 @@ expected() {
 # dirs 60-seat-fence-hooks.conf names, and nothing else. The hook file must
 # be the last one's.
 HOOK_DIRS=/usr/share/containers/oci/hooks.d:/etc/containers/oci/hooks.d
-HOOK_SHA=041e25735fe09aa0a07db96fd5b98fd6f9af0a6b390a829de6e6754bf97581df
-HOOK_PATH=/usr/local/libexec/seat-fence-hook
+HOOK_SHA=011a99bb24d3203643c169b3407e317976abba2f848370c9e6eeb91bd3dc2fb4
+HOOK_PATH=/var/lib/ashigaru/libexec/seat-fence-hook
 HOOK_UID=0
 if [[ ${SEAT_FENCE_SELFTEST:-} == 1 ]]; then
     HOOK_DIRS=${SEAT_FENCE_HOOK_DIRS:-$HOOK_DIRS} HOOK_SHA=${SEAT_FENCE_HOOK_SHA:-$HOOK_SHA}

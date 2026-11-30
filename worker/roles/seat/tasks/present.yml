@@ -11,7 +11,7 @@
 
 - name: Record the seat (slot and address from the host's registry)
   ansible.builtin.command:
-    argv: "{{ ['/usr/local/libexec/ashigaru-seats', 'allocate', '--name', seat_name, '--kind', seat_kind,
+    argv: "{{ ['/var/lib/ashigaru/libexec/ashigaru-seats', 'allocate', '--name', seat_name, '--kind', seat_kind,
               '--class', seat_kc.class | default('-'), '--desk', seat_desk, '--key', seat_key_comment,
               '--unit', seat_name ~ '.service', '--avail', seat_avail | default('always')] + seat_pool_args }}"
   register: seat_alloc
@@ -34,7 +34,7 @@
 
 - name: Is its key in the vault
   ansible.builtin.command:
-    argv: [/usr/local/libexec/ashigaru-kv, has, "ssh-{{ seat_name }}", id_ed25519]
+    argv: [/var/lib/ashigaru/libexec/ashigaru-kv, has, "ssh-{{ seat_name }}", id_ed25519]
   become_user: "{{ seat_user }}"
   environment: "{{ seat_user_env }}"
   register: seat_key_stored
@@ -46,7 +46,7 @@
     set -euo pipefail
     d=$(mktemp -d -p "$XDG_RUNTIME_DIR"); trap 'rm -rf "$d"' EXIT
     ssh-keygen -q -t ed25519 -N '' -C "$COMMENT" -f "$d/id"
-    /usr/local/libexec/ashigaru-kv put "ssh-$NAME" id_ed25519 < "$d/id"
+    /var/lib/ashigaru/libexec/ashigaru-kv put "ssh-$NAME" id_ed25519 < "$d/id"
     cat "$d/id.pub"
   args:
     executable: /usr/bin/bash
@@ -126,7 +126,7 @@
 
 - name: Its address is in its kind's egress grant
   ansible.builtin.command:
-    argv: [/usr/local/libexec/ashigaru-grant, add, --file, "{{ seat_gateway_profiles }}",
+    argv: [/var/lib/ashigaru/libexec/ashigaru-grant, add, --file, "{{ seat_gateway_profiles }}",
            --profile, "{{ seat_kc.profile }}", --source, "{{ seat.address }}/32"]
   become_user: "{{ seat_user }}"
   register: seat_grant
@@ -160,7 +160,7 @@
 
 - name: Is its Desk key in the vault
   ansible.builtin.command:
-    argv: [/usr/local/libexec/ashigaru-kv, has, "ashigaru-{{ seat_name }}", ashigaru.key]
+    argv: [/var/lib/ashigaru/libexec/ashigaru-kv, has, "ashigaru-{{ seat_name }}", ashigaru.key]
   become_user: "{{ seat_user }}"
   environment: "{{ seat_user_env }}"
   register: seat_desk_stored
@@ -184,7 +184,7 @@
 
 - name: Store its Desk key
   ansible.builtin.command:
-    argv: [/usr/local/libexec/ashigaru-kv, put, "ashigaru-{{ seat_name }}", ashigaru.key]
+    argv: [/var/lib/ashigaru/libexec/ashigaru-kv, put, "ashigaru-{{ seat_name }}", ashigaru.key]
     stdin: "{{ seat_desk_key.json.token | default(seat_desk_key.json.key) }}"
   become_user: "{{ seat_user }}"
   environment: "{{ seat_user_env }}"
@@ -218,8 +218,8 @@
 
 - name: The fence check's seat list follows the registry
   ansible.builtin.shell: >-
-    /usr/local/libexec/ashigaru-seats tsv --host {{ inventory_hostname }} > /usr/local/libexec/seats.tsv.new
-    && mv /usr/local/libexec/seats.tsv.new /usr/local/libexec/seats.tsv
+    /var/lib/ashigaru/libexec/ashigaru-seats tsv --host {{ inventory_hostname }} > /var/lib/ashigaru/libexec/seats.tsv.new
+    && mv /var/lib/ashigaru/libexec/seats.tsv.new /var/lib/ashigaru/libexec/seats.tsv
   when: seat_registry_owns_tsv | default(false)
   changed_when: true
 

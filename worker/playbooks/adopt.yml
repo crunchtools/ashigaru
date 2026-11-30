@@ -14,7 +14,7 @@
   tasks:
     - name: Record each
       ansible.builtin.command:
-        argv: [/usr/local/libexec/ashigaru-seats, allocate, --name, "{{ item.name }}", --kind, "{{ item.kind }}",
+        argv: [/var/lib/ashigaru/libexec/ashigaru-seats, allocate, --name, "{{ item.name }}", --kind, "{{ item.kind }}",
                --class, "{{ item.class | default('-') }}", --slot, "{{ item.slot }}", --address, "{{ item.address }}",
                --unit, "{{ item.unit }}", --desk, "{{ item.desk }}", --key, "{{ item.key }}",
                --avail, "{{ seat_avail | default('always') }}"]
@@ -38,8 +38,8 @@
 
     - name: The fence check's seat list, from the registry from now on
       ansible.builtin.shell: >-
-        /usr/local/libexec/ashigaru-seats tsv --host {{ inventory_hostname }} > /usr/local/libexec/seats.tsv.new
-        && mv /usr/local/libexec/seats.tsv.new /usr/local/libexec/seats.tsv
-        && install -o {{ seat_user }} -g {{ seat_user }} -m 0644 /usr/local/libexec/seats.tsv /home/{{ seat_user }}/.local/libexec/seats.tsv
+        /var/lib/ashigaru/libexec/ashigaru-seats tsv --host {{ inventory_hostname }} > /var/lib/ashigaru/libexec/seats.tsv.new
+        && mv /var/lib/ashigaru/libexec/seats.tsv.new /var/lib/ashigaru/libexec/seats.tsv
+        && install -o {{ seat_user }} -g {{ seat_user }} -m 0644 /var/lib/ashigaru/libexec/seats.tsv /home/{{ seat_user }}/.local/libexec/seats.tsv
       changed_when: true
       when: seat_registry_owns_tsv | default(false)

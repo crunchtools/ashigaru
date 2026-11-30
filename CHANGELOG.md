@@ -159,6 +159,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The Worker installs its root-owned seat-host tools to `/var/lib/ashigaru/libexec` instead of `/usr/local/libexec` (a2068, #290). These are the fence hook and loader, `ashigaru-seats`, `-kv`, `-grant` and `-seat-attach`, `check_seat_audit`, `seat-audit-report` and `openbao-configure`, plus `seats.tsv`. On an image-mode host `/usr/local` is read-only image content, so the copies only landed under `bootc usr-overlay` and were lost at the next boot: gloval's reboot on 2026-11-29 left `seat-audit-check.service` failing and the host degraded. A local fcontext rule labels the new directory `bin_t` so systemd and the OCI runtime can run what is there. The OCI hook file, the audit unit, the loader's pinned hook path and sha, and the seat, gateway, openbao and adopt tasks all use the new path. `host.yml` removes the old copies last.
 - RT's trusted authors match a creator's address without case or the quotes RT keeps around an
   address entered quoted (RT user 30 stores `"scott.mccarty@gmail.com"`), on both sides.
 - A finished outcome is closed once when several reads find it due at the same time; each used to

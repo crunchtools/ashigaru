@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 # seat-fence-hook: OCI createRuntime hook that readies each seat container
 # before its process runs (a1711, one container per seat). Installed
-# root-owned at /usr/local/libexec/ on Dolza and breetai (same file), beside seat-fence-load, and
+# root-owned at /var/lib/ashigaru/libexec/ on Dolza and breetai (same file), beside seat-fence-load, and
 # named by /etc/containers/oci/hooks.d/seat-fence.json. Root-installed only:
 # there is no user-path variant.
 #
@@ -37,7 +37,7 @@
 # namespaces, so neither nft nor the ns_last_pid write needs `podman
 # unshare`. OCI state (pid, bundle) arrives on stdin.
 set -euo pipefail
-# The loader installed beside this script, in /usr/local/libexec. The
+# The loader installed beside this script, in /var/lib/ashigaru/libexec. The
 # selftest's override counts only with SEAT_FENCE_SELFTEST=1 (and the hook
 # file's env is all a hook gets: the shipped one sets neither).
 # The name prefix lets the selftest's stand-ins (sfdmax1) be seats.
