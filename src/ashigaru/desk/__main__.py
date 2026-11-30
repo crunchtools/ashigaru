@@ -38,6 +38,10 @@ SETTINGS = {
         " believed; none by default, so a direct client cannot forge its address or scheme"
     ),
 }
+SETTINGS["ASHIGARU_UI_FRONT_SECRET"] = (
+    "the secret the WireGuard vhost sets in X-Ashigaru-Front; only a request carrying it sees /ui, "
+    "and with it unset /ui is 404 (serve)"
+)
 SETTINGS["ASHIGARU_WEBHOOK_SECRET"] = f"the {DEFAULT} webhook secret, kept for the first deploy (serve)"
 SETTINGS["ASHIGARU_WEBHOOK_SECRET_FILE"] = f"a file of {DEFAULT} webhook secrets, one per line (serve)"
 for _forge in FORGES:
@@ -209,6 +213,7 @@ def serve(args: argparse.Namespace) -> int:
         forge_tokens=tokens,
         forge_authors=forge_authors(),
     )
+    app.state.ui_front = setting("ASHIGARU_UI_FRONT_SECRET").strip() or None
     app.state.forges = adapters
     app.state.sweeper = sweeper(args.db, tokens, adapters)
     app.state.reconciler = reconciler(args.db)

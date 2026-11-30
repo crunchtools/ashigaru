@@ -1102,6 +1102,9 @@ def create_app(
     `forge_authors` maps it to accounts whose own subjects are trusted as a writer's: the app's bot.
     `app.state.forges` maps it to its adapter, unbound (forges.FORGES), so a hosted forge takes
     nothing until serve sets it to the bound ones (forges.bound: its URL and scope).
+    `app.state.ui_front` is the secret the WireGuard vhost sets in X-Ashigaru-Front; only a request
+    carrying it sees the web UI at /ui, and with none (serve sets it from ASHIGARU_UI_FRONT_SECRET)
+    every /ui path is 404.
     A `sweep.Sweeper` set as `app.state.sweeper` before startup runs while the app does (serve sets
     one when the forge has a token and an org); with none, nothing is swept. A `reconcile.Reconciler`
     set as `app.state.reconciler` runs the same way (serve always sets one).
@@ -1109,6 +1112,7 @@ def create_app(
     from . import (
         ci,
         mcp,  # imported here: its tools call this module's routes
+        ui,
         webhooks,
     )
     from .forges import DEFAULT, FORGES
@@ -1157,6 +1161,7 @@ def create_app(
     app.include_router(router)
     app.include_router(webhooks.router)
     app.include_router(mcp_routes.router)
+    ui.mount(app)
     app.state.mcp = mcp_route is not None
     if mcp_route is not None:
         app.router.routes.append(mcp_route)
