@@ -92,6 +92,11 @@ class DesktopKeysTest(unittest.TestCase):
         logins = seat_access.seat_key_logins(targets, "max", "exedore", {"exedore": "10.0.0.3"}, DESKTOPS)
         self.assertEqual(logins, [{"host": "exedore", "user": "root", "pin": "10.0.0.3"}])
 
+    def test_own_kinds_get_no_login_on_a_server_they_do_not_run_on(self) -> None:
+        targets = [{"host": "exedore", "users": [], "kinds": [], "own_kinds": ["max"], "own_users": ["root"]}]
+        logins = seat_access.seat_key_logins(targets, "max", "gloval", {"exedore": "10.0.0.3"}, DESKTOPS)
+        self.assertEqual(logins, [])
+
     def test_the_seat_role_writes_and_removes_keys_only_through_the_filters(self) -> None:
         tasks = WORKER / "roles" / "seat" / "tasks"
         present, absent = (tasks / "present.yml").read_text(), (tasks / "absent.yml").read_text()
