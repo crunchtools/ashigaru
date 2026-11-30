@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The Desk's web UI, phase 2 (a2098, crunchtools/ashigaru#305): Scott signs in once per device
+  (`/ui/signin`, his own admin key; a session cookie holds a random id stored as its SHA-256 in the new
+  `ui_sessions` table, migration 18) and acts from NEEDS YOU rows and the Item page: approve into a lane,
+  send back to triage, requeue, reassign, won't do, ask Prime, and ask Prime to release an untagged
+  version. Each calls the API's own route as Scott with the page's version as `If-Match`; a stale page is
+  409 "It changed since you loaded it." Every POST needs the front header, a same-origin `Origin` and the
+  session. Held rows show the subject's title and source, and the poll pauses while a form is open.
+
 ### Changed
 
 - The /ashigaru skill says a seat restart is safe and needs no go-ahead: every seat resumes its conversation (`--resume`). It no longer says a restart ends a seat's conversation.
