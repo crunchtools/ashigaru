@@ -1,0 +1,310 @@
+"""Releases: one in flight per repo (the lease), and the sweep's invariant that every version a repo's
+CHANGELOG heads has a git tag.
+
+The lease. A release is one triaged parent and all its children, and carries the parent's id. Taking
+the lease (`take`) records the repo, the version and the item; a second lease on a repo in flight is
+refused (store.Conflict `release-in-flight`, by the partial UNIQUE index releases_in_flight), as is a
+release of an item with an open child (`children-open`). It records the children it ships, the done
+children in its repo, which the dispatcher passes into the release PR's body as the plain text
+`Includes: aX, aY` (Release.includes): sdlc takes it as an optional input and never calls the Desk. A
+parent whose work spans repos takes one lease per repo, each carrying its id, and closes done only once
+every one has merged (store.unshipped). The lease ends when the release PR merges or
+closes: settling a subject (subjects.settle) ends each lease whose repo it is in, whose title carries
+the version and `(aN)`, and which is the item's (linked to it) or a trusted author's, changed at the
+source since the lease began (`settle`). An admin ends one by hand (`end`). The workflow_dispatch itself
+stays outside the Desk while CI is off: `take` accepts the dispatch as `Dispatch`, run once the lease is
+held and ending it when the dispatch fails, and the API passes none yet. Wiring the Desk's own dispatch
+there is the next step, after which Prime and seats lose direct dispatch.
+
+The invariant. A release PR merges the CHANGELOG heading `## [1.2.3]`, and sdlc's `write` job tags
+the merge `v1.2.3`. When the tag never comes (the job refused with an `::error::` nobody read), the
+version is merged but not released. Once every CHECK_EVERY, a sweep run reads each repo the Desk saw
+in the last ACTIVE (a subject, or an item's repo) back from the forge: its default branch CHANGELOG.md
+and its tags. A version heading with neither `v<version>` nor `<version>` as a tag is untagged. It shows
+under NEEDS YOU (`untagged`) once it has been untagged for GRACE, so a tag the release job is about
+to push is not flagged; it leaves as soon as a check finds the tag.
+
+What it found lives in the UNTAGGED mark, `{repo: {version: first seen}}`: a repo the forge could not
+read keeps what it had, and a repo no longer active is dropped. The forge is only read, never
+written: the fix (tag it, or cut the release again) is Scott's or Prime's.
+"""
+
+import json
+import re
+import sqlite3
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from . import store
+from .forges import Releases
+from .model import State
+
+UNTAGGED = "changelog-untagged"
+"""The mark holding the untagged versions, `{repo: {version: first seen}}`."""
+CHECKED = "sweep-releases"
+"""When a sweep run last checked the repos' releases."""
+CHECK_EVERY = timedelta(hours=1)
+"""How often a sweep run checks: each check reads every active repo's CHANGELOG and tags."""
+GRACE = timedelta(hours=1)
+"""How long a version may be untagged before NEEDS YOU shows it: the release job tags in minutes."""
+ACTIVE = timedelta(days=30)
+"""A repo the Desk saw a subject or an item of in this long is checked."""
+REPOS_CHECKED = 100
+"""The most repos one check reads, the most recently active first."""
+FETCHERS = 4
+HEADING = re.compile(r"^## \[v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]", re.MULTILINE)
+"""A released version's heading, as sdlc's release writes it; `[Unreleased]` is not one."""
+REPOS = """
+    SELECT repo FROM (
+        SELECT lower(repo) AS repo, max(seen_at) AS seen FROM subjects
+        WHERE repo IS NOT NULL AND seen_at >= :since GROUP BY lower(repo)
+        UNION ALL
+        SELECT lower(repo), max(updated_at) FROM items
+        WHERE repo IS NOT NULL AND updated_at >= :since GROUP BY lower(repo)
+    ) GROUP BY repo ORDER BY max(seen) DESC, repo LIMIT :limit
+"""
+
+Read = Callable[[str], Releases]
+"""The forge's `releases` for one repo, the token bound."""
+
+ACTOR = "desk"
+HAS_CHILD = "SELECT 1 FROM items WHERE parent = ? LIMIT 1"
+UNREADY = (State.TRIAGE, State.PROPOSED)
+"""States a release refuses: nothing untriaged ships."""
+IN_FLIGHT = "SELECT * FROM releases WHERE repo = ? AND ended_at IS NULL"
+SHIPS = f"""
+    SELECT id FROM items c
+    WHERE c.parent = :item AND c.state = 'done' AND {store.shipped_in("c")} = :repo
+    ORDER BY CAST(substr(id, 2) AS INTEGER), id
+"""
+"""The children a parent's release in a repo ships: those done whose work (their PR, else their repo)
+is in it."""
+LEASES = (
+    "SELECT * FROM releases WHERE :all OR ended_at IS NULL ORDER BY started_at DESC, id DESC LIMIT :limit"
+)
+LEASES_LISTED = 200
+START = """
+    INSERT INTO releases (repo, version, item, started_at, started_by, children)
+    VALUES (:repo, :version, :item, :at, :by, :children)
+"""
+END = """
+    UPDATE releases SET ended_at = :at, ended_by = :by, ended_why = :why, pr = :pr
+    WHERE id = :id AND ended_at IS NULL
+"""
+LEASE_ENDS = """
+    SELECT r.id, r.version, s.subject_key, s.state, s.title FROM releases r
+    JOIN subjects s ON lower(s.repo) = r.repo AND s.kind = 'story' AND s.state IN ('merged', 'closed')
+        AND s.title LIKE '%(' || r.item || ')%' AND coalesce(s.source_updated_at, s.seen_at) >= r.started_at
+    WHERE r.ended_at IS NULL AND (:key IS NULL OR s.subject_key = :key)
+      AND (
+          EXISTS (SELECT 1 FROM item_subjects l WHERE l.subject_key = s.subject_key AND l.item_id = r.item)
+          OR EXISTS (
+              SELECT 1 FROM items i
+              WHERE i.subject_key = s.subject_key AND json_extract(i.extra, '$.trusted') = 1
+          )
+      )
+    ORDER BY r.id, s.state = 'merged' DESC, s.subject_key
+"""
+"""The leases in flight a closed or merged PR may end: in their repo, titled with `(aN)` for their item,
+changed at the source since the lease began, and the item's own (linked to it) or a trusted author's.
+The title must carry the version too (`_carries`)."""
+
+Dispatch = Callable[[dict[str, Any]], None]
+"""Runs the release's workflow_dispatch for a lease just taken, raising OSError or ValueError when the
+forge refuses it. None today: CI is off, and the dispatch stays outside the Desk."""
+
+
+def _carries(title: str | None, version: str) -> bool:
+    """The title names the version, `1.2.3` or `v1.2.3`, as a word of its own: not 1.2.30 or 11.2.3."""
+    return re.search(rf"(?<![\w.-])v?{re.escape(version)}(?![\w-]|\.\d)", title or "") is not None
+
+
+def in_flight(conn: sqlite3.Connection, repo: str) -> dict[str, Any] | None:
+    row = conn.execute(IN_FLIGHT, (repo.lower(),)).fetchone()
+    return decode(row) if row else None
+
+
+def releasing(conn: sqlite3.Connection, item_id: str) -> str | None:
+    """`repo version` of a lease in flight that ships the item, or None."""
+    rows = conn.execute(store.LATEST_RELEASES, (item_id,))
+    return next((row["lease"] for row in rows if row["flying"]), None)
+
+
+def leases(conn: sqlite3.Connection, include_ended: bool = False) -> list[dict[str, Any]]:
+    """The leases in flight, newest first; with `include_ended`, the last LEASES_LISTED of every lease."""
+    return [decode(row) for row in conn.execute(LEASES, {"all": include_ended, "limit": LEASES_LISTED})]
+
+
+def decode(row: sqlite3.Row) -> dict[str, Any]:
+    """A releases row as the API's Release: `children` parsed."""
+    return {**dict(row), "children": json.loads(row["children"])}
+
+
+def _releasable(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
+    """The item, if it may be released. KeyError for no such item; store.Conflict (unready) for one in
+    triage or proposed, (closed) for a parent closed with its children, (children-open) for a parent
+    with an open child."""
+    item = store.get_item(conn, item_id)
+    if item is None:
+        raise KeyError(item_id)
+    if item["state"] in UNREADY:
+        raise store.Conflict(f"{item_id} is in {item['state']}: a release ships triaged work", "unready")
+    if not store.is_open(item) and conn.execute(HAS_CHILD, (item_id,)).fetchone():
+        raise store.Conflict(
+            f"{item_id} closed with its children: there is nothing left to release", "closed"
+        )
+    if children := store.open_children(conn, item_id):
+        why = f"{item_id} has open children ({', '.join(children)})"
+        raise store.Conflict(f"{why}: a release ships the parent with all of them", "children-open")
+    return item
+
+
+def _insert(conn: sqlite3.Connection, lease: dict[str, Any]) -> int:
+    """The new lease row's id; store.Conflict (release-in-flight) while its repo has one, named."""
+    try:
+        return int(conn.execute(START, lease).lastrowid or 0)
+    except sqlite3.IntegrityError as error:
+        held = in_flight(conn, lease["repo"]) or {}
+        raise store.Conflict(
+            f"{lease['repo']} has a release in flight: {held.get('version')} ({held.get('item')}) since "
+            f"{held.get('started_at')}; it ends when its PR merges or closes, or with release --end",
+            "release-in-flight",
+        ) from error
+
+
+def start(conn: sqlite3.Connection, repo: str, version: str, item_id: str, actor: str) -> dict[str, Any]:
+    """Take the repo's lease for the version and the item, recording the children it ships (SHIPS); the
+    caller holds the transaction. KeyError or store.Conflict as `_releasable` and `_insert` say. A
+    parent whose work spans repos takes one lease per repo, each carrying its id."""
+    _releasable(conn, item_id)
+    ships = [row[0] for row in conn.execute(SHIPS, {"item": item_id, "repo": repo.lower()})]
+    lease = {"repo": repo.lower(), "version": version, "item": item_id, "at": store.now(), "by": actor}
+    lease_id = _insert(conn, {**lease, "children": json.dumps(ships)})
+    store.record_event(conn, item_id, actor, "release", {"release": f"{lease['repo']} {version}"})
+    return decode(conn.execute("SELECT * FROM releases WHERE id = ?", (lease_id,)).fetchone())
+
+
+def end(
+    conn: sqlite3.Connection, lease_id: int, actor: str, why: str, pr: str | None = None
+) -> dict[str, Any] | None:
+    """End the lease if it is still in flight; the caller holds the transaction. The lease as it ends,
+    or None when it had ended already."""
+    at = store.now()
+    if not conn.execute(END, {"id": lease_id, "at": at, "by": actor, "why": why, "pr": pr}).rowcount:
+        return None
+    return decode(conn.execute("SELECT * FROM releases WHERE id = ?", (lease_id,)).fetchone())
+
+
+def take(
+    conn: sqlite3.Connection,
+    lease: dict[str, str],
+    actor: str,
+    dispatch: Dispatch | None = None,
+) -> dict[str, Any]:
+    """Take the lease `{repo, version, item}` in its own transaction (`start`), then, given a `dispatch`,
+    run it outside the transaction: a dispatch that fails ends the lease (`dispatch-failed`) and
+    raises. The seam where the Desk's own workflow_dispatch goes."""
+    with store.transaction(conn):
+        taken = start(conn, lease["repo"], lease["version"], lease["item"], actor)
+    if dispatch is None:
+        return taken
+    try:
+        dispatch(taken)
+    except (OSError, ValueError):
+        with store.transaction(conn):
+            end(conn, taken["id"], actor, "dispatch-failed")
+        raise
+    return taken
+
+
+def settle(conn: sqlite3.Connection, key: str | None = None) -> list[int]:
+    """End each lease a closed or merged release PR ends (LEASE_ENDS), for one subject or all; the caller
+    holds the transaction. Returns the ids it ended."""
+    ended: dict[int, None] = {}
+    for row in conn.execute(LEASE_ENDS, {"key": key}).fetchall():
+        if row["id"] not in ended and _carries(row["title"], row["version"]):
+            end(conn, row["id"], ACTOR, row["state"], row["subject_key"])
+            ended[row["id"]] = None
+    return list(ended)
+
+
+def lease_due(conn: sqlite3.Connection) -> bool:
+    """Whether a subject ends a lease (`settle`), read outside any transaction: one lookup."""
+    return any(_carries(row["title"], row["version"]) for row in conn.execute(LEASE_ENDS, {"key": None}))
+
+
+def untagged(changelog: str | None, tags: Iterable[str]) -> list[str]:
+    """The versions the CHANGELOG heads that no tag names, as `v<version>` or `<version>`, in order."""
+    have = frozenset(tags)
+    found = dict.fromkeys(HEADING.findall(changelog or ""))
+    return [version for version in found if f"v{version}" not in have and version not in have]
+
+
+def _stamp(when: datetime) -> str:
+    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _kept(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
+    mark = store.get_mark(conn, UNTAGGED)
+    try:
+        found = json.loads(mark["value"]) if mark else {}
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def due(conn: sqlite3.Connection, started: datetime, every: timedelta = CHECK_EVERY) -> bool:
+    """True when no check ran in the last `every`."""
+    mark = store.get_mark(conn, CHECKED)
+    return mark is None or mark["value"] <= _stamp(started - every)
+
+
+def check(conn: sqlite3.Connection, read: Read, started: datetime, errors: list[str]) -> None:
+    """Read each active repo's releases, FETCHERS at a time, outside any transaction, then record the
+    untagged versions and the time of the check. A repo the forge could not read is an error and
+    keeps what it had."""
+    repos = [
+        row[0] for row in conn.execute(REPOS, {"since": _stamp(started - ACTIVE), "limit": REPOS_CHECKED})
+    ]
+    with ThreadPoolExecutor(FETCHERS) as pool:
+        reads = {repo: pool.submit(read, repo) for repo in repos}
+    kept, stamp = _kept(conn), _stamp(started)
+    found: dict[str, dict[str, str]] = {}
+    for repo, answer in reads.items():
+        try:
+            releases = answer.result()
+        except (OSError, ValueError) as failed:
+            errors.append(f"releases of {repo}: {type(failed).__name__}")
+            if repo in kept:
+                found[repo] = kept[repo]
+            continue
+        before = kept.get(repo) or {}
+        if missing := untagged(releases.changelog, releases.tags):
+            found[repo] = {version: before.get(version, stamp) for version in missing}
+    with store.transaction(conn):
+        store.set_mark(conn, UNTAGGED, json.dumps(found, sort_keys=True), "desk")
+        store.set_mark(conn, CHECKED, stamp, "desk")
+
+
+def needs(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[str, Any]]:
+    """NEEDS YOU's rows: each version untagged for GRACE, the oldest first."""
+    since = _stamp((now or datetime.now(UTC)) - GRACE)
+    rows = [
+        (first, repo, version)
+        for repo, versions in _kept(conn).items()
+        for version, first in versions.items()
+        if first <= since
+    ]
+    return [
+        {
+            "why": "untagged",
+            "work": None,
+            "mode": None,
+            "state": None,
+            "text": f"{repo}: CHANGELOG heads {version} but no tag v{version}: tag it or cut it again",
+            "since": first,
+        }
+        for first, repo, version in sorted(rows)
+    ]

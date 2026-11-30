@@ -5,7 +5,7 @@ from http.client import CREATED, OK, UNPROCESSABLE_ENTITY
 from typing import Any
 
 import pytest
-from conftest import Keys
+from conftest import Keys, record
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import changes, dispatch, store
@@ -16,7 +16,7 @@ THREE = 3
 
 
 def create(client: TestClient, keys: Keys, **body: Any) -> str:
-    made = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t"} | body)
+    made = record(client, {"task": "t"} | body)
     assert made.status_code == CREATED, made.text
     return str(made.json()["id"])
 

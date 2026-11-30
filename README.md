@@ -36,6 +36,29 @@ Each repository carries the fleet's `ci.yml`, written by sdlc's converter; the a
 | [docs/desk-cli.md](docs/desk-cli.md) | The `ashigaru` CLI: config, the shared command set, the Claude Code hooks |
 | [docs/design/ashigaru-3.md](docs/design/ashigaru-3.md) | The Ashigaru 3.x design: the Desk, Josui dispatch, Exedore runners (#178) |
 
+## RT intake
+
+The Desk takes RT tickets from one queue (Professional) as it takes GitHub issues: a scrip POSTs
+each ticket to `/webhook/rt`, and the hourly sweep reads the queue back. To install it on RT 6:
+
+1. Write one random line (`openssl rand -hex 32`) to a file only RT's user can read, such as
+   `/opt/rt/etc/ashigaru-webhook-secret`, and give the Desk the same secret as
+   `ASHIGARU_WEBHOOK_SECRET_RT` (or `_FILE`). Set `$AshigaruWebhookSecretFile` (and, if the Desk is
+   not at `https://ashigaru.crunchtools.com/webhook/rt`, `$AshigaruWebhookURL`) in RT_SiteConfig.pm
+   when they differ from the defaults, and restart RT.
+2. Admin > Scrips > Create: Description "Ashigaru Desk intake", Condition "User Defined", Action
+   "User Defined", Template "Blank", Stage "TransactionCreate". Paste
+   [deploy/rt-scrip-condition.pl](deploy/rt-scrip-condition.pl) as the custom condition,
+   `return 1;` as the action preparation code, and [deploy/rt-scrip.pl](deploy/rt-scrip.pl) as the
+   action commit code. Apply it to the Professional queue only.
+3. Create an RT user for the Desk with SeeQueue, ShowTicket and ModifyTicket on Professional, mint
+   it an auth token (RT::Authen::Token), and give the Desk `ASHIGARU_FORGE_TOKEN_RT` (or `_FILE`),
+   `ASHIGARU_FORGE_URL_RT` (the address the Desk reaches RT's API at), `ASHIGARU_FORGE_LINK_URL_RT`
+   (the public host ticket links point at, when that differs), `ASHIGARU_FORGE_ORG_RT=Professional`
+   and `ASHIGARU_FORGE_AUTHORS_RT` (Scott's and Josui's addresses). [docs/desk-api.md](docs/desk-api.md) has what each does.
+
+A delivery that fails is a warning in RT's log and never holds up the ticket.
+
 ## Development
 
 A developer machine needs `git`, `podman`, `pre-commit` and `gh`.

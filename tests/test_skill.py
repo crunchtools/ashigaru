@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from ashigaru.cli import hooks
 from ashigaru.cli.__main__ import parser
 from ashigaru.desk.mcp.server import mcp
-from ashigaru.desk.model import ItemCreate, ItemFilter, ItemPatch, NewItem, Report, WrapUp
+from ashigaru.desk.model import ItemCreate, ItemFilter, ItemPatch, NewItem, Report, TriageRequest, WrapUp
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = (ROOT / "skills" / "ashigaru" / "SKILL.md").read_text()
@@ -113,6 +113,7 @@ MODELS: dict[str, type[BaseModel]] = {
     "desk_update": ItemPatch,
     "desk_wrap": WrapUp,
     "desk_report": Report,
+    "desk_triage": TriageRequest,
 }
 """A tool argument that carries a model's fields, as the CLI's flags do one by one: by its name, or
 for `fields`, by the tool's."""

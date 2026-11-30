@@ -302,7 +302,9 @@ def test_the_round_shows_the_id_first_and_the_mode_in_its_own_column(
     desk.on("GET", "/v1/work", (200, round_(items=[served, loose])))
     assert main(["work", "--all"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].split() == ["WORK", "TIME", "SEAT", "MODE", "STATE", "OUTCOME", "TASK", "NEXT"]
+    assert lines[0].split() == [
+        "WORK", "TIME", "SEAT", "MODE", "STATE", "SIZE", "BURN", "OUTCOME", "TASK", "NEXT"
+    ]  # fmt: skip
     assert "manual  blocked" in lines[1] and "RT#1652" in lines[1] and "blocked: needs a key" in lines[1]
     assert lines[2].split()[3:6] == ["auto", "review", "-"], "no outcome shows -"
 
@@ -482,13 +484,50 @@ def test_claim_refused_exits_1(desk: FakeDesk, capsys: pytest.CaptureFixture[str
     assert "not queued" in capsys.readouterr().err
 
 
-def test_file_sends_the_fields_given(desk: FakeDesk) -> None:
-    desk.on("POST", "/v1/items/a1/file", (201, item(id="a9", state="proposed")))
-    assert main(["file", "a1", "--task", "split it", "--done-when", "tests pass", "--note", "n"]) == 0
-    assert main(["file", "a1", "--task", "bare"]) == 0
+def test_file_sends_the_fields_given_and_shows_the_refusal(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone = (410, {"detail": "file is retired: a child comes from a split", "code": "retired"})
+    desk.on("POST", "/v1/items/a1/file", gone)
+    assert main(["file", "a1", "--task", "split it", "--done-when", "tests pass", "--note", "n"]) == 1
+    assert main(["file", "a1", "--task", "bare"]) == 1
     full, bare = desk.seen
     assert full.body == {"task": "split it", "done_when": "tests pass", "note": "n"}
     assert bare.body == {"task": "bare"}
+    assert "split" in capsys.readouterr().err
+
+
+def test_split_pairs_each_child_with_its_size(desk: FakeDesk, capsys: pytest.CaptureFixture[str]) -> None:
+    made = {"outcome": item(kind="outcome", state="working"), "children": [item(id="a2", parent="a1")]}
+    desk.on("POST", "/v1/items/a1/split", (201, made))
+    assert main(["split", "a1", "--child", "header", "--child", "body", "--size", "3", "--size", "5"]) == 0
+    assert main(["split", "a1", "--child", "bare"]) == 0
+    sized, bare = desk.seen
+    assert sized.body == {"children": [{"task": "header", "size": 3}, {"task": "body", "size": 5}]}
+    assert bare.body == {"children": [{"task": "bare"}]}
+    assert "a2" in capsys.readouterr().out
+    assert main(["split", "a1", "--child", "a", "--child", "b", "--size", "3"]) == 1, "one size per child"
+    assert len(desk.seen) == len((sized, bare)), "refused before any request"
+
+
+def test_release_lists_takes_and_ends_a_lease(desk: FakeDesk, capsys: pytest.CaptureFixture[str]) -> None:
+    lease = {"id": 1, "repo": "crunchtools/x", "version": "1.2.3", "item": "a1", "started_at": "t",
+             "started_by": "Josui Prime"}  # fmt: skip
+    desk.on("GET", "/v1/releases", (200, [lease]))
+    desk.on("POST", "/v1/releases", (201, lease))
+    desk.on("DELETE", "/v1/releases/crunchtools/x", (200, lease | {"ended_at": "u", "ended_why": "ended"}))
+    assert main(["release"]) == 0
+    assert main(["release", "--all"]) == 0
+    assert main(["release", "crunchtools/x", "1.2.3", "a1"]) == 0
+    assert main(["release", "crunchtools/x", "--end"]) == 0
+    listed, every, taken, ended = desk.seen
+    assert (listed.query, every.query) == ({}, {"all": ["true"]})
+    assert taken.body == {"repo": "crunchtools/x", "version": "1.2.3", "item": "a1"}
+    assert (ended.method, ended.path) == ("DELETE", "/v1/releases/crunchtools/x")
+    assert "in flight" in capsys.readouterr().out
+    assert main(["release", "crunchtools/x", "1.2.3"]) == 1
+    assert main(["release", "crunchtools/x", "1.2.3", "--end"]) == 1
+    assert len(desk.seen) == len((listed, every, taken, ended)), "refused before any request"
 
 
 def test_file_needs_a_task(desk: FakeDesk) -> None:
@@ -1819,7 +1858,7 @@ def test_status_renders_the_board(
     desk.on("GET", "/v1/status", (200, board))
     assert main(["status"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].split() == ["OUTCOME", "MODE", "SEAT", "WORK", "TIME", "ACTIVE", "TASK"]
+    assert lines[0].split() == ["OUTCOME", "MODE", "SEAT", "WORK", "SIZE", "BURN", "TIME", "ACTIVE", "TASK"]
     assert lines[1].endswith(task)
     assert "4 free: Dolza 1/2/4 - Max, Dolza 1 - Vertex" in lines[3]
     assert "1 missing: Exedore 4 - Max" in lines[3] and "11 of 12 up, 9 open" in lines[3]
@@ -1835,17 +1874,17 @@ def test_status_renders_the_board(
     ("state", "said"),
     [
         ({"configured": False, "every": None, "running": False, "last": None}, "no sweep runs here"),
-        ({"configured": True, "every": 600, "running": False, "last": None}, "every 10m; no sweep yet"),
+        ({"configured": True, "every": 3600, "running": False, "last": None}, "every 1h00m; no sweep yet"),
         (
             {
-                "configured": True, "every": 600, "running": True, "requested": True,
+                "configured": True, "every": 3600, "running": True, "requested": True,
                 "last": {"started_at": "2026-11-19T10:00:00Z", "finished_at": None},
             },
-            "run requested; running now; every 10m; sweep running for",
+            "run requested; running now; every 1h00m; sweep running for",
         ),
         (
             {
-                "configured": True, "every": 600, "running": False,
+                "configured": True, "every": 3600, "running": False,
                 "last": {
                     "started_at": "2026-11-19T10:00:00Z", "finished_at": "2026-11-19T10:00:05Z",
                     "subjects": 31, "new": 2, "closed": 2, "error": "search: HTTP 403",
@@ -1864,7 +1903,7 @@ def test_sweep_says_whether_it_runs_and_how_the_last_run_went(
 
 
 def test_sweep_run_posts(desk: FakeDesk) -> None:
-    desk.on("POST", "/v1/sweep", (200, {"configured": True, "every": 600, "running": True, "last": None}))
+    desk.on("POST", "/v1/sweep", (200, {"configured": True, "every": 3600, "running": True, "last": None}))
     assert main(["sweep", "--run"]) == 0
     assert [seen.method for seen in desk.seen] == ["POST"]
 
@@ -1949,7 +1988,9 @@ def test_bare_work_is_the_seat_board_in_one_call_and_marks_what_changed_seen(
     desk.on("POST", "/v1/changes", (200, {}))
     assert main(["work"]) == 0
     out = capsys.readouterr().out
-    assert out.splitlines()[1].split() == ["SEAT", "MODE", "STATE", "OUTCOME", "WORK", "TASK", "NEXT"]
+    assert out.splitlines()[1].split() == [
+        "SEAT", "MODE", "STATE", "SIZE", "BURN", "OUTCOME", "WORK", "TASK", "NEXT"
+    ]  # fmt: skip
     assert "python-sdlc#66" in out and "crunchtools/python-sdlc#66" not in out, "the owner is dropped"
     assert "NEEDS YOU" in out and "Scott files it" in out
     assert "1 PRs and issues wait for a lane label" in out, "held subjects fold into one line"
@@ -2044,6 +2085,7 @@ def test_a_board_with_nothing_changed_acks_nothing(
     ],
 )  # fmt: skip
 def test_a_markdown_cell_escapes_clips_and_marks(value: Any, header: str, cell: str) -> None:
+    render.MD_CLIP.clear()  # a board an earlier test drew leaves its clip widths behind
     assert render._md_cell(value, header) == cell
 
 
@@ -2061,6 +2103,7 @@ def test_if_version_sends_if_match(desk: FakeDesk) -> None:
     desk.on("POST", "/v1/items/a1/report", (200, item(version=6)))
     for path in ("wrap", "assign", "claim", "file"):
         desk.on("POST", f"/v1/items/a1/{path}", (200, item(version=7)))
+    desk.on("POST", "/v1/items/a1/split", (201, {"outcome": item(version=7), "children": []}))
     for argv in (
         ["update", "a1", "--note", "x"],
         ["report", "a1", "DONE", "--text", "t"],
@@ -2068,9 +2111,10 @@ def test_if_version_sends_if_match(desk: FakeDesk) -> None:
         ["assign", "a1", "--seat", "Vertex 1"],
         ["claim", "a1"],
         ["file", "a1", "--task", "t"],
+        ["split", "a1", "--child", "t"],
     ):
         assert main([*argv, "--if-version", "4"]) == 0
-    assert [s.headers.get("If-Match") for s in desk.seen] == ["4"] * 6
+    assert [s.headers.get("If-Match") for s in desk.seen] == ["4"] * 7
     assert main(["update", "a1", "--note", "x"]) == 0
     assert "If-Match" not in desk.seen[-1].headers
 
@@ -2104,3 +2148,19 @@ def test_a_desk_error_carries_its_code(desk: FakeDesk) -> None:
         client.get("/v1/items/a2")
     client.close()
     assert (busy.value.code, old.value.code) == ("busy", None)
+
+
+@pytest.mark.parametrize(
+    ("row", "size", "burn"),
+    [
+        ({"size": 3, "burn": 1.6}, "S·3", "2/3"),
+        ({"size": 1, "burn": 0.2}, "XS·1", "0/1"),
+        ({"size": 8, "burn": None}, "L·8", "-"),
+        ({"size": 13, "burn": 20.0}, "XL·13", "20/13"),
+        ({"size": None, "burn": None}, "-", "-"),
+    ],
+)  # fmt: skip
+def test_size_shows_its_label_and_points_and_burn_what_it_has_burned(
+    row: dict[str, Any], size: str, burn: str
+) -> None:
+    assert (render.size(row), render.burn(row)) == (size, burn)

@@ -1,0 +1,288 @@
+"""Phase 6, triage live: the verdict that is the one door from intake to the queue, the Desk's own pass
+over the obvious case, the catalogue the sizes mean, the stop rule, and the `fixes` link."""
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from http.client import CONFLICT, CREATED, FORBIDDEN, NOT_FOUND, OK, UNPROCESSABLE_ENTITY
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import Keys, record, up_seat
+from fastapi.testclient import TestClient
+
+from ashigaru.desk import catalogue, dispatch, reconcile, store, subjects, triage
+from ashigaru.desk.forges import IntakeItem
+from ashigaru.desk.model import Kind
+
+JOSUI, MINE = "Josui Prime", "Exedore 1 - Max"
+REPO = "crunchtools/trentina"
+FLOOR_REPO = "crunchtools/ashigaru"
+PLACEHOLDER = f"Triage {REPO}#7 (from github; read it at the ref)"
+TASK = "Retry PyPI timeouts in pip-audit"
+
+
+def in_triage(client: TestClient, repo: str = REPO, **fields: Any) -> str:
+    made = record(
+        client, {"task": PLACEHOLDER, "repo": repo, "lane": "exedore-max", "state": "triage", **fields}
+    )
+    assert made.status_code == CREATED, made.text
+    return str(made.json()["id"])
+
+
+def triaged(client: TestClient, keys: Keys, item: str, **body: Any) -> Any:
+    return client.post(f"/v1/items/{item}/triage", headers=keys[JOSUI], json=body)
+
+
+def needs(client: TestClient, keys: Keys) -> list[tuple[str, str]]:
+    return [(n["why"], n["work"]) for n in client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]]
+
+
+# The verdict
+
+
+def test_an_s_is_queued_with_its_own_task_and_gatehouse_review(client: TestClient, keys: Keys) -> None:
+    item = in_triage(client)
+    refused = triaged(client, keys, item, size=3)
+    assert refused.status_code == UNPROCESSABLE_ENTITY and "intake's task" in refused.json()["detail"]
+    queued = triaged(client, keys, item, size=3, task=TASK, done_when="PR open, CI green")
+    assert queued.status_code == OK, queued.text
+    found = queued.json()
+    assert (found["state"], found["size"], found["task"], found["mode"]) == ("queued", 3, TASK, "auto")
+    assert found["extra"]["triage"]["review"] == "gatehouse" and found["extra"]["triage"]["by"] == JOSUI
+    assert [row["id"] for row in client.get("/v1/triage", headers=keys[JOSUI]).json()] == []
+
+
+def test_the_machinery_is_at_least_m_and_waits_for_scott(client: TestClient, keys: Keys) -> None:
+    desk = in_triage(client, repo=FLOOR_REPO)
+    held = triaged(client, keys, desk, size=2, task=TASK).json()
+    assert (held["state"], held["size"]) == ("triage", 5)
+    assert held["extra"]["triage"] | {"at": None} == {
+        "asked": 2, "size": 5, "floor": "desk", "review": "gatehouse+ai", "by": JOSUI, "at": None,
+        "awaiting": "approval",
+    }  # fmt: skip
+    ci = in_triage(client)
+    assert triaged(client, keys, ci, size=3, task=TASK, touches=["ci"]).json()["size"] == triage.FLOOR
+    assert needs(client, keys) == [("triage-approval", ci), ("triage-approval", desk)]
+    approved = triaged(client, keys, desk, approve=True).json()
+    assert approved["state"] == "queued" and approved["extra"]["triage"]["approved_by"] == JOSUI
+    assert ("triage-approval", desk) not in needs(client, keys)
+
+
+@pytest.mark.parametrize(
+    ("size", "status", "code"), [(13, CONFLICT, "too-big"), (4, UNPROCESSABLE_ENTITY, None)]
+)
+def test_an_xl_is_split_and_a_size_off_the_scale_refused(
+    client: TestClient, keys: Keys, size: int, status: int, code: str | None
+) -> None:
+    item = in_triage(client)
+    refused = triaged(client, keys, item, size=size, task=TASK)
+    assert refused.status_code == status and refused.json().get("code") == code
+    assert client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["state"] == "triage"
+
+
+def test_a_hold_is_scotts_and_a_duplicate_closes(client: TestClient, keys: Keys) -> None:
+    held = in_triage(client)
+    found = triaged(
+        client, keys, held, size=2, task=TASK, hold="an outsider's change to the release workflow"
+    ).json()
+    assert (found["state"], found["mode"], found["extra"]["triage"]["awaiting"]) == (
+        "triage",
+        "manual",
+        "held",
+    )
+    assert needs(client, keys) == [("triage-held", held)]
+    twin = in_triage(client)
+    closed = triaged(client, keys, twin, duplicate_of=held).json()
+    assert (closed["state"], closed["result"]) == ("wontdo", f"duplicate of {held}")
+    again = triaged(client, keys, twin, size=1, task=TASK)
+    assert again.status_code == CONFLICT and again.json()["code"] == "not-triage"
+
+
+def test_only_an_admin_triages(client: TestClient, keys: Keys) -> None:
+    item = in_triage(client)
+    refused = client.post(f"/v1/items/{item}/triage", headers=keys[MINE], json={"size": 1, "task": TASK})
+    assert refused.status_code == FORBIDDEN
+
+
+# The automatic pass
+
+
+@pytest.mark.parametrize(("repo", "state", "size"), [(REPO, "queued", 1), (FLOOR_REPO, "triage", 5)])
+def test_a_dependency_bots_pr_is_triaged_by_the_desk(
+    client: TestClient, conn: sqlite3.Connection, repo: str, state: str, size: int
+) -> None:
+    item = in_triage(client, repo=repo, task=f"Land or close Dependabot {repo}#9: make CI green or close it")
+    with store.transaction(conn):
+        found = store.get_item(conn, item) or {}
+        store.update_item(conn, item, {"extra": {**found["extra"], "author": "dependabot[bot]"}}, "desk")
+        assert triage.auto_pass(conn) == [item]
+        assert triage.auto_pass(conn) == []
+    done = store.get_item(conn, item) or {}
+    assert (done["state"], done["size"], done["extra"]["triage"]["review"]) == (state, size, "gatehouse+ai")
+
+
+# The catalogue
+
+
+def test_the_envelopes_are_the_references_medians(client: TestClient, keys: Keys) -> None:
+    found = client.get("/v1/catalogue", headers=keys[JOSUI]).json()
+    by = {e["size"]: e for e in found["envelopes"]}
+    assert list(by) == ["XS", "S", "M", "L"] and all(e["references"] for e in by.values())
+    assert by["M"]["hours"] == pytest.approx(1.52) and by["M"]["usd"] is None and by["M"]["actuals"] == 0
+    assert found["escaped"] == []
+
+
+def closed_sized(conn: sqlite3.Connection, client: TestClient, hours: float, **fields: Any) -> str:
+    """A sized item a seat took `hours` before its review, then done."""
+    item = in_triage(client, task=TASK, size=5, **fields)
+    start = datetime.now(UTC) - timedelta(hours=hours + 1)
+    with store.transaction(conn):
+        store.update_item(conn, item, {"state": "queued"}, JOSUI)
+        store.update_item(conn, item, {"state": "assigned", "at": _stamp(start)}, JOSUI)
+        store.update_item(
+            conn, item, {"state": "review", "at": _stamp(start + timedelta(hours=hours))}, JOSUI
+        )
+        store.update_item(conn, item, {"state": "done"}, JOSUI)
+    return item
+
+
+def _stamp(when: datetime) -> str:
+    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_a_fix_counts_against_the_item_it_fixes(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    shipped = closed_sized(conn, client, 1.0)
+    fix = in_triage(client)
+    assert (
+        triaged(client, keys, fix, size=5, task=TASK, fixes=shipped, approve=True).json()["fixes"] == shipped
+    )
+    with store.transaction(conn):
+        store.update_item(
+            conn, fix, {"state": "assigned", "at": _stamp(datetime.now(UTC) - timedelta(hours=3))}, JOSUI
+        )
+        store.update_item(
+            conn, fix, {"state": "review", "at": _stamp(datetime.now(UTC) - timedelta(hours=1))}, JOSUI
+        )
+        store.update_item(conn, fix, {"state": "done"}, JOSUI)
+    found = client.get("/v1/catalogue", headers=keys[JOSUI]).json()
+    m = next(e for e in found["envelopes"] if e["size"] == "M")
+    assert m["actuals"] == len((shipped, fix))
+    assert {(e["by"], e["key"]) for e in found["escaped"]} >= {
+        ("size", "M"),
+        ("repo", REPO),
+        ("reviewed", "triage"),
+    }
+
+
+def test_fixes_names_only_a_closed_item(client: TestClient, keys: Keys) -> None:
+    open_one = in_triage(client)
+    fix = in_triage(client)
+    refused = triaged(client, keys, fix, size=1, task=TASK, fixes=open_one)
+    assert refused.status_code == UNPROCESSABLE_ENTITY and "only shipped" in refused.json()["detail"]
+    assert triaged(client, keys, fix, size=1, task=TASK, fixes="a999999").status_code == UNPROCESSABLE_ENTITY
+
+
+def test_a_fix_clears_the_reopened_shipped_flag_and_rides_in_the_brief(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    shipped = closed_sized(conn, client, 1.0, subject_key=f"{REPO}#7")
+    with store.transaction(conn):
+        found = store.get_item(conn, shipped) or {}
+        extra = {**found["extra"], "reopened_shipped": {"at": "x", "release": f"{REPO} 1.2.3"}}
+        store.update_item(conn, shipped, {"extra": extra, "learned": "the sweep window is inclusive"}, JOSUI)
+        subjects.record(conn, _open_issue(7), "webhook")
+    assert ("reopened-shipped", shipped) in needs(client, keys)
+    fix = in_triage(client)
+    fixed = triaged(client, keys, fix, size=2, task=TASK, fixes=shipped).json()
+    assert ("reopened-shipped", shipped) not in needs(client, keys)
+    shown = dispatch.brief(fixed, store.get_item(conn, shipped))
+    assert f"Fixes: {shipped}" in shown and "the sweep window is inclusive" in shown
+
+
+def _open_issue(number: int) -> IntakeItem:
+    return IntakeItem(
+        subject_key=f"{REPO}#{number}",
+        title="t",
+        ref=f"https://github.com/{REPO}/issues/{number}",
+        source="github",
+        repo=REPO,
+        kind=Kind.OUTCOME,
+        closed=False,
+        updated_at="2099-01-01T00:00:00Z",
+    )
+
+
+# The stop rule
+
+
+def held_for(conn: sqlite3.Connection, client: TestClient, hours: float) -> str:
+    """An XS a seat has held for `hours`."""
+    up_seat(conn, MINE, lane="exedore-max")
+    item = in_triage(client, task=TASK, size=1, state="queued")
+    with store.transaction(conn):
+        epoch = (store.get_seat(conn, MINE) or {})["epoch"]
+        when = _stamp(datetime.now(UTC) - timedelta(hours=hours))
+        store.update_item(conn, item, {"seat": MINE, "state": "assigned", "epoch": epoch, "at": when}, JOSUI)
+        store.update_item(conn, item, {"state": "working", "at": when}, JOSUI)
+    return item
+
+
+def test_past_the_envelope_is_flagged_for_scott(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = held_for(conn, client, 0.75)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == {"over": [item], "stopped": []}
+        assert triage.stop_rule(conn) == {"over": [], "stopped": []}, "flagged once per hold"
+    assert needs(client, keys) == [("over-envelope", item)]
+    assert (store.get_item(conn, item) or {})["state"] == "working"
+
+
+def test_past_twice_the_envelope_goes_back_to_triage_held(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
+) -> None:
+    item = held_for(conn, client, 2.0)
+    assert reconcile.triage_pass(str(db)) == {"triaged": 0, "over": 0, "stopped": 1}
+    found = store.get_item(conn, item) or {}
+    assert (found["state"], found["seat"], found["extra"]["triage"]["awaiting"]) == ("triage", None, "held")
+    assert found["extra"]["stop"]["level"] == triage.STOPPED
+    assert (store.get_seat(conn, MINE) or {})["lease_until"] is None, "its session ended"
+    assert needs(client, keys) == [("triage-held", item)]
+
+
+# Burn, and the push rows a seat reads back
+
+
+def test_burn_is_the_points_a_seats_hours_come_to(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = held_for(conn, client, 1.0)
+    per_hour, per_usd = catalogue.rate(conn)
+    assert per_hour is not None and per_usd is None, "no item has a cost yet"
+    burned = client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["burn"]
+    assert burned == pytest.approx(1.0 / per_hour, abs=0.2)
+    listed = client.get("/v1/items", params={"state": "working"}, headers=keys[JOSUI]).json()
+    assert [row["burn"] for row in listed] == [burned]
+    waiting = in_triage(client)
+    assert client.get(f"/v1/items/{waiting}", headers=keys[JOSUI]).json()["burn"] is None
+
+
+def test_a_seat_reads_its_own_push_rows_and_an_admin_every_seats(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = in_triage(client)
+    for seat, sha in ((MINE, "a" * 40), ("Exedore 2 - Max", "b" * 40)):
+        conn.execute(
+            "INSERT INTO push_evidence (item_id, seat, epoch, sha, result, at)"
+            " VALUES (?, ?, 1, ?, 'pass', 'x')",
+            (item, seat, sha),
+        )
+    conn.commit()
+    mine = client.get(f"/v1/items/{item}/pushes", headers=keys[MINE]).json()
+    assert [(row["seat"], row["sha"]) for row in mine] == [(MINE, "a" * 40)]
+    every = client.get(f"/v1/items/{item}/pushes", headers=keys[JOSUI]).json()
+    assert [row["seat"] for row in every] == [MINE, "Exedore 2 - Max"]
+    assert client.get("/v1/items/a999999/pushes", headers=keys[JOSUI]).status_code == NOT_FOUND

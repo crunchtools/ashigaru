@@ -26,6 +26,10 @@ hook will ever end. Every EVERY seconds, and at startup, one run:
 5. queues again an item `next` handed a seat that the seat's next turn has not
    acknowledged (it would be `working`) within ACK_AFTER: the brief never arrived.
 
+After each run the timer runs triage's pass (`triage_pass`): the obvious cases (triage.auto_pass) and
+the stop rule (triage.stop_rule), which flags an auto item a seat holds past its size's envelope for
+Scott and sends one past twice back to triage, held for Scott, its seat's session ended.
+
 It updates the seat rows directly, leaving `updated_at`. It never closes or wraps
 an item: a manual hold left behind by a /clear that never fired stays held, and
 the board lists it under NEEDS YOU (`stale`) for Scott, since only he knows
@@ -39,7 +43,7 @@ from datetime import UTC, datetime, timedelta
 
 from starlette.concurrency import run_in_threadpool
 
-from . import dispatch, store
+from . import dispatch, store, triage
 from .model import ACK_AFTER, STALE_SEAT
 
 EVERY = 300.0
@@ -152,6 +156,23 @@ def run(db_path: str, settings: Settings, started: datetime | None = None) -> di
     }
 
 
+def triage_pass(db_path: str) -> dict[str, int]:
+    """Triage's part of the timer, on its own connection after each run: the obvious cases
+    (triage.auto_pass), then the stop rule (triage.stop_rule). How many it triaged, flagged over their
+    envelope, and sent back to triage."""
+    conn = store.connect(db_path)
+    try:
+        with store.transaction(conn):
+            triaged = triage.auto_pass(conn)
+            stop = triage.stop_rule(conn)
+    finally:
+        conn.close()
+    done = {"triaged": len(triaged), "over": len(stop["over"]), "stopped": len(stop["stopped"])}
+    if any(done.values()):
+        LOG.info("triage: %(triaged)d triaged, %(over)d over their envelope, %(stopped)d stopped", done)
+    return done
+
+
 def _stamp(when: datetime) -> str:
     return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -168,6 +189,7 @@ class Reconciler:
         while True:
             try:
                 await run_in_threadpool(run, self.db_path, self.settings, self.started)
+                await run_in_threadpool(triage_pass, self.db_path)
             except Exception:  # the timer outlives any one run
                 LOG.exception("seat reconcile failed")
             await asyncio.sleep(self.settings.every)

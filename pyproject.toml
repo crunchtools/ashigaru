@@ -17,7 +17,7 @@ license = "AGPL-3.0-or-later"
 dependencies = ["httpx>=0.28", "pydantic>=2.9"]
 
 [project.optional-dependencies]
-desk = ["fastapi>=0.115", "uvicorn>=0.32"]
+desk = ["fastapi>=0.115", "cryptography>=41", "pyjwt>=2.8", "uvicorn>=0.32"]
 mcp = ["fastmcp>=4.2"]
 
 [project.scripts]
@@ -95,7 +95,7 @@ contract-test = "packaging/container-test.sh"
 
 [tool.sdlc.ci]
 # pytest on Python 3.15 as well as the gate's 3.14 (what ci.yml's py315 job ran).
-checks = ["py315-image", "py315", "rpm-fc43", "rpm-fc45", "rpm-el10"]
+checks = ["py315-image", "py315", "perl-image", "rt-scrip", "rpm-fc43", "rpm-fc45", "rpm-el10"]
 
 [tool.sdlc.ci.py315-image]
 kind = "image-build"
@@ -110,6 +110,19 @@ argv = ["uv", "run", "--locked", "--python", "/usr/bin/python3", "pytest", "-q",
 env = { UV_PROJECT_ENVIRONMENT = "/tmp/venv", UV_PYTHON_DOWNLOADS = "never" }
 # uv sync fetches uv.lock's wheels from PyPI.
 network = true
+
+# The RT scrip (deploy/rt-scrip.pl and its condition) under perl with the modules RT's scrips
+# load, against stand-ins for RT's objects: tests/rt-scrip.t.
+[tool.sdlc.ci.perl-image]
+kind = "image-build"
+containerfile = "ci/perl.Containerfile"
+context = "ci"
+tag = "localhost/ashigaru:perl"
+
+[tool.sdlc.ci.rt-scrip]
+kind = "command"
+image = "localhost/ashigaru:perl"
+argv = ["prove", "tests/rt-scrip.t"]
 
 # The RPMs on every target, built and smoke-tested (what rpm.yml's pull-request
 # build ran): packaging/rpm.Containerfile fails the build when either fails.

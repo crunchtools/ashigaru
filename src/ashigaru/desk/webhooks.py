@@ -24,13 +24,13 @@ from collections.abc import Callable, Mapping, Sequence
 from http import HTTPStatus
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from fastapi import Query as Param
 from starlette.concurrency import run_in_threadpool
 
-from . import ci, intake, store, subjects
+from . import ci, intake, store, subjects, writeback
 from .api import Conn, Who, errors
-from .forges import FORGES, Delivery, Forge, IntakeItem
+from .forges import FORGES, Delivery, Forge, IntakeItem, Token, Writer
 from .model import CIResult, CIWait, Kind, Problem, WebhookAck
 
 MAX_BODY = 2 * 1024 * 1024
@@ -77,7 +77,7 @@ class Access:
     which the forge never calls a writer) whose own subjects are trusted as a writer's. Only as an
     author: such an account's lane label approves nothing."""
 
-    token: str
+    token: Token
     authors: frozenset[str] = frozenset()
 
 
@@ -161,13 +161,34 @@ def _judged(db_path: str, adapter: Forge, access: Access, signed: str, delivery:
             found is None and intake.by_pr(conn, item.subject_key)
             for item, found in zip(delivery.intake, existing, strict=True)
         ]
+        folds = [
+            intake.may_fold(conn, found, item) for item, found in zip(delivery.intake, existing, strict=True)
+        ]
+        others = [
+            set() if owned else intake.elsewhere(conn, item)
+            for item, owned in zip(delivery.intake, named, strict=True)
+        ]
     finally:
         conn.close()
     items = tuple(
-        dataclasses.replace(item if owned else _judge(adapter, access, item, found), judged_at=version)
-        for item, found, version, owned in zip(delivery.intake, existing, versions, named, strict=True)
+        dataclasses.replace(
+            item if owned else _judge(adapter, access, item, found),
+            judged_at=version,
+            links=fold and _writes_to(adapter, access, item.repo, item.author),
+            crosses=frozenset(repo for repo in repos if _writes_to(adapter, access, repo, item.author)),
+        )
+        for item, found, version, owned, fold, repos in zip(
+            delivery.intake, existing, versions, named, folds, others, strict=True
+        )
     )
     return dataclasses.replace(delivery, intake=items)
+
+
+def _writes_to(adapter: Forge, access: Access, repo: str | None, author: str | None) -> bool:
+    """The author may name an item in the repo: a trusted author, or a writer there by the forge."""
+    if author in access.authors:
+        return True
+    return bool(repo and author and adapter.may_write(repo, author, access.token))
 
 
 class Stale(Exception):
@@ -206,6 +227,18 @@ def _apply(
         conn.close()
 
 
+def _name(db_path: str, adapter: Forge, token: Token, keys: list[str]) -> None:
+    """Write the item's id into each subject the delivery brought, where it is due (writeback.py),
+    after the answer is sent: the forge may be waiting on it (RT's scrip runs inside the ticket's
+    own update), so the Desk never calls it back first. A write that fails is logged, and the next
+    sweep run tries again."""
+    conn = store.connect(db_path)
+    try:
+        writeback.name(conn, adapter, token, keys)
+    finally:
+        conn.close()
+
+
 @router.post(
     "/webhook/{forge}",
     tags=["webhooks"],
@@ -215,12 +248,13 @@ def _apply(
         413: {"model": Problem, "description": "Larger than any delivery the Desk takes."},
     },
 )
-async def webhook(request: Request, forge: str) -> WebhookAck:
+async def webhook(request: Request, forge: str, after: BackgroundTasks) -> WebhookAck:
     """A forge's webhook delivery, authenticated by its signature rather than an API key. CI events
-    update the commit's result and wake its waiters; issue, PR and review events upsert queue items,
-    record the subject's state, and settle the items it moves (subjects.py)."""
+    update the commit's result and wake its waiters; issue, PR, review and ticket events upsert queue
+    items, record the subject's state, and settle the items it moves (subjects.py). For a forge the
+    Desk writes back to, a trusted item's id is then written into its subject (writeback.py)."""
     body = await _body(request)
-    adapter: Forge | None = FORGES.get(forge)
+    adapter: Forge | None = request.app.state.forges.get(forge)
     configured: list[bytes] = request.app.state.webhook_secrets.get(forge, [])
     if adapter is None or not any(adapter.verify(request.headers, body, secret) for secret in configured):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, UNVERIFIED)
@@ -243,6 +277,9 @@ async def webhook(request: Request, forge: str) -> WebhookAck:
         except Stale:
             tries += 1
     request.app.state.waiters.notify(commits)
+    if new and delivery.intake and isinstance(adapter, Writer):
+        keys = [item.subject_key for item in delivery.intake]
+        after.add_task(_name, state.db_path, adapter, access.token, keys)
     return WebhookAck(duplicate=not new, handled=bool(delivery.ci or delivery.intake))
 
 

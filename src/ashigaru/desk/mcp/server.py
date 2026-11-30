@@ -35,6 +35,7 @@ from ..model import (
     MAX_WAIT,
     Assign,
     Board,
+    Catalogue,
     Changes,
     CIResult,
     CIWait,
@@ -49,11 +50,17 @@ from ..model import (
     Mode,
     NewItem,
     OutcomeRow,
+    PushEvidence,
     Queue,
+    Release,
+    ReleaseStart,
     Report,
     Round,
     Seat,
+    Split,
+    SplitRequest,
     Sweep,
+    TriageRequest,
     Usage,
     WrapUp,
 )
@@ -296,8 +303,8 @@ def desk_create(
         ),
     ],
 ) -> Item:
-    """`ashigaru create`, admin only: record an item without assigning it. A taken id or subject_key is
-    a 409 that names the item holding it."""
+    """`ashigaru create`: retired, always 410. An item's id comes from intake: file the work where it
+    lives (an issue, a PR, an RT ticket), and triage moves it to queued."""
     with desk() as (conn, who):
         return api.create_item(conn, api.admin(who), ItemCreate.model_validate(fields))
 
@@ -366,10 +373,94 @@ def desk_file(
     note: str | None = None,
     if_version: IfVersion = None,
 ) -> Item:
-    """`ashigaru file`: file one child of this story as proposed, under its outcome; one per assignment."""
+    """`ashigaru file`: retired, always 410. A child comes from a split (desk_split)."""
     with desk() as (conn, who):
         body = FileChild(task=task, done_when=done_when, note=note)
-        return api.file(conn, who, item_id, body, api.Guard(version=if_version))
+        return api.file(conn, api.admin(who), item_id, body, api.Guard(version=if_version))
+
+
+@mcp.tool
+def desk_split(
+    item_id: ItemId,
+    child: Annotated[list[str], Field(description="Each child's one-line objective, in order.")],
+    size: Annotated[
+        list[int] | None, Field(description="Each child's points, one per child, in the same order.")
+    ] = None,
+    if_version: IfVersion = None,
+) -> Split:
+    """`ashigaru split`, admin only: in one transaction the item becomes an outcome, keeping its id and
+    subject, and each `child` is minted under it in triage, with its `size`, in the item's repo and
+    lane. Refused (409 unsplittable) for an item closed, held by a seat, a child itself, or being
+    released."""
+    with desk() as (conn, who):
+        try:
+            body = SplitRequest.paired(child, size)
+        except ValueError as error:
+            raise ToolError(f"422: {error}") from error
+        return api.split(conn, api.admin(who), item_id, body, api.Guard(version=if_version))
+
+
+@mcp.tool
+def desk_release(
+    repo: Annotated[str | None, Field(description="owner/name, e.g. crunchtools/ashigaru.")] = None,
+    version: Annotated[str | None, Field(description="The version it releases, e.g. 1.2.3.")] = None,
+    item_id: Annotated[str | None, Field(description="The triaged parent it ships, e.g. a204.")] = None,
+    end: Annotated[bool, Field(description="Admin: end the repo's lease in flight.")] = False,
+    all: Annotated[bool, Field(description="Listing: the ended leases too.")] = False,
+) -> Release | list[Release]:
+    """`ashigaru release`: with nothing named, the release leases in flight (`all`: ended ones too);
+    with `repo`, `version` and `item_id` (admin), take the repo's lease, refused (409) while it has one
+    in flight or the item has an open child; with `repo` and `end` (admin), end its lease by hand. A
+    lease also ends when the release PR, titled with the version and `(aN)`, merges or closes."""
+    with desk() as (conn, who):
+        if end:
+            if repo is None or version or item_id:
+                raise ToolError("422: end takes a repo alone")
+            return api.end_release(conn, api.admin(who), repo)
+        if repo is None and version is None and item_id is None:
+            return api.list_releases(conn, who, all)
+        if repo is None or version is None or item_id is None:
+            raise ToolError("422: name a repo, a version and an item_id to take a lease, or none to list")
+        body = ReleaseStart.model_validate({"repo": repo, "version": version, "item": item_id})
+        return api.start_release(conn, api.admin(who), body)
+
+
+@mcp.tool
+def desk_triage(
+    item_id: Annotated[
+        str | None, Field(description="The item to triage; none lists what is in triage.")
+    ] = None,
+    fields: Annotated[TriageRequest | None, Field(description="The verdict, for an item_id.")] = None,
+    if_version: IfVersion = None,
+) -> Item | list[Item]:
+    """`ashigaru triage`: with no item_id, the items in triage, oldest first. With one (admin), the
+    verdict that moves it out: a duplicate closes wontdo; a hold, or an M or L Scott has not approved,
+    stays in triage for Scott; anything else is queued, sized in points, in its lane, with its review
+    tier. A size touching releases, CI, images, the Desk or a host is at least M; an XL is refused
+    (409 too-big): split it."""
+    with desk() as (conn, who):
+        if item_id is None:
+            if fields is not None:
+                raise ToolError("422: name the item_id the verdict is for")
+            return api.triage_queue(conn, who)
+        body = fields or TriageRequest.model_validate({})
+        return api.triage_item(conn, api.admin(who), item_id, body, api.Guard(version=if_version))
+
+
+@mcp.tool
+def desk_pushes(item_id: ItemId) -> list[PushEvidence]:
+    """`ashigaru pushes`: the item's push rows, oldest first, what a seat's DONE is checked against: the
+    caller's own rows, or every seat's for an admin."""
+    with desk() as (conn, who):
+        return api.list_pushes(conn, who, item_id)
+
+
+@mcp.tool
+def desk_catalogue() -> Catalogue:
+    """`ashigaru catalogue`: the size envelopes triage sizes against and the stop rule enforces, Josui's
+    reference items, and the shipped items later work had to fix, by size, repo, seat and review."""
+    with desk() as (conn, who):
+        return api.read_catalogue(conn, who)
 
 
 @mcp.tool

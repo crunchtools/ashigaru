@@ -1,18 +1,16 @@
 """Who may do what: keys, and the scoping of items and seats to their owner."""
 
 import sqlite3
-from http.client import CONFLICT, CREATED, FORBIDDEN, NOT_FOUND, OK, UNAUTHORIZED
+from http.client import CONFLICT, CREATED, FORBIDDEN, GONE, NOT_FOUND, OK, UNAUTHORIZED
 
-from conftest import Keys, up_seat
+from conftest import Keys, prove, record, up_seat
 from fastapi.testclient import TestClient
 
 JOSUI, MINE, OTHER, CI = "Josui Prime", "Exedore 1 - Max", "Exedore 2 - Max", "ci"
 
 
 def make(client: TestClient, keys: Keys, seat: str | None = MINE, **fields: object) -> str:
-    response = client.post(
-        "/v1/items", headers=keys[JOSUI], json={"task": "t", "seat": seat, "state": "assigned", **fields}
-    )
+    response = record(client, {"task": "t", "seat": seat, "state": "assigned", **fields})
     assert response.status_code == CREATED, response.text
     return str(response.json()["id"])
 
@@ -90,8 +88,9 @@ def test_only_admins_create_items_and_ci_only_reads(client: TestClient, keys: Ke
     assert client.get("/v1/check", headers=keys[CI]).status_code == OK
 
 
-def test_report_contract_maps_onto_the_item(client: TestClient, keys: Keys) -> None:
+def test_report_contract_maps_onto_the_item(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
     mine = make(client, keys)
+    prove(conn, mine)
     done = client.post(
         f"/v1/items/{mine}/report",
         headers=keys[MINE],
@@ -111,31 +110,15 @@ def test_report_contract_maps_onto_the_item(client: TestClient, keys: Keys) -> N
     )
 
 
-def test_seat_files_one_child_per_assignment(
+def test_filing_a_child_is_retired_and_a_seat_files_nothing(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     mine = make(client, keys, parent="a900")
-    child = client.post(f"/v1/items/{mine}/file", headers=keys[MINE], json={"task": "follow-up"})
-    assert child.status_code == CREATED
-    body = child.json()
-    assert (body["state"], body["parent"], body["filed_by"], body["filed_under"]) == (
-        "proposed", "a900", MINE, mine,
-    )  # fmt: skip
-    assert body["expires_at"] > body["created_at"]
-    again = client.post(f"/v1/items/{mine}/file", headers=keys[MINE], json={"task": "another"})
-    assert again.status_code == CONFLICT
-    theirs = make(client, keys, seat=OTHER)
-    assert (
-        client.post(f"/v1/items/{theirs}/file", headers=keys[MINE], json={"task": "x"}).status_code
-        == FORBIDDEN
-    )
-    # A new assignment allows one more.
-    conn.execute("UPDATE items SET created_at = '2000-01-01T00:00:00Z' WHERE id = ?", (body["id"],))
-    client.patch(f"/v1/items/{mine}", headers=keys[JOSUI], json={"state": "assigned"})
-    assert (
-        client.post(f"/v1/items/{mine}/file", headers=keys[MINE], json={"task": "next"}).status_code
-        == CREATED
-    )
+    refused = client.post(f"/v1/items/{mine}/file", headers=keys[MINE], json={"task": "follow-up"})
+    assert refused.status_code == FORBIDDEN, "a seat files nothing; its findings go to Prime"
+    gone = client.post(f"/v1/items/{mine}/file", headers=keys[JOSUI], json={"task": "follow-up"})
+    assert gone.status_code == GONE and gone.json()["code"] == "retired" and "split" in gone.json()["detail"]
+    assert conn.execute("SELECT count(*) FROM items").fetchone()[0] == 1, "nothing is recorded"
 
 
 def test_seat_writes_only_turn_task_and_since_on_its_own_row(client: TestClient, keys: Keys) -> None:

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Keys
+from conftest import Keys, prove, record
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import dispatch, reconcile, store, subjects
@@ -30,7 +30,7 @@ def ago(**span: float) -> str:
 
 
 def item(client: TestClient, keys: Keys, **fields: object) -> str:
-    return str(client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", **fields}).json()["id"])
+    return str(record(client, {"task": "t", **fields}).json()["id"])
 
 
 def get(client: TestClient, keys: Keys, item_id: str) -> dict[str, Any]:
@@ -506,7 +506,7 @@ def test_r12_if_match_takes_a_version_bare_or_as_an_etag(client: TestClient, key
 
 GUARDED = [
     ("report", MINE, {"verb": "WORKING", "text": "x"}, True),
-    ("file", MINE, {"task": "child"}, True),
+    ("split", JOSUI, {"children": [{"task": "child"}]}, False),
     ("assign", JOSUI, {"seat": MINE}, False),
     ("claim", MINE, None, False),
 ]  # fmt: skip
@@ -565,6 +565,7 @@ def test_review_2_a_seat_idle_between_turns_keeps_its_work_and_its_session(
     reconcile.run(str(db), reconcile.Settings())
     assert (get(client, keys, work)["state"], get(client, keys, work)["seat"]) == ("working", MINE)
     assert seat_row(client, keys, MINE)["missing"] is True
+    prove(conn, work)
     report = client.post(f"/v1/items/{work}/report", headers=epoch(keys, MINE, first), json={"verb": "DONE"})
     assert report.status_code == OK
     assert session(client, keys, MINE, "s1", "resume").json()["epoch"] == first
@@ -993,9 +994,7 @@ def test_r13_a_create_with_an_assign_records_and_assigns_in_one_request(
 ) -> None:
     up(client, keys, MINE)
     switch_on(client, keys)
-    made = client.post(
-        "/v1/items", headers=keys[JOSUI], json={"task": "t", "lane": "exedore-max", "assign": {"seat": MINE}}
-    )
+    made = record(client, {"task": "t", "lane": "exedore-max", "assign": {"seat": MINE}})
     assert made.status_code == CREATED
     work = made.json()["id"]
     assert (made.json()["state"], made.json()["seat"]) == ("assigned", MINE)
@@ -1004,9 +1003,7 @@ def test_r13_a_create_with_an_assign_records_and_assigns_in_one_request(
     assert [event["patch"].get("state") for event in events] == ["queued", "assigned"]
     assert events[1]["patch"]["seat"] == MINE
     assert (seat_row(client, keys, MINE)["status"], seat_row(client, keys, MINE)["item"]) == ("busy", work)
-    by_lane = client.post(
-        "/v1/items", headers=keys[JOSUI], json={"task": "t", "assign": {"lane": "exedore-max"}}
-    )
+    by_lane = record(client, {"task": "t", "assign": {"lane": "exedore-max"}})
     assert by_lane.status_code == CONFLICT, "the only seat in the lane is busy"
 
 
@@ -1015,10 +1012,9 @@ def test_r13_a_create_whose_assign_is_refused_records_nothing(client: TestClient
     held = item(client, keys, lane="exedore-max")
     assign(client, keys, held, seat=MINE)
     for target in ({"seat": MINE}, {"seat": "Exedore 9 - Max"}, {"lane": "exedore-max"}):
-        refused = client.post(
-            "/v1/items",
-            headers=keys[JOSUI],
-            json={"task": "t", "lane": "exedore-max", "subject_key": "RT#13", "assign": target},
+        refused = record(
+            client,
+            {"task": "t", "lane": "exedore-max", "subject_key": "RT#13", "assign": target},
         )
         assert refused.status_code == CONFLICT, target
     assert client.get("/v1/items", headers=keys[CI], params={"subject_key": "RT#13"}).json() == []

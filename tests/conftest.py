@@ -1,10 +1,13 @@
 """Fixtures for the Desk: a fresh database, a client, and one key per role."""
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import auth, store
@@ -96,3 +99,73 @@ def up_seat(conn: sqlite3.Connection, name: str, **fields: object) -> None:
 
     with store.transaction(conn):
         store.write_seat(conn, name, {**fields, **dispatch.lease(str(fields.get("turn") or "idle"))})
+
+
+class Made:
+    """What the retired POST /v1/items answered: a status and a body, for a test that arranges items."""
+
+    def __init__(self, status_code: int, body: dict[str, Any]) -> None:
+        self.status_code = status_code
+        self.body = body
+        self.text = json.dumps(body)
+
+    def json(self) -> dict[str, Any]:
+        return self.body
+
+
+def record(client: TestClient, body: dict[str, Any], actor: str = "Josui Prime") -> Made:
+    """Record an item as the retired POST /v1/items did, now that only intake mints ids: the body read
+    as ItemCreate, its outcome resolved, a seat's session taken, and with `assign`, assigned in the
+    same transaction. 201 with the item, or the 409 or 422 the route answered."""
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+
+    from ashigaru.desk import api, dispatch
+    from ashigaru.desk.model import Item, ItemCreate
+
+    try:
+        fields = ItemCreate.model_validate(body).model_dump(exclude_unset=True)
+    except ValidationError as error:
+        return Made(422, {"detail": str(error)})
+    conn = store.connect(cast(FastAPI, client.app).state.db_path)
+    try:
+        with store.transaction(conn):
+            fields = api.with_outcome(conn, fields, actor)
+            target = fields.pop("assign", None)
+            if fields.get("seat") and (taker := store.get_seat(conn, fields["seat"])):
+                fields["epoch"] = taker["epoch"]
+            item_id = store.insert_item(conn, fields, actor)
+            if target is not None:
+                dispatch.assign_in(conn, item_id, target, actor)
+        return Made(201, Item.model_validate(store.get_item(conn, item_id)).model_dump(mode="json"))
+    except store.Conflict as error:
+        return Made(409, {"detail": str(error), "code": error.code})
+    except HTTPException as error:
+        return Made(error.status_code, {"detail": error.detail})
+    finally:
+        conn.close()
+
+
+PROVEN_PR_BASE = 9000
+"""Where `prove` numbers the PRs it makes, clear of every PR a test names."""
+
+
+def prove(conn: sqlite3.Connection, item_id: str, sha: str = "f" * 40, result: str = "pass") -> str:
+    """The evidence a seat's DONE needs: the item's PR (its own, else a new one) seen by the Desk at
+    `sha`, and a push of `sha` with `result` from the seat holding the item, in the session that took
+    it. Written as rows, so the item's version does not move. Returns the PR."""
+    from ashigaru.desk import dispatch
+
+    item = store.get_item(conn, item_id) or {}
+    number = PROVEN_PR_BASE + conn.execute("SELECT count(*) FROM subjects").fetchone()[0]
+    pr = item["pr"] or f"crunchtools/ashigaru#{number}"
+    conn.execute("UPDATE items SET pr = ? WHERE id = ?", (pr, item_id))
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, source, seen_at)"
+        " VALUES (?, 'crunchtools/ashigaru', 'story', 'open', ?, 'test', 'x')"
+        " ON CONFLICT (subject_key) DO UPDATE SET head_sha = excluded.head_sha",
+        (pr, sha),
+    )
+    push = {"seat": item["seat"], "epoch": item["epoch"] or 0, "sha": sha, "result": result, "at": "x"}
+    conn.execute(dispatch.RECORD_PUSH, {"item_id": item_id, **push})
+    return str(pr)

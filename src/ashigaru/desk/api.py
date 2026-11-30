@@ -20,8 +20,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.concurrency import run_in_threadpool
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from . import auth, changes, dispatch, store, subjects, sweep
+from . import auth, catalogue, changes, dispatch, releases, store, subjects, sweep, triage
 from . import outcomes as served
+from .forges import Token
 from .model import (
     CLOSED,
     MARK_NAME,
@@ -33,11 +34,13 @@ from .model import (
     Billing,
     BillingLimits,
     Board,
+    Catalogue,
     Changes,
     ChangesAck,
     CheckRow,
     Event,
     FileChild,
+    Holder,
     Identity,
     IdentityCreate,
     Item,
@@ -52,7 +55,11 @@ from .model import (
     NextWait,
     OutcomeRow,
     Problem,
+    PushEvidence,
+    PushReport,
     Queue,
+    Release,
+    ReleaseStart,
     Report,
     Role,
     Round,
@@ -60,10 +67,13 @@ from .model import (
     SeatPatch,
     SessionStart,
     SessionStarted,
+    Split,
+    SplitRequest,
     State,
     Subject,
     Sweep,
     SweepRun,
+    TriageRequest,
     Usage,
     UsageReport,
     Verb,
@@ -257,14 +267,37 @@ def report_fields(report: Report) -> dict[str, Any]:
     return {key: value for key, value in fields.items() if value is not None}
 
 
+TRIAGE_EXITS = frozenset({State.TRIAGE, State.QUEUED, *CLOSED})
+"""Where an item in triage may go: the queue once sized, or closed; never straight to a seat."""
+
+
 def _patch_item(
     conn: sqlite3.Connection, item_id: str, fields: dict[str, Any], who: auth.Caller, checked: Guard
 ) -> Item:
     """One write to an item. A move to another seat takes that seat's current session (`epoch`); the
-    store refuses a seat that holds another open item (409 busy)."""
+    store refuses a seat that holds another open item (409 busy). A seat's move to review, by a DONE
+    report or a patch, needs its evidence (`dispatch.unproven`): else 409 unproven, saying why, and
+    nothing is written. An admin's move is Josui's override, kept in the item's events."""
     with store.transaction(conn):
         item = writable_item(conn, item_id, who, checked)
         seat_may(who, fields)
+        if item["state"] == State.TRIAGE:
+            leaving = fields.get("state", State.TRIAGE)
+            if leaving not in TRIAGE_EXITS or fields.get("seat"):
+                raise ProblemError(
+                    status.HTTP_409_CONFLICT,
+                    f"{item_id} is in triage: it leaves only for the queue, sized, or closed",
+                    "untriaged",
+                )
+            if leaving == State.QUEUED and fields.get("size", item["size"]) is None:
+                raise ProblemError(
+                    status.HTTP_409_CONFLICT,
+                    f"{item_id} has no size: triage sets its points before it is queued",
+                    "unsized",
+                )
+        reviewing = fields.get("state") == State.REVIEW and item["state"] != State.REVIEW
+        if reviewing and not who.admin and (why := dispatch.unproven(conn, item)):
+            raise ProblemError(status.HTTP_409_CONFLICT, why, "unproven")
         try:
             fields = with_outcome(conn, fields, who.name)
             if fields.get("parent") == item_id:
@@ -284,10 +317,13 @@ ERRORS = {
     401: "Missing, unknown or revoked API key.",
     403: "The caller's role, or its seat, may not do this.",
     404: "No such item, seat, identity or key.",
+    410: "A route the Desk no longer serves (`code` retired); the detail says what replaced it.",
     409: (
-        "A taken id or subject_key (the detail names the item holding it), an existing identity, a"
-        " second child in one assignment, a seat that holds another open item, a seat session the Desk"
-        " has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+        "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat"
+        " that holds another open item, a seat session the Desk has ended (`code` stale-session), a"
+        " parent closed or released while a child is open (`code` children-open), a second release in"
+        " flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign,"
+        " claim, wrap or split."
     ),
     412: "The item moved since the version named in If-Match (`code` version): read it again.",
     422: "A query or body the Desk cannot read, such as a time that is not one.",
@@ -316,7 +352,8 @@ def me(who: Who) -> dict[str, str]:
 @router.get("/v1/items", tags=["items"], responses=errors(401))
 def list_items(conn: Conn, who: Who, filters: Annotated[ItemFilter, Query()]) -> list[Item]:
     store.expire_proposed(conn)
-    return [Item.model_validate(row) for row in store.list_items(conn, **filters.model_dump())]
+    rows = catalogue.annotate(conn, store.list_items(conn, **filters.model_dump()))
+    return [Item.model_validate(row) for row in rows]
 
 
 def with_outcome(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -334,30 +371,26 @@ def with_outcome(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
 
 
+RETIRED_CREATE = (
+    "create is retired: an item's id comes from intake. File the work where it lives (an issue, a PR, or "
+    "an RT ticket); intake records it in triage, and triage moves it to queued for an assign"
+)
+
+
 @router.post(
-    "/v1/items", tags=["items"], status_code=status.HTTP_201_CREATED, responses=errors(401, 403, 409)
+    "/v1/items", tags=["items"], status_code=status.HTTP_201_CREATED, responses=errors(401, 403, 410)
 )
 def create_item(conn: Conn, who: Admin, body: ItemCreate) -> Item:
-    """Admin: record an item. With `assign`, assign it in the same transaction (`ashigaru assign
-    --task`), so no seat can claim it in between; a refused assign (409) records nothing. An item
-    recorded on a seat takes that seat's current session (`epoch`), as a move to one does."""
-    with store.transaction(conn):
-        try:
-            fields = with_outcome(conn, body.model_dump(exclude_unset=True), who.name)
-            target = fields.pop("assign", None)
-            if fields.get("seat") and (taker := store.get_seat(conn, fields["seat"])):
-                fields["epoch"] = taker["epoch"]
-            item_id = store.insert_item(conn, fields, who.name)
-            if target is not None:
-                dispatch.assign_in(conn, item_id, target, who.name)
-        except store.Conflict as error:
-            raise _conflict(error) from error
-    return Item.model_validate(store.get_item(conn, item_id))
+    """Retired: always 410 (`code` retired), so no id is minted outside intake and no work skips
+    triage (`ashigaru create`, and `ashigaru assign --task`, which sent `assign` here). The body is
+    still read as before, so a client sees the refusal, not a validation error."""
+    raise ProblemError(status.HTTP_410_GONE, RETIRED_CREATE, "retired")
 
 
 @router.get("/v1/items/{item_id}", tags=["items"], responses=errors(401, 404))
 def get_item(conn: Conn, who: Who, item_id: str) -> Item:
-    return Item.model_validate(_found(store.get_item(conn, item_id), "item"))
+    (found,) = catalogue.annotate(conn, [_found(store.get_item(conn, item_id), "item")])
+    return Item.model_validate(found)
 
 
 @router.patch("/v1/items/{item_id}", tags=["items"], responses=errors(401, 403, 404, 409, 412))
@@ -369,27 +402,160 @@ def patch_item(conn: Conn, who: Who, item_id: str, body: ItemPatch, checked: Gua
 
 @router.post("/v1/items/{item_id}/report", tags=["items"], responses=errors(401, 403, 404, 409, 412))
 def report(conn: Conn, who: Who, item_id: str, body: Report, checked: Guarded = UNGUARDED) -> Item:
-    """The report contract. DONE moves to review (Josui verifies), BLOCKED to blocked, WORKING to
-    working; CC-DONE marks the learnings memorized. Learned: none is not recorded."""
+    """The report contract. A seat's DONE moves to review (Josui verifies) only on evidence: the item's
+    PR head has a passing push from the seat holding it, in the session that took it (`POST
+    .../pushes`); else 409 unproven, saying why, and the item stays as it was (working). BLOCKED moves
+    to blocked, WORKING to working; CC-DONE marks the learnings memorized. Learned: none is not
+    recorded."""
     return _patch_item(conn, item_id, report_fields(body), who, checked)
+
+
+@router.post(
+    "/v1/items/{item_id}/pushes",
+    tags=["items"],
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        **errors(401, 403, 404),
+        409: {
+            "model": Problem,
+            "description": "`not-holder`: the seat does not hold the item, open; `stale-session`: the push"
+            " comes from a session the Desk ended, or one other than the session that took the item.",
+        },
+    },
+)
+def report_push(
+    conn: Conn, who: Who, item_id: str, body: PushReport, checked: Guarded = UNGUARDED
+) -> PushEvidence:
+    """A seat's push hook: record one push for the item the seat holds, the evidence a DONE needs.
+    Seats only (403 otherwise). 409 not-holder unless the seat holds the item, open; 409
+    stale-session from a session the Desk ended, or one other than the session that took the item."""
+    if who.role != Role.SEAT:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only the seat holding the item reports its pushes")
+    try:
+        row = dispatch.record_push(conn, item_id, who.name, body.model_dump(), _own(who, who.name, checked))
+    except KeyError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item") from error
+    except store.Conflict as error:
+        raise _conflict(error) from error
+    return PushEvidence.model_validate(row)
+
+
+@router.get("/v1/items/{item_id}/pushes", tags=["items"], responses=errors(401, 404))
+def list_pushes(conn: Conn, who: Who, item_id: str) -> list[PushEvidence]:
+    """The push rows recorded for the item, oldest first: an admin's view has every seat's, anyone
+    else's only the rows it pushed itself, so a seat can check its own evidence before its DONE."""
+    try:
+        rows = dispatch.pushes(conn, item_id, None if who.admin else who.name)
+    except KeyError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item") from error
+    return [PushEvidence.model_validate(row) for row in rows]
+
+
+@router.get(
+    "/v1/items/{item_id}/holder",
+    tags=["items"],
+    responses={
+        **errors(401, 403, 404),
+        409: {
+            "model": Problem,
+            "description": "`not-holder`: the seat does not hold the item, open; `stale-session`: the"
+            " request comes from a session the Desk ended, or one other than the session that took the item.",
+        },
+    },
+)
+def item_holder(conn: Conn, who: Who, item_id: str, checked: Guarded = UNGUARDED) -> Holder:
+    """A seat's pre-push check: may this session push for the item? 200 when the seat holds it, open, in
+    its current session, which took it; else the 409 a push row would get (`POST .../pushes`), so a
+    stale seat's push stops before it leaves. Seats only (403 otherwise). Writes nothing."""
+    if who.role != Role.SEAT:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only a seat holds an item to push for")
+    try:
+        found = dispatch.holder(conn, item_id, who.name, _own(who, who.name, checked))
+    except KeyError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item") from error
+    except store.Conflict as error:
+        raise _conflict(error) from error
+    return Holder.model_validate(found)
+
+
+RETIRED_FILE = (
+    "file is retired: a child comes from a split (POST /v1/items/{id}/split, `ashigaru split`), which "
+    "makes the item an outcome and mints its children in triage"
+)
 
 
 @router.post(
     "/v1/items/{item_id}/file",
     tags=["items"],
     status_code=status.HTTP_201_CREATED,
+    responses=errors(401, 403, 410),
+)
+def file(conn: Conn, who: Admin, item_id: str, body: FileChild, checked: Guarded = UNGUARDED) -> Item:
+    """Retired: always 410 (`code` retired), recording nothing, so a work tree has one way to grow, the
+    split (`ashigaru file`, `desk_file`). The body is still read as before, so a client sees the refusal,
+    not a validation error. A seat files nothing: what it finds goes to Prime with its report."""
+    raise ProblemError(status.HTTP_410_GONE, RETIRED_FILE, "retired")
+
+
+@router.post(
+    "/v1/items/{item_id}/split",
+    tags=["items"],
+    status_code=status.HTTP_201_CREATED,
     responses=errors(401, 403, 404, 409, 412),
 )
-def file(conn: Conn, who: Who, item_id: str, body: FileChild, checked: Guarded = UNGUARDED) -> Item:
-    """desk_file: record a child of this story as proposed, under the story's outcome. One per
-    assignment (409 on the second); abandoned after 14 days unless Josui promotes it."""
+def split(conn: Conn, who: Admin, item_id: str, body: SplitRequest, checked: Guarded = UNGUARDED) -> Split:
+    """Admin, triage's split of a big item, in one transaction: the item becomes an outcome (kind
+    outcome, working), keeping its id and subject, and each child is minted under it, a story in
+    `triage` with its own id, its task and size, in the item's repo and lane. 409 `unsplittable` for an
+    item closed, held by a seat, a child itself (a tree is one level deep), or being released. The
+    parent closes only once every child has, and then closes on its own. Takes `If-Match`."""
     with store.transaction(conn):
-        story = writable_item(conn, item_id, who, checked)
+        item = writable_item(conn, item_id, who, checked)
+        wanted = [child.model_dump(exclude_none=True) for child in body.children]
         try:
-            child = store.file_child(conn, story, body.model_dump(exclude_unset=True), who.name)
+            minted = served.split(conn, item, wanted, who.name)
         except store.Conflict as error:
             raise _conflict(error) from error
-    return Item.model_validate(store.get_item(conn, child))
+    return Split(
+        outcome=Item.model_validate(store.get_item(conn, item_id)),
+        children=[Item.model_validate(store.get_item(conn, child)) for child in minted],
+    )
+
+
+@router.get("/v1/triage", tags=["items"], responses=errors(401))
+def triage_queue(conn: Conn, who: Who) -> list[Item]:
+    """The items in triage, oldest first: what waits for Prime's verdict, and what waits for Scott's."""
+    rows = store.list_items(conn, state=[State.TRIAGE], limit=1000, offset=0)
+    return [Item.model_validate(row) for row in sorted(rows, key=lambda row: (row["created_at"], row["id"]))]
+
+
+@router.post("/v1/items/{item_id}/triage", tags=["items"], responses=errors(401, 403, 404, 409, 412, 422))
+def triage_item(
+    conn: Conn, who: Admin, item_id: str, body: TriageRequest, checked: Guarded = UNGUARDED
+) -> Item:
+    """Admin, the verdict that moves an item out of triage (triage.ruling): a duplicate closes wontdo;
+    a hold, or an M or L Scott has not approved, stays in triage for Scott (NEEDS YOU); anything else is
+    queued, sized, in its lane, with its review tier. Intake's own task must be replaced. 409 `not-triage`
+    for an item elsewhere and `too-big` for an XL (split it); 422 for a missing task, size or lane, a size
+    off the scale, or a duplicate or fix that is not an item. Takes `If-Match`."""
+    with store.transaction(conn):
+        item = writable_item(conn, item_id, who, checked)
+        try:
+            fields = triage.ruling(conn, item, body, who.name)
+            store.update_item(conn, item_id, fields, who.name, source="triage")
+        except triage.Unfit as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+        except store.Conflict as error:
+            raise _conflict(error) from error
+    return Item.model_validate(store.get_item(conn, item_id))
+
+
+@router.get("/v1/catalogue", tags=["views"], responses=errors(401))
+def read_catalogue(conn: Conn, who: Who) -> Catalogue:
+    """The sizes' envelopes (median hours, and cost once enough actuals have one) that triage sizes
+    against and the stop rule enforces, Josui's reference items, and the shipped items later work fixed,
+    by size, repo, seat and whether Scott approved them."""
+    return catalogue.catalogue(conn)
 
 
 @router.get("/v1/items/{item_id}/events", tags=["items"], responses=errors(401, 404))
@@ -410,7 +576,7 @@ def check(conn: Conn, who: Who, show_all: Annotated[bool, Query(alias="all")] = 
     """The check table alone, as `items` in /v1/work: open items, blocked first, then newest. `all`
     includes closed and cleared items."""
     store.expire_proposed(conn)
-    return [CheckRow.model_validate(row) for row in store.check(conn, show_all)]
+    return [CheckRow.model_validate(row) for row in catalogue.annotate(conn, store.check(conn, show_all))]
 
 
 Since = Annotated[str | None, Query(description="Start the catch-up at this time instead of the sweep mark.")]
@@ -684,7 +850,8 @@ async def next_item(
             await run_in_threadpool(dispatch.unclaim, conn, item["id"], name)
             return Response(status_code=status.HTTP_204_NO_CONTENT)
         if item is not None:
-            return NextItem(item=Item.model_validate(item), brief=dispatch.brief(item))
+            fixed = store.get_item(conn, item["fixes"]) if item.get("fixes") else None
+            return NextItem(item=Item.model_validate(item), brief=dispatch.brief(item, fixed))
         if loop.time() + NEXT_TICK > until:
             return Response(status_code=status.HTTP_204_NO_CONTENT)
         await asyncio.sleep(NEXT_TICK)
@@ -786,6 +953,46 @@ def claim(conn: Conn, who: Who, item_id: str, checked: Guarded = UNGUARDED) -> I
     return Item.model_validate(store.get_item(conn, item_id))
 
 
+@router.get("/v1/releases", tags=["releases"], responses=errors(401))
+def list_releases(
+    conn: Conn, who: Who, include_ended: Annotated[bool, Query(alias="all")] = False
+) -> list[Release]:
+    """`ashigaru release`: the release leases in flight, one per repo at most, newest first; `all` adds
+    the ended ones, the newest 200 in all."""
+    return [Release.model_validate(row) for row in releases.leases(conn, include_ended)]
+
+
+@router.post(
+    "/v1/releases",
+    tags=["releases"],
+    status_code=status.HTTP_201_CREATED,
+    responses=errors(401, 403, 404, 409),
+)
+def start_release(conn: Conn, who: Admin, body: ReleaseStart) -> Release:
+    """Admin: take the repo's release lease for the version, carrying the item (the triaged parent it
+    ships, whose `(aN)` the release PR's title carries). 409 `release-in-flight` while the repo has
+    one, naming it; 409 `children-open` while the item has an open child. The lease ends when that PR
+    merges or closes, or with DELETE. The workflow_dispatch stays outside the Desk for now
+    (releases.Dispatch is where it goes)."""
+    try:
+        lease = releases.take(conn, body.model_dump(), who.name)
+    except KeyError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item") from error
+    except store.Conflict as error:
+        raise _conflict(error) from error
+    return Release.model_validate(lease)
+
+
+@router.delete("/v1/releases/{repo:path}", tags=["releases"], responses=errors(401, 403, 404))
+def end_release(conn: Conn, who: Admin, repo: str) -> Release:
+    """Admin, `ashigaru release --end`: end the repo's lease in flight by hand (`ended_why` ended); 404
+    when it has none."""
+    with store.transaction(conn):
+        held = releases.in_flight(conn, repo)
+        ended = releases.end(conn, held["id"], who.name, "ended") if held else None
+    return Release.model_validate(_found(ended, "release in flight for that repo"))
+
+
 MarkName = Annotated[str, PathParam(pattern=MARK_NAME, description="e.g. sweep")]
 
 
@@ -878,7 +1085,7 @@ def create_app(
     db_path: str | Path,
     trusted_proxies: Sequence[str] = (),
     webhook_secrets: Mapping[str, Sequence[bytes]] | None = None,
-    forge_tokens: Mapping[str, str] | None = None,
+    forge_tokens: Mapping[str, Token] | None = None,
     forge_authors: Mapping[str, Sequence[str]] | None = None,
 ) -> FastAPI:
     """The service over one SQLite file, migrated before the first request.
@@ -886,9 +1093,12 @@ def create_app(
     The client address and scheme come from X-Forwarded-For and X-Forwarded-Proto only when the
     request arrives from one of `trusted_proxies` (addresses or CIDRs); with none, never.
     `webhook_secrets` maps a forge adapter's name to its secrets; with none, every delivery is refused.
-    `forge_tokens` maps it to an API token for permission checks and required checks; with none, all
+    `forge_tokens` maps it to an API token (or a source of one) for permission checks and required
+    checks; with none, all
     intake is held and no commit's CI is success.
     `forge_authors` maps it to accounts whose own subjects are trusted as a writer's: the app's bot.
+    `app.state.forges` maps it to its adapter, unbound (forges.FORGES), so a hosted forge takes
+    nothing until serve sets it to the bound ones (forges.bound: its URL and scope).
     A `sweep.Sweeper` set as `app.state.sweeper` before startup runs while the app does (serve sets
     one when the forge has a token and an org); with none, nothing is swept. A `reconcile.Reconciler`
     set as `app.state.reconciler` runs the same way (serve always sets one).
@@ -935,6 +1145,7 @@ def create_app(
     app.state.webhook_secrets = webhooks.secrets(webhook_secrets or {})
     app.state.forge_tokens = dict(forge_tokens or {})
     app.state.forge_authors = {forge: frozenset(names) for forge, names in (forge_authors or {}).items()}
+    app.state.forges = dict(FORGES)
     app.state.waiters = ci.Waiters(ci.from_forge(FORGES[DEFAULT], app.state.forge_tokens.get(DEFAULT, "")))
     app.add_exception_handler(ProblemError, _problem)
     app.include_router(router)

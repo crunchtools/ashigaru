@@ -14,13 +14,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Keys
+from conftest import Keys, record
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import __main__ as desk_main
 from ashigaru.desk import dispatch, intake, store, subjects, sweep
 from ashigaru.desk.api import create_app
-from ashigaru.desk.forges import Found, IntakeItem, Search
+from ashigaru.desk.forges import Found, IntakeItem, Search, Token
 from ashigaru.desk.model import Kind
 
 JOSUI, SEAT = "Josui Prime", "Exedore 1 - Max"
@@ -59,17 +59,22 @@ class FakeForge:
     complete: bool = True
     reached: str | None = None
     writers: frozenset[str] = frozenset({"fatherlinux"})
+    name: str = "github"
 
-    def subject(self, repo: str, number: int, token: str) -> IntakeItem:
+    def locate(self, key: str) -> tuple[str, int] | None:
+        repo, _, number = key.partition("#")
+        return (repo, int(number)) if "/" in repo and number.isdigit() else None
+
+    def subject(self, repo: str, number: int, token: Token) -> IntakeItem:
         if number in self.refuse:
             raise self.refuse[number]
         return self.subjects[number]
 
-    def updated(self, org: str, since: str, token: str) -> Search:
+    def updated(self, org: str, since: str, token: Token) -> Search:
         self.searched.append(since)
         return Search(self.hits, self.complete, self.reached)
 
-    def may_write(self, repo: str, account: str, token: str) -> bool:
+    def may_write(self, repo: str, account: str, token: Token) -> bool:
         return account in self.writers
 
 
@@ -80,7 +85,7 @@ def sweeping(db: Path, forge: FakeForge, authors: frozenset[str] = frozenset()) 
 
 
 def create(client: TestClient, keys: Keys, **body: Any) -> str:
-    made = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t"} | body)
+    made = record(client, {"task": "t"} | body)
     assert made.status_code == CREATED, made.text
     return str(made.json()["id"])
 
@@ -159,10 +164,22 @@ def test_a_writers_pr_naming_an_item_becomes_its_pr(
         Found(subject(11), "CONTRIBUTOR", f"Hijack ({other})"),
     ]
     sweeping(db, FakeForge({77: subject(77)}, hits))
-    assert item(conn, story)["pr"] == "crunchtools/x#9" and item(conn, story)["state"] == "done"
-    assert item(conn, other)["pr"] is None
-    assert item(conn, elsewhere)["pr"] is None, "a PR links only to work in its own repo"
+    assert item(conn, elsewhere)["pr"] == "crunchtools/x#9", "the first item named, in any repo"
+    assert item(conn, elsewhere)["state"] == "done"
+    assert item(conn, story)["pr"] is None and item(conn, other)["pr"] is None
     assert item(conn, keyed)["pr"] == "crunchtools/x#10", "a repo-less item's repo is its subject's"
+
+
+def test_a_writers_edit_the_sweep_finds_folds_the_untouched_item(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
+) -> None:
+    story = create(client, keys, repo="crunchtools/y")
+    sweeping(db, FakeForge({12: subject(12)}, [Found(subject(12), "MEMBER", "no id yet")]))
+    duplicate = (store.item_by_subject(conn, "crunchtools/x#12") or {})["id"]
+    edited = subject(12, updated_at="2026-11-19T11:00:00Z", body=f"Ashigaru-Item: {story}")
+    sweeping(db, FakeForge({12: edited}, [Found(edited, "MEMBER", edited.body)]))
+    assert item(conn, duplicate)["state"] == "abandoned"
+    assert item(conn, story)["pr"] == "crunchtools/x#12"
 
 
 def test_a_subject_it_cannot_read_is_reported_and_the_rest_still_settle(
@@ -181,7 +198,7 @@ def test_a_search_that_fails_leaves_the_mark_for_the_next_run(conn: sqlite3.Conn
     store.set_mark(conn, sweep.MARK, "2026-11-19T09:00:00Z", JOSUI)
 
     class Down(FakeForge):
-        def updated(self, org: str, since: str, token: str) -> Search:
+        def updated(self, org: str, since: str, token: Token) -> Search:
             raise urllib.error.HTTPError("u", 403, "Forbidden", Message(), None)
 
     run = sweeping(db, Down())
@@ -238,7 +255,7 @@ def test_a_run_renews_its_lease_while_it_works(conn: sqlite3.Connection, db: Pat
     others: list[dict[str, Any]] = []
 
     class Slow(FakeForge):
-        def updated(self, org: str, since: str, token: str) -> Search:
+        def updated(self, org: str, since: str, token: Token) -> Search:
             time.sleep(0.5)
             others.append(sweep.run(str(db), settings, "request"))
             return Search([], True)
@@ -273,7 +290,7 @@ def test_a_permission_check_cut_short_is_that_subjects_error_and_the_search_goes
     conn: sqlite3.Connection, db: Path
 ) -> None:
     class Cut(FakeForge):
-        def may_write(self, repo: str, account: str, token: str) -> bool:
+        def may_write(self, repo: str, account: str, token: Token) -> bool:
             if account == "reader":
                 raise http.client.IncompleteRead(b"")
             return super().may_write(repo, account, token)
@@ -298,7 +315,7 @@ def test_a_permission_check_cut_short_is_that_subjects_error_and_the_search_goes
 
 def test_a_hit_deferred_for_a_day_no_longer_holds_the_mark(conn: sqlite3.Connection, db: Path) -> None:
     class Cut(FakeForge):
-        def may_write(self, repo: str, account: str, token: str) -> bool:
+        def may_write(self, repo: str, account: str, token: Token) -> bool:
             raise http.client.IncompleteRead(b"")
 
     hits = [Found(subject(1, author="reader", updated_at=LONG_AGO), "MEMBER", "")]
@@ -309,7 +326,7 @@ def test_a_hit_deferred_for_a_day_no_longer_holds_the_mark(conn: sqlite3.Connect
 
 def test_a_lost_lease_stops_the_run_cleanly(conn: sqlite3.Connection, db: Path) -> None:
     class Stolen(FakeForge):
-        def updated(self, org: str, since: str, token: str) -> Search:
+        def updated(self, org: str, since: str, token: Token) -> Search:
             store.set_mark(conn, sweep.LOCK, f"{sweep._beat(datetime.now(UTC))} 99", JOSUI)
             time.sleep(0.2)
             return Search([Found(subject(1), "MEMBER", "")], True)
@@ -338,7 +355,7 @@ def test_a_renewal_the_database_refuses_stops_the_run_cleanly(
     monkeypatch.setattr(sweep.store, "connect", lambda path: opened.pop() if opened else Refusing())
 
     class Slow(FakeForge):
-        def updated(self, org: str, since: str, token: str) -> Search:
+        def updated(self, org: str, since: str, token: Token) -> Search:
             time.sleep(0.2)
             return Search([Found(subject(1), "MEMBER", "")], True)
 
@@ -364,7 +381,7 @@ def test_an_unexpected_failure_still_finishes_the_row_and_frees_the_lock(
     conn: sqlite3.Connection, db: Path
 ) -> None:
     class Broken(FakeForge):
-        def updated(self, org: str, since: str, token: str) -> Search:
+        def updated(self, org: str, since: str, token: Token) -> Search:
             raise TypeError("a bug")
 
     with pytest.raises(TypeError):
@@ -433,7 +450,7 @@ def test_the_timer_runs_again_after_its_interval(db: Path, conn: sqlite3.Connect
 
 def test_two_runs_racing_for_the_lock_make_one_run(db: Path, conn: sqlite3.Connection) -> None:
     class Slow(FakeForge):
-        def updated(self, org: str, since: str, token: str) -> Search:
+        def updated(self, org: str, since: str, token: Token) -> Search:
             time.sleep(0.3)
             return Search([], True)
 
@@ -542,7 +559,7 @@ def test_a_young_dependabot_pr_is_recorded_and_an_old_one_is_queued(
         "story",
         "exedore-max",
         "auto",
-        "queued",
+        "triage",
     )
     assert (
         queued["task"] == "Land or close Dependabot crunchtools/x#2: make CI green or close it with a reason"
@@ -562,7 +579,7 @@ def test_a_renovate_pr_is_recorded_on_first_sight_and_queued_at_a_day_old(
     run = sweeping(db, FakeForge(subjects={1: bump(1, day, author=RENOVATE)}))
     assert run["new"] == 1 and run["error"] is None
     queued = store.list_items(conn)[0]
-    assert (queued["lane"], queued["mode"], queued["state"]) == ("exedore-max", "auto", "queued")
+    assert (queued["lane"], queued["mode"], queued["state"]) == ("exedore-max", "auto", "triage")
     assert queued["task"] == "Land or close Renovate crunchtools/x#1: make CI green or close it with a reason"
 
 

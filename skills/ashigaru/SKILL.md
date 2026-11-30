@@ -1,7 +1,7 @@
 ---
 name: ashigaru
-description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, claim, file, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
-argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | mcp <mint|list|revoke> ... | hook <event>]"
+description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, claim, file, split, release, triage, catalogue, pushes, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
+argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--approve] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
 ---
 
 # /ashigaru
@@ -71,10 +71,29 @@ free (`ashigaru assign a7 --seat "Dolza 1 - Max"`), never the reverse.
 ## The Desk's model
 
 - **Items** are `a1`, `a2`, ..., numbered by the Desk. `mode` is `auto` (Prime
-  runs it to ground) or `manual` (Scott is driving). `state` moves (`queued` →)
-  `assigned` → `working` → `review` → `done`, or `blocked`, `wontdo`,
-  `abandoned`. `wrap` is separate: `wrapping` once `/cc seat` is sent,
+  runs it to ground) or `manual` (Scott is driving). `state` moves `triage` →
+  `queued` → `assigned` → `working` → `review` → `done`, or `blocked`, `wontdo`,
+  `abandoned`. Every new item comes from intake (an issue, a PR, an RT ticket)
+  and starts in `triage` (an RT ticket from the Professional queue arrives by
+  the RT scrip, and its subject gets ` (aN)`; one not from Scott or Josui is
+  held for Scott); nothing assigns or claims it until Prime sizes it
+  (`--size`, points) and moves it to `queued`. A seat's DONE reaches `review`
+  only when its PR head has a passing push from that seat (the seat's pre-push
+  chain records it once sdlc's hook passes); otherwise the Desk refuses it, saying why, and it stays `working`. `wrap` is separate: `wrapping` once `/cc seat` is sent,
   `cleared` once the seat is. `after` lists the ids an item waits on.
+- **A work tree is one level deep.** An outcome (an RT ticket, an issue, a
+  one-off) has stories that name it as `parent`. `split` makes a big item an
+  outcome with children; a child is never split. A parent closes only once
+  every child has, for every caller, and then closes on its own. Settling never
+  closes it early either: a parent whose ticket or issue closes at the source
+  while a child is open stays open, under NEEDS YOU as `closed-upstream`.
+- **Shipped is sealed.** An item that shipped in a merged release never opens
+  again (409 `sealed`, admins included). Its issue or ticket reopening shows
+  under NEEDS YOU as `reopened-shipped`: file a new issue that links to it.
+- **One release in flight per repo.** `release` takes the repo's lease for a
+  version and the triaged parent it ships; a second is refused, as is a parent
+  with an open child. A parent whose work spans repos takes one release per
+  repo; it, and its RT ticket, closes only once every one has merged.
 - **Seats** are `free`, `busy-auto` (Prime's item), `busy-manual` (Scott's
   hold) or `missing` (never checked in, or its lease lapsed: no request from the
   seat for 10 minutes idle, 60 mid-turn; it keeps its work), with an item, a turn (`active` |
@@ -90,10 +109,10 @@ free (`ashigaru assign a7 --seat "Dolza 1 - Max"`), never the reverse.
 - `subject_key` is the Desk's dedup key: `owner/repo#N` for a GitHub issue or
   PR, `RT#N` for an RT ticket. The Desk normalises a URL to that form. A second
   item with the same key is refused, and the CLI prints the item holding it.
-- **Every filed issue is assigned or queued.** When Prime files an issue, or a
-  report carries `Filed: <urls>`, `create` an item for each one unless it is
-  assigned on the spot (a taken key means it is already recorded), then start
-  the loop.
+- **Seats never file.** A seat on Prime's work reports what it noticed as a
+  `Findings:` line, never as a GitHub issue or RT ticket. Prime keeps findings
+  with the report and never turns one into an issue; only Scott promotes a
+  finding to work. A seat Scott is driving files when he tells it to.
 
 ## `usage`
 
@@ -132,7 +151,9 @@ Scott's blocked manual work, blocked items no seat holds (a seat was cleared
 before its wrap: its context is gone, so requeue or reassign the item), writers'
 PRs no item names (`unlinked`: link it with `ashigaru update a7 --pr owner/repo#N`),
 his holds on seats silent for a day (`stale`: the
-Desk never closes them; tell Scott), and subjects intake holds for approval. A
+Desk never closes them; tell Scott), versions a repo's CHANGELOG heads with no
+tag for an hour (`untagged`: merged but not released; find why the release job
+did not tag it), and subjects intake holds for approval. A
 turn whose `stop` hook never arrived is ended by the Desk after three hours of
 silence (`turn_reconciled_at`); a seat silent past its lease (60 minutes
 mid-turn, 10 idle) is `missing`, never picked, but keeps its session and work;
@@ -169,9 +190,10 @@ abandons expired proposed children); `--since` reads from a time instead, and ne
 there as a `manual` item. Between rounds, `ashigaru changes --ack` gives just
 what moved since you last looked instead of the whole table.
 
-The catch-up is the Desk's own record of the org webhook, so no `gh` sweep
-runs (the Desk's own `sweep` searches the org too). **New** lists every issue and PR first seen in the window: the Desk has
-already queued it, `auto` in its lane when its author may write to the repo or
+The catch-up is the Desk's own record of the org webhook and the RT scrip, so no `gh` sweep
+runs (the Desk's own hourly `sweep` searches the org and the RT queue too, and resolves an RT
+ticket once its item closes done). **New** lists every issue and PR first seen in the window: the Desk has
+already recorded it in `triage`, `auto` in its lane when its author may write to the repo or
 is a trusted author (`ashigaru-crunchtools-com[bot]`), otherwise `held` (no lane, `manual`) until a maintainer adds a lane label. A bot that is not a trusted author (`dependabot[bot]`, `renovate[bot]`) is not queued when first seen; a Dependabot or Renovate PR still open a day later is queued `auto` on exedore-max to land or close, and never listed as an outsider. Its
 title is the source's text, never a brief. **Reopened** lists subjects open
 again at the source whose item is closed: requeue the ones that need work with
@@ -185,7 +207,7 @@ only marks it landed. A seat records its PR with
    say /ashigaru auto a7 to wrap up".
 2. **auto** items, in order of preference:
    - A **DONE / BLOCKED** message arrived: record it with `report`. DONE moves
-     the item to `review`. `create` each `Filed:` URL. On DONE, verify the
+     the item to `review`, and the `Findings:` lines stay in its text. On DONE, verify the
      claim (open the PR, run the check named in "done when"). Once its CI is
      green, merge it and `wrap` the item.
    - NEXT says `overdue since HH:MM` (past `check_after` with no word): read
@@ -226,11 +248,11 @@ sweep that used to run here is `work`'s catch-up.
 token. It re-reads every open item's subject and PR, searches the org for
 issues and PRs updated since the `sweep-search` mark (queuing a member's or a
 trusted author's, held unless the author writes to that repo; anyone else's, other bots included, is only listed under NEEDS
-YOU as `outsider`, never stored: create it by hand if it is work), and
+YOU as `outsider`, never stored: if it is work, open an issue of ours for it and intake records that), and
 settles everything. A writer's PR links to the open item it names (an
 `Ashigaru-Item: a7` trailer, a branch `fix/a7-<slug>`, or `(a7)`) as that item's
 `pr`. The trailer is the one that always works: a sweep hit carries no branch. It
-runs at startup, every 10 minutes and on request, and never writes to GitHub.
+runs at startup, every hour and on request, and never writes to GitHub.
 Prime no longer runs `gh search` or per-PR lookups. The board's last line shows
 `swept 4m ago (31 subjects, 2 new, 2 closed)`; when it shows an error, run
 `ashigaru sweep` to read it, and `ashigaru sweep --run` to run one now (admin;
@@ -259,13 +281,14 @@ or the most recently updated with a ref (`ashigaru get --ref https://github.com/
 
 ## `create`
 
-Record an item without assigning it; it is `queued` unless `--state` says
-otherwise. `--subject-key` only when there is a ref. `--mode manual` keeps a
-queued item for Scott, so `queue` skips it. The task is in Prime's words, never
-the issue's title verbatim:
+Retired: the Desk refuses it (410) and records nothing, so no id is minted
+outside intake. File the work where it lives, an issue, a PR or an RT ticket;
+intake records it in `triage`, and Prime triages it. The first line exits 1, the
+second is what replaces it:
 
 ```sh
-ashigaru create --task "Retry PyPI timeouts in pip-audit" --done-when "PR open, CI green" --ref https://github.com/crunchtools/python-sdlc/issues/66 --subject-key crunchtools/python-sdlc#66 --repo crunchtools/python-sdlc --lane exedore-max --mode auto --filed-by fatherlinux
+ashigaru create --task "Retry PyPI timeouts in pip-audit"
+ashigaru update a7 --size 3 --state queued --task "Retry PyPI timeouts in pip-audit" --done-when "PR open, CI green" --lane exedore-max
 ```
 
 ## `update`
@@ -273,6 +296,8 @@ ashigaru create --task "Retry PyPI timeouts in pip-audit" --done-when "PR open, 
 Set an item's fields; `--clear FIELD` nulls one. Prime uses it for
 `check_after`, closing an item done elsewhere, and requeueing:
 `ashigaru update a7 --check-after 2026-11-18T15:00Z`, `ashigaru update a7 --clear check_after`.
+Triage is an update too: `--size N` (points) and `--state queued` make an intake
+item ready.
 
 ## `mark`
 
@@ -285,7 +310,10 @@ only to replay a window.
 
 The report contract. A seat's `DONE a7: ...` is
 `ashigaru report a7 DONE --text "<result>" --learned "<Learned line>"`, through
-the heredoc form in the Rules when the text came from the seat. BLOCKED takes
+the heredoc form in the Rules when the text came from the seat. A seat's own
+DONE is refused (409 `unproven`, saying why) until its PR head has a passing
+push from it; an item with no PR ships no code and goes to review on the seat's
+word, for Prime to verify; Prime's report is an override, kept in the item's events. BLOCKED takes
 the blocker as `--text`, WORKING a progress note, and `CC-DONE` marks the
 item's learnings memorized. A Learned of `none` records nothing.
 
@@ -297,10 +325,11 @@ item's learnings memorized. A Learned of `none` records nothing.
 2. **Scale the effort.** One seat for one well-bounded task. Split only along
    lines that cannot collide: separate repositories, or separate files with
    no shared edits. Three to five seats at once is the useful ceiling.
-3. **Record and assign** in one step before briefing, so the brief carries the Desk's id (the item is never seen queued, and a refused assign records nothing):
-   `ashigaru assign --task "<one line>" --done-when "<one line>" --ref <url> --subject-key <key> --repo <owner/repo> --lane exedore-max --outcome RT#1652`,
-   or `ashigaru assign a7 --lane exedore-max` for an item already recorded
-   (`--outcome`/`--outcome-text` set its outcome first; see `outcomes`).
+3. **Assign** the triaged item before briefing, so the brief carries the Desk's id:
+   `ashigaru assign a7 --lane exedore-max` (`--outcome`/`--outcome-text` set its
+   outcome first; see `outcomes`). Only a `queued` item is assigned: one still
+   in `triage` is refused until it is sized and queued. `assign --task`, which
+   recorded a new item, is retired with `create`.
    The Desk picks the lane's seat that has been free longest and isn't held by
    Scott, and never a busy one; `--seat` names a seat instead. If the assign is
    refused, the CLI says why and, for `--task`, nothing was recorded: tell Scott
@@ -312,16 +341,18 @@ item's learnings memorized. A Learned of `none` records nothing.
 
    ```
    [a7] <objective in one sentence>
-   Context: <what is known, what was ruled out, links/paths/ticket>
-   Scope: <repo; files or areas in bounds>. Branch `fix/a7-<short-slug>` (or feat/, docs/, chore/, refactor/, test/) and end the PR body with `Ashigaru-Item: a7`. One PR per repo; one commit per step. Out of bounds: <what not to touch>.
-   Use: <tools, hosts, skills that fit>. Don't: <deploy / merge / message others / restart X> unless stated.
-   Use: Fan out with Sonnet subagents (Agent tool, model sonnet) wherever the work splits; you stay the integrator: judgment, edits and final verification are yours.
-   Done when: <the observable result, e.g. "PR open with CI green", "root cause named with evidence">.
-   Report: SendMessage to Josui Prime (the name ListAgents shows) — "DONE a7: <result, links>" or "BLOCKED a7: <what you need>", then "Filed: <urls of issues you opened, or none>".
+   Size: <points from triage>. Context: <what is known, what was ruled out, links/paths/ticket>
+   Scope: <repo; files or areas in bounds>. Out of bounds: <what not to touch>. Only what this brief says: anything else you notice is a finding, not work. Bigger than the brief or its size: stop and report "BLOCKED a7: bigger than sized"; Prime sends it back to triage.
+   Never file a GitHub issue or an RT ticket, and never comment on or label one. Don't merge, tag, release, deploy or message other seats.
+   Branch `fix/a7-<short-slug>` (or feat/, docs/, chore/, refactor/, test/). End every PR title with ` (a7)` and the PR body with `Ashigaru-Item: a7`. One PR per repo; one commit per step.
+   Commit and push only through the sdlc hooks; never skip them. A failing hook is part of the work: fix it or report BLOCKED.
+   Use: <tools, hosts, skills that fit>. Fan out with Sonnet subagents (Agent tool, model sonnet) wherever the work splits; you stay the integrator: judgment, edits and final verification are yours.
+   Done when: <the observable result>. Code work is done only as a PR titled (a7) whose head passed the push hook.
+   Report: SendMessage to Josui Prime (the name ListAgents shows) — "DONE a7: <result, PR link>" or "BLOCKED a7: <what you need>", then "Findings: <one line per symptom: what broke, where, the evidence>" or "Findings: none".
    End the report with "Learned: <what you hit that the next person would not expect — a gotcha, a wrong assumption, a missing check>" or "Learned: none".
    If you stop partway, report what is finished and what is left.
    When Prime asks, run /cc seat and reply CC-DONE a7.
-   Gatehouse: answer each finding with a reply whose first line is "Fixed in <sha>", "Not a bug: <20+ chars>" or "Deferred: <open issue URL>"; anything else leaves triage red, and a reply posted just before a push waits for the next retriage.
+   Gatehouse: answer each finding with a reply whose first line is "Fixed in <sha>" or "Not a bug: <20+ chars>"; one you can't fix in scope is a BLOCKED to Prime, never a deferral. Anything else leaves triage red, and a reply posted just before a push waits for the next retriage.
    ```
 5. Set `check_after`: `ashigaru update a7 --check-after 2026-11-18T15:00Z`,
    about 30 minutes out for a small task, two hours for a large one. Start the
@@ -424,10 +455,112 @@ assigns instead.
 
 ## `file`
 
-A seat's one proposed child per assignment:
-`ashigaru file a7 --task "Split the parser" --done-when "PR open"` files it
-under the story's outcome as `proposed`, which `queue` lists until Prime
-queues it or it expires.
+Retired: the Desk refuses it (410) and records nothing. A child comes from
+`split`, the one way a work tree grows. The first line exits 1, the second is
+what replaces it:
+
+```sh
+ashigaru file a7 --task "Split the parser"
+ashigaru split a7 --child "Split the parser" --size 3
+```
+
+A seat files nothing: what it finds comes to Prime as its Findings: line.
+
+## `split`
+
+Prime, at triage, for an item too big to work as one (L, or any XL):
+`ashigaru split a7 --child "Parse the header" --child "Parse the body" --size 3 --size 5`.
+In one step `a7` becomes an outcome, keeping its id and subject, and each
+`--child` is minted under it in `triage` with its own id, in `a7`'s repo and
+lane; `--size` gives each its points, one per `--child` in order, or none.
+Refused (409 `unsplittable`) for an item closed, held by a seat, being
+released, or a child itself. Size and queue the children as any triaged item; `a7` closes once the
+last of them does, and `update`, `wrap` or settling cannot close it before
+(409 `children-open`).
+
+## `release`
+
+One release in flight per repo. `ashigaru release` lists the leases in flight
+(`--all`: the ended ones too). `ashigaru release crunchtools/trentina 6.26.0 a2100`
+takes the repo's lease for that version, carrying the parent it ships; the
+Desk refuses a second lease on the repo (409 `release-in-flight`, naming the
+one in flight) and a parent with an open child (409 `children-open`). The
+lease ends on its own when the release PR, titled with the version and
+`(a2100)`, merges or closes; `ashigaru release crunchtools/trentina --end`
+ends it by hand. The lease records the children it ships in that repo, and its
+`includes` (`--json`) is the `Includes: a2101, a2102` line to put in the release
+PR's body. A parent whose children shipped PRs in several repos takes one lease
+per repo; it does not close `done` (409 `unreleased`) until each has merged.
+Taking the lease does not dispatch the release workflow yet: run that as
+before, once the lease is held.
+
+## `triage`
+
+The one door from intake to the queue; Prime's job, admin only. `ashigaru
+triage` lists what waits, oldest first. Every new item is born in `triage`
+with intake's stand-in task ("Triage owner/repo#N (from github; read it at
+the ref)"); read the subject, decide, then give the verdict:
+
+```sh
+ashigaru triage a2101 --size 3 --lane exedore-max --task "Retry PyPI timeouts in pip-audit" --done-when "PR open, CI green"
+ashigaru triage a2102 --size 5 --touches ci --task "Pin the boot image digest in sdlc's image job"
+ashigaru triage a2102 --approve
+ashigaru triage a2103 --duplicate-of a2101
+ashigaru triage a2104 --size 2 --fixes a2050 --task "Fix the off-by-one a2050 shipped in the sweep window"
+ashigaru triage a2105 --hold "outsider PR that touches the release workflow"
+```
+
+- **Size** is points on Cohn's scale: XS=1, S=2-3, M=5, L=8. Size it against
+  the catalogue (`ashigaru catalogue`), not from scratch. XL (13+) is refused
+  (409 `too-big`): `split` it. Anything that touches releases, CI, seat
+  images, the Desk or a production host is at least M, whether you say so with
+  `--touches` or its repo says so (ashigaru, sdlc, gha-runner, claude,
+  claude-supervisor, rhel10-bootc-server).
+- **Routing**: XS and S are queued at once. An M or L waits in triage for
+  Scott (NEEDS YOU `triage-approval`); once he approves the plan, `--approve`
+  queues it. `--hold WHY` is the security verdict (an untrusted author, a
+  secret, a supply-chain change): it stays in triage, manual, for Scott
+  (`triage-held`).
+- **Task**: write it in the Desk's words. The Desk refuses (422) to queue an
+  item that still has intake's task, since a source's text is never a brief.
+- **Review** is prescribed here, never a second seat: `gatehouse` below M,
+  `gatehouse+ai` from M and for any dependency bot's PR (`--review` overrides).
+- **`--fixes`** names the shipped item this one fixes. Its brief carries that
+  item's PR and Learned line, its cost counts against that item in the
+  catalogue, and that item's `reopened-shipped` flag clears.
+
+The Desk triages the obvious case itself on every reconcile (every 5
+minutes): a dependency bot's PR is XS, `gatehouse+ai`, in the lane the sweep
+gave it (M in a floor repo, so it waits for Scott like any M).
+
+The stop rule runs on the same timer. Josui's work a seat holds past its
+size's envelope (median hours, floored at half an hour, and cost once enough
+actuals have one) shows under NEEDS YOU as `over-envelope`, and its note tells
+the seat to report BLOCKED or return it. Past twice its envelope the Desk ends
+the seat's session and puts the item back in triage, held for Scott.
+
+## `catalogue`
+
+`ashigaru catalogue`: what sizes mean. Each size's envelope (median hours from
+assigned to review, cost once five sized actuals have one), how many of
+Josui's references and sized actuals it rests on, and, below, the shipped items
+later work had to fix (`--fixes`), counted by size, repo, seat and whether
+Scott approved it at triage. The references are past items Josui sized by hand
+(`src/ashigaru/desk/catalogue.toml`); every sized item done since joins them,
+its fixes' hours and cost added to its own, so the envelopes recalibrate as
+work closes. Resize a reference when the actuals show the scale has drifted.
+
+Every board and item table shows SIZE (`S·3`) and BURN, the points the item
+has burned so far, its hours since a seat took it and its seat cost at the
+catalogue's rate per point (`2/3`; `-` before a seat took it).
+
+## `pushes`
+
+`ashigaru pushes a7`: the item's push rows, oldest first, the evidence a
+seat's DONE is checked against (seat, session epoch, commit, result). A seat
+sees its own rows, so it can check before reporting DONE that its last push
+was recorded; Prime sees every seat's. A seat's pre-push chain says
+`ashigaru: recorded pass for a7 at <sha7>` when it records one.
 
 ## `mcp`
 
@@ -447,6 +580,10 @@ status line, reports its model, context, session tokens and cost for `usage`.
 `ashigaru hook next` runs on SessionStart, async with asyncRewake: it waits for
 the Desk to hand this free seat its next queued item and wakes it with the
 brief. Nothing flows until `ashigaru mark autodispatch --set on`.
+`ashigaru hook pre-push before|after` is a git hook, the seat image's step
+around sdlc's pre-push: `before` refuses the push of a seat that no longer
+holds the branch's item at its session (`not-holder`, `stale-session`), and
+`after` records the pass a DONE needs. A Desk it cannot reach never blocks a push.
 When `agents` shows a seat's turn or task wrong, or `usage` shows it blank,
 check that its settings and status line carry them.
 

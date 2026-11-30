@@ -101,7 +101,9 @@ dependencies = [
 
 [package.optional-dependencies]
 desk = [
+    { name = "cryptography" },
     { name = "fastapi" },
+    { name = "pyjwt" },
     { name = "uvicorn" },
 ]
 mcp = [
@@ -120,10 +122,12 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", marker = "extra == 'desk'", specifier = ">=41" },
     { name = "fastapi", marker = "extra == 'desk'", specifier = ">=0.115" },
     { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "pydantic", specifier = ">=2.9" },
+    { name = "pyjwt", marker = "extra == 'desk'", specifier = ">=2.8" },
     { name = "uvicorn", marker = "extra == 'desk'", specifier = ">=0.32" },
 ]
 provides-extras = ["desk", "mcp"]

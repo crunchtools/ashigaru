@@ -1,7 +1,10 @@
 """The sweep: the Desk reads the forge back on a timer, in case a webhook was missed.
 
 Webhooks are the fast path; this is the fallback. Every EVERY seconds, at
-startup, and as soon as an admin asks (POST /v1/sweep), one run:
+startup, and as soon as an admin asks (POST /v1/sweep), one run, for each
+configured forge in turn (one with a token and an org, its scope: an org, a
+queue), each reading back only the subjects it `locate`s and searching
+from its own mark:
 
 1. reads each open item's subject and PR from the forge and records it, as a
    delivery would, settling what it moves (subjects.py); one it cannot read is
@@ -22,9 +25,16 @@ startup, and as soon as an admin asks (POST /v1/sweep), one run:
    than a second item). The mark moves to this run's start once the search
    was read whole, or to the last hit's time when the forge's cap cut it short,
    but never past a hit it could not judge, which the next run reads again;
-3. settles every item against the subjects (subjects.hygiene).
+3. once an hour, checks that every version each active repo's CHANGELOG heads
+   has a tag, for NEEDS YOU (releases.py);
+4. settles every item against the subjects (subjects.hygiene), and closes each
+   outcome whose stories are all closed (outcomes.close_finished);
+5. for a forge the Desk writes back to (forges.Writer), writes each trusted
+   item's id into its subject and closes at the source each subject whose item
+   the Desk closed done (writeback.py).
 
-It never writes to the forge, and never re-judges an item it already has:
+Step 5 is the deliberate exception: otherwise it never writes to a forge, and
+only to one whose subjects are the owner's own. It never re-judges an item it already has:
 trust is intake's, from signed deliveries. One run at a time: a run holds the
 `sweep-lock` mark as a LEASE it renews, so a run killed mid-way frees it within
 a lease; a run that finds a live lease writes a skipped row saying whose, and the
@@ -38,6 +48,7 @@ on the network.
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import http.client
 import itertools
 import json
@@ -45,21 +56,23 @@ import logging
 import sqlite3
 import threading
 import urllib.error
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from starlette.concurrency import run_in_threadpool
 
-from . import intake, store, subjects
-from .forges import Found, IntakeItem, Search
-from .model import Kind, Lane, Mode
+from . import intake, outcomes, releases, store, subjects, writeback
+from .forges import DEFAULT, Found, IntakeItem, Search, Token
+from .model import BOTS, Kind, Lane, Mode, State
 
-EVERY = 600.0
-"""Seconds between runs; ASHIGARU_SWEEP_EVERY."""
+EVERY = 3600.0
+"""Seconds between runs, an hour: webhooks are the fast path, and this only catches what they missed;
+ASHIGARU_SWEEP_EVERY."""
 MARK = "sweep-search"
-"""The forge time the last finished run's search started from, so the next one reads on."""
+"""The forge time the last finished run's search started from, so the next one reads on; the default
+forge's, as the first deploy named it. Every other forge's is `sweep-search:<forge>`."""
 FIRST = timedelta(days=1)
 """How far back the very first search reaches."""
 OVERLAP = timedelta(minutes=10)
@@ -80,8 +93,6 @@ lease, so one killed mid-run (podman stops with SIGKILL after 10 s) frees it wit
 LEASE = 60.0
 """Seconds a lease lasts unrenewed."""
 WRITERS = frozenset({"OWNER", "MEMBER"})
-BOTS = {"dependabot[bot]": "Dependabot", "renovate[bot]": "Renovate"}
-"""The dependency bots whose PRs land themselves, by login, with the name a task calls them by."""
 BOT_LOGINS = json.dumps(sorted(BOTS))
 BOT_AFTER = timedelta(days=1)
 """How long a dependency bot's PR may stay open before it is queued; ASHIGARU_DEPENDABOT_AFTER."""
@@ -141,13 +152,17 @@ in one statement per run."""
 
 
 class Reader(Protocol):
-    """What a sweep asks of a forge adapter (forges.Forge has all three)."""
+    """What a sweep asks of a forge adapter (forges.Forge has all of it)."""
 
-    def subject(self, repo: str, number: int, token: str) -> IntakeItem: ...
+    name: str
 
-    def updated(self, org: str, since: str, token: str) -> Search: ...
+    def locate(self, key: str) -> tuple[str, int] | None: ...
 
-    def may_write(self, repo: str, account: str, token: str) -> bool: ...
+    def subject(self, repo: str, number: int, token: Token) -> IntakeItem: ...
+
+    def updated(self, org: str, since: str, token: Token) -> Search: ...
+
+    def may_write(self, repo: str, account: str, token: Token) -> bool: ...
 
 
 @dataclasses.dataclass(frozen=True)
@@ -156,12 +171,13 @@ class Settings:
     accounts whose own subjects are trusted as a writer's."""
 
     forge: Reader
-    token: str
+    token: Token
     org: str
     authors: frozenset[str] = frozenset()
     every: float = EVERY
     lease: float = LEASE
     bot_after: timedelta = BOT_AFTER
+    releases_every: timedelta = releases.CHECK_EVERY
 
 
 @dataclasses.dataclass
@@ -221,12 +237,6 @@ def _run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
     return _decoded(conn.execute(RUN, (run_id,)).fetchone())
 
 
-def _number(key: str) -> tuple[str, int] | None:
-    """(owner/repo, N) for a forge subject key; None for anything else (RT#N, repo:alert)."""
-    repo, _, number = key.partition("#")
-    return (repo, int(number)) if "/" in repo and number.isdigit() else None
-
-
 class LeaseLostError(Exception):
     """The run's lease could not be renewed: it stops before another run's work overlaps it."""
 
@@ -261,6 +271,7 @@ def _stuck(
     bot = BOTS[item.author]
     fields = {
         "kind": Kind.STORY,
+        "state": State.TRIAGE,
         "subject_key": item.subject_key,
         "task": f"Land or close {bot} {item.subject_key}: make CI green or close it with a reason",
         "done_when": "PR merged-ready green or closed",
@@ -317,10 +328,12 @@ def _found(
     if asked in counts.unasked:
         raise Unanswered(f"may {item.author} write? {counts.unasked[asked]}")
     writes = item.author in settings.authors or (member and counts.writers.get(asked, False))
+    crosses = _crosses(conn, settings, item) if writes else frozenset()
     with store.transaction(conn):
         placed: str | None = None
         if store.item_by_subject(conn, item.subject_key) is None:
-            placed = intake.upsert(conn, dataclasses.replace(item, author_writes=writes, judged_at=0))
+            judged = dataclasses.replace(item, author_writes=writes, crosses=crosses, judged_at=0)
+            placed = intake.upsert(conn, judged)
             counts.new += placed is not None and store.item_by_subject(conn, item.subject_key) is not None
         if placed is not None or store.item_by_subject(conn, item.subject_key) is not None:
             subjects.record(conn, item, SOURCE)
@@ -337,8 +350,13 @@ def _beat(when: datetime) -> str:
     return when.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def _since(conn: sqlite3.Connection, started: datetime) -> str:
-    mark = store.get_mark(conn, MARK)
+def _mark(settings: Settings) -> str:
+    """The forge's search mark: MARK for the default forge, `MARK:<forge>` for any other."""
+    return MARK if settings.forge.name == DEFAULT else f"{MARK}:{settings.forge.name}"
+
+
+def _since(conn: sqlite3.Connection, settings: Settings, started: datetime) -> str:
+    mark = store.get_mark(conn, _mark(settings))
     since = datetime.fromisoformat(mark["value"]) - OVERLAP if mark else started - FIRST
     return _stamp(since)
 
@@ -393,8 +411,9 @@ def _read(
 ) -> None:
     """Each open item's subject, and each PENDING one, read back FETCHERS at a time in batches of
     READ_BATCH, so the futures queued stay bounded however many items are open, then recorded and
-    settled in key order, a stuck dependency bot's PR queued; one it cannot read is an error."""
-    wanted = [(key, found) for key in sorted(keys) if (found := _number(key))]
+    settled in key order, a stuck dependency bot's PR queued; one it cannot read is an error. One that
+    now names another item, from a trusted author, folds its untouched item there (`intake.relink`)."""
+    wanted = [(key, found) for key in sorted(keys) if (found := settings.forge.locate(key))]
     with ThreadPoolExecutor(FETCHERS) as pool:
         for batch in itertools.batched(wanted, READ_BATCH):
             reads = {key: pool.submit(settings.forge.subject, *found, settings.token) for key, found in batch}
@@ -407,11 +426,33 @@ def _read(
                     counts.errors.append(f"{key}: {_why(failed)}")
                     LOG.warning("sweep could not read %s: %s", key, counts.errors[-1], exc_info=failed)
                     continue
+                links = intake.may_fold(conn, store.item_by_subject(conn, key), item) and _writes_to(
+                    settings, item.repo, item.author
+                )
+                judged = dataclasses.replace(item, links=True, crosses=_crosses(conn, settings, item))
                 with store.transaction(conn):
+                    if links and (existing := store.item_by_subject(conn, key)):
+                        intake.relink(conn, existing, judged)
                     if subjects.record(conn, item, SOURCE):
                         counts.closed += len(subjects.settle(conn, item.subject_key))
                     _stuck(conn, settings, item, started, counts)
                     counts.subjects += 1
+
+
+def _writes_to(settings: Settings, repo: str | None, author: str | None) -> bool:
+    """The author may name an item in the repo: a trusted author, or a writer there by the forge; a
+    forge that cannot say is a no."""
+    if author in settings.authors:
+        return True
+    try:
+        return bool(repo and author and settings.forge.may_write(repo, author, settings.token))
+    except UNREADABLE:
+        return False
+
+
+def _crosses(conn: sqlite3.Connection, settings: Settings, item: IntakeItem) -> frozenset[str]:
+    """The other repos of the items the subject names that its author may write to (`crosses`)."""
+    return frozenset(repo for repo in intake.elsewhere(conn, item) if _writes_to(settings, repo, item.author))
 
 
 def _ask(conn: sqlite3.Connection, settings: Settings, hits: list[Found], counts: Counts) -> None:
@@ -446,7 +487,7 @@ def _search(
     conn: sqlite3.Connection, settings: Settings, keys: set[str], started: datetime, counts: Counts
 ) -> None:
     try:
-        search = settings.forge.updated(settings.org, _since(conn, started), settings.token)
+        search = settings.forge.updated(settings.org, _since(conn, settings, started), settings.token)
     except UNREADABLE as failed:
         counts.errors.insert(0, f"search: {_why(failed)}")
         LOG.warning("sweep search stopped: %s", counts.errors[0], exc_info=failed)
@@ -473,7 +514,7 @@ def _search(
     if any(when < oldest for when in deferred):
         counts.errors.insert(0, f"search: gave up on hits deferred past {DEFERRED_FOR}")
     if held:  # a hit with no time cannot be read from again: the mark stays
-        store.set_mark(conn, MARK, held, ACTOR)
+        store.set_mark(conn, _mark(settings), held, ACTOR)
 
 
 def _forget(conn: sqlite3.Connection, counts: Counts, started: datetime) -> None:
@@ -484,9 +525,42 @@ def _forget(conn: sqlite3.Connection, counts: Counts, started: datetime) -> None
             conn.execute(FORGET, forgotten)
 
 
-def run(db_path: str, settings: Settings, trigger: str) -> dict[str, Any]:
-    """One sweep, start to finish, on its own connection, holding the lease. Returns its `sweeps`
-    row; a skipped one, saying why, when another run's lease is live."""
+def _write_back(conn: sqlite3.Connection, settings: Settings, counts: Counts) -> None:
+    """Step 5, for a forge the Desk writes back to (writeback.py); a failed write is a run error."""
+    forge: Any = settings.forge
+    for _, failed in (
+        writeback.name(conn, forge, settings.token),
+        writeback.finish(conn, forge, settings.token),
+    ):
+        counts.errors += failed
+
+
+def _forge(
+    conn: sqlite3.Connection, settings: Settings, open_keys: set[str], counts: Counts, started: datetime
+) -> None:
+    """Steps 1 to 3 for one forge: its own subjects read back, its scope searched, its releases."""
+    keys = {key for key in open_keys if settings.forge.locate(key)}
+    backfill = store.get_mark(conn, BACKFILLED) is None
+    if backfill:
+        keys |= {row[0] for row in conn.execute(LISTED, {"bots": BOT_LOGINS}) if row[0]}
+        keys = {key for key in keys if settings.forge.locate(key)}
+    errors = len(counts.errors)
+    _read(conn, settings, keys, counts, started)
+    if backfill and settings.forge.name == DEFAULT and len(counts.errors) == errors:
+        store.set_mark(conn, BACKFILLED, _stamp(started), ACTOR)
+    _search(conn, settings, keys, started, counts)
+    # The release invariant (releases.py), once every `releases_every`, by a forge that reads them.
+    read = getattr(settings.forge, "releases", None)
+    if callable(read) and releases.due(conn, started, settings.releases_every):
+        releases.check(conn, functools.partial(read, token=settings.token), started, counts.errors)
+
+
+def run(db_path: str, settings: Settings | Sequence[Settings], trigger: str) -> dict[str, Any]:
+    """One sweep, start to finish, over every forge in `settings`, on its own connection, holding the
+    lease (the first forge's settings time it). Returns its `sweeps` row; a skipped one, saying why,
+    when another run's lease is live."""
+    sources = [settings] if isinstance(settings, Settings) else list(settings)
+    settings = sources[0]
     conn = store.connect(db_path)
     started = datetime.now(UTC)
     try:
@@ -498,15 +572,13 @@ def run(db_path: str, settings: Settings, trigger: str) -> dict[str, Any]:
             with _renewing(db_path, settings, run_id, counts.lost):
                 keys = {row[0] for row in conn.execute(OPEN_SUBJECTS)}
                 keys |= {row[0] for row in conn.execute(PENDING, {"bots": BOT_LOGINS}) if row[0]}
-                backfill = store.get_mark(conn, BACKFILLED) is None
-                if backfill:
-                    keys |= {row[0] for row in conn.execute(LISTED, {"bots": BOT_LOGINS}) if row[0]}
-                _read(conn, settings, keys, counts, started)
-                if backfill and not counts.errors:
-                    store.set_mark(conn, BACKFILLED, _stamp(started), ACTOR)
-                _search(conn, settings, keys, started, counts)
+                for source in sources:
+                    _forge(conn, source, keys, counts, started)
                 _forget(conn, counts, started)
                 counts.closed += len(subjects.hygiene(conn))
+                counts.closed += len(outcomes.close_finished(conn))
+                for source in sources:
+                    _write_back(conn, source, counts)
         except LeaseLostError:  # the next run reads it all again; the mark has not moved
             counts.errors.insert(0, "stopped: lost the lease")
         except Exception as failed:  # the row still finishes, saying why it stopped
@@ -532,12 +604,14 @@ def run(db_path: str, settings: Settings, trigger: str) -> dict[str, Any]:
 
 
 class Sweeper:
-    """The timer: a run at startup, then every `settings.every` seconds or as soon as `request()`
-    wakes it. One run at a time, in a worker thread; lives on the event loop."""
+    """The timer: a run over every forge in `settings` at startup, then every `settings.every`
+    seconds (the first forge's) or as soon as `request()` wakes it. One run at a time, in a worker
+    thread; lives on the event loop."""
 
-    def __init__(self, db_path: str, settings: Settings) -> None:
+    def __init__(self, db_path: str, settings: Settings | Sequence[Settings]) -> None:
         self.db_path = db_path
-        self.settings = settings
+        self.sources = [settings] if isinstance(settings, Settings) else list(settings)
+        self.settings = self.sources[0]
         self.running = False
         self._wake = asyncio.Event()
 
@@ -550,7 +624,7 @@ class Sweeper:
             self.running = True
             wait = self.settings.every
             try:
-                done = await run_in_threadpool(run, self.db_path, self.settings, trigger)
+                done = await run_in_threadpool(run, self.db_path, self.sources, trigger)
                 if done.get("skipped"):  # a dead run's lease: try again once it lapses
                     wait = min(wait, self.settings.lease)
             except Exception:  # the timer outlives any one run

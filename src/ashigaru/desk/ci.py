@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterable
 from starlette.concurrency import run_in_threadpool
 
 from . import store
-from .forges import CIUpdate, Forge
+from .forges import CIUpdate, Forge, Token
 from .model import MAX_WAIT, Check, CIResult, CIStatus, Verdict
 
 RECHECK = 15.0
@@ -61,7 +61,7 @@ def result(conn: sqlite3.Connection, repo: str, sha: str) -> CIResult:
     )
 
 
-def from_forge(forge: Forge, token: str) -> Required:
+def from_forge(forge: Forge, token: Token) -> Required:
     """The forge's required-check lookup, with its API token."""
 
     def required(repo: str, sha: str, branch: str | None) -> tuple[str, dict[str, Verdict]]:

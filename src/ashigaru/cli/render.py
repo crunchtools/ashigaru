@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ashigaru.cli import config
+from ashigaru.desk.model import size_label
 
 Column = tuple[str, Callable[[dict[str, Any]], Any]]
 TEXT_WIDTH = 60
@@ -458,6 +459,8 @@ BOARD: list[Column] = [
     ("MODE", lambda r: r["mode"]),
     ("SEAT", lambda r: r["seat"]),
     ("WORK", lambda r: r.get("work")),
+    ("SIZE", lambda r: size(r)),
+    ("BURN", lambda r: burn(r)),
     ("TIME", lambda r: age(r.get("since"))),
     ("ACTIVE", lambda r: "missing" if r.get("missing") else seen(r.get("active"))),
     ("TASK", lambda r: Whole(r.get("task") or "")),
@@ -478,12 +481,30 @@ CHANGES: list[Column] = [
     ("TASK", lambda r: Whole(r["task"])),
     ("NEXT", lambda r: Tail(r.get("step") or "")),
 ]
+
+
+def size(row: dict[str, Any]) -> str:
+    """SIZE: its label and points, `S·3`; `-` before triage sized it."""
+    points = row.get("size")
+    if points is None:
+        return "-"
+    return f"{size_label(points)}·{points}"
+
+
+def burn(row: dict[str, Any]) -> str:
+    """BURN: the points burned of its size, `2/3`; `-` before a seat took it or before calibration."""
+    burned, points = row.get("burn"), row.get("size")
+    return "-" if burned is None or points is None else f"{round(burned)}/{points}"
+
+
 BOARD_COLUMN: dict[str, Callable[[dict[str, Any]], Any]] = {
     "WORK": lambda r: r.get("id"),
     "TIME": lambda r: age(r.get("since") or r.get("updated_at")),
     "SEAT": lambda r: r.get("seat"),
     "MODE": lambda r: r.get("mode"),
     "STATE": lambda r: state(r),
+    "SIZE": size,
+    "BURN": burn,
     "OUTCOME": outcome,
     "PR": pr,
     "TASK": lambda r: Whole(r.get("task") or ""),
@@ -500,12 +521,24 @@ def _columns(*headers: str) -> list[Column]:
     return [(header, BOARD_COLUMN[header]) for header in headers]
 
 
-WORK = _columns("SEAT", "MODE", "STATE", "OUTCOME", "WORK", "TASK", "NEXT")
+WORK = _columns("SEAT", "MODE", "STATE", "SIZE", "BURN", "OUTCOME", "WORK", "TASK", "NEXT")
 """Scott's `work` columns; NEXT is the one next step."""
-ROW = _columns("WORK", "TIME", "SEAT", "MODE", "STATE", "OUTCOME", "TASK", "NEXT")
+ROW = _columns("WORK", "TIME", "SEAT", "MODE", "STATE", "SIZE", "BURN", "OUTCOME", "TASK", "NEXT")
 """One item an action returned, and the round's rows: the id first."""
 WIDE = _columns(
-    "TIME", "SEAT", "MODE", "STATE", "OUTCOME", "PR", "WORK", "TASK", "DONE WHEN", "NEXT", "CHECK"
+    "TIME",
+    "SEAT",
+    "MODE",
+    "STATE",
+    "SIZE",
+    "BURN",
+    "OUTCOME",
+    "PR",
+    "WORK",
+    "TASK",
+    "DONE WHEN",
+    "NEXT",
+    "CHECK",
 )
 """`work --wide`: every field, time first."""
 QUEUED: list[Column] = [
@@ -563,7 +596,48 @@ MARK: list[Column] = [
     ("UPDATED", lambda m: m["updated_at"]),
     ("BY", lambda m: m["updated_by"]),
 ]
-LISTS = {"outcomes": OUTCOMES, "mcp_list": CODES}
+RELEASES: list[Column] = [
+    ("REPO", lambda r: r["repo"]),
+    ("VERSION", lambda r: r["version"]),
+    ("ITEM", lambda r: r["item"]),
+    ("STARTED", lambda r: r["started_at"]),
+    ("ENDED", lambda r: r.get("ended_at") or "in flight"),
+    ("WHY", lambda r: r.get("ended_why")),
+    ("PR", lambda r: r.get("pr")),
+    ("INCLUDES", lambda r: ", ".join(r.get("children") or ())),
+]
+ENVELOPES: list[Column] = [
+    ("SIZE", lambda e: e["size"]),
+    ("POINTS", lambda e: "-".join(map(str, e["points"]))),
+    ("HOURS", lambda e: e.get("hours")),
+    ("USD", lambda e: e.get("usd")),
+    ("REFS", lambda e: e["references"]),
+    ("ACTUALS", lambda e: e["actuals"]),
+]
+ESCAPED: list[Column] = [
+    ("BY", lambda e: e["by"]),
+    ("KEY", lambda e: e["key"]),
+    ("FIXED", lambda e: e["count"]),
+]
+
+
+def catalogue(found: dict[str, Any]) -> str:
+    """The envelopes, then the escaped defects when there are any."""
+    shown = table(found["envelopes"], ENVELOPES)
+    if found["escaped"]:
+        shown += "\n\n" + table(found["escaped"], ESCAPED)
+    return shown
+
+
+PUSHES: list[Column] = [
+    ("SEQ", lambda p: p["seq"]),
+    ("SEAT", lambda p: p["seat"]),
+    ("EPOCH", lambda p: p["epoch"]),
+    ("SHA", lambda p: p["sha"][:12]),
+    ("RESULT", lambda p: p["result"]),
+    ("AT", lambda p: p["at"]),
+]
+LISTS = {"outcomes": OUTCOMES, "mcp_list": CODES, "pushes": PUSHES}
 VIEWS: dict[str, Callable[[Any], str]] = {
     "list": lambda items: table([_row(item) for item in items], WORK),
     "wait": waited,
@@ -577,4 +651,10 @@ VIEWS: dict[str, Callable[[Any], str]] = {
     "work": work,
     "mcp_mint": minted,
     "mcp_revoke": lambda code: table([code], CODES),
+    "split": lambda made: table([_row(made["outcome"]), *map(_row, made["children"])], ROW),
+    "release": lambda leases: table(leases if isinstance(leases, list) else [leases], RELEASES),
+    "triage": lambda found: table(
+        [_row(item) for item in (found if isinstance(found, list) else [found])], ROW
+    ),
+    "catalogue": catalogue,
 }

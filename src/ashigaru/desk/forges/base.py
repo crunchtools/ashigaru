@@ -1,8 +1,8 @@
 """The shapes every forge adapter maps into, and the protocol it implements."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from ..model import Kind, Verdict
 
@@ -78,6 +78,14 @@ class IntakeItem:
     """Set by the Desk, never by an adapter's parse: a writer removed the approved lane."""
     pushed_by_writer: bool = False
     """Set by the Desk, never by an adapter's parse: a writer pushed from the approved head to `head`."""
+    links: bool = False
+    """Set by the Desk, never by an adapter's parse: the author may name the item the subject belongs to
+    (a writer, or a trusted author). Asked only of a subject with an untouched item of its own that
+    names another; a new subject's author is `author_writes`."""
+    crosses: frozenset[str] = frozenset()
+    """Set by the Desk, never by an adapter's parse: the repos, other than the subject's, that hold an
+    item it names and that its author may write to (the forge says so, or the author is trusted), so
+    a link to an item there counts. Any other repo's item is not the author's to name."""
     judged_at: int | None = None
     """Set by the Desk, never by an adapter's parse: the item's last event when it was judged, 0 when
     there was no item. A row that changed since loses whatever the judging granted."""
@@ -115,10 +123,30 @@ class Delivery:
     intake: tuple[IntakeItem, ...] = ()
 
 
+@dataclass(frozen=True)
+class Releases:
+    """A repo's default branch CHANGELOG.md (None when it has none) and every tag name it has."""
+
+    changelog: str | None
+    tags: frozenset[str]
+
+
+Token = str | Callable[[], str]
+"""A forge API credential: a fixed token, or a source asked for the current one before each request
+(an App's installation token, minted and renewed as it nears expiry)."""
+
+
+def bearer(token: Token) -> str:
+    """The token to send now. A source's own errors propagate: OSError when the forge would not mint
+    one, ValueError when its answer could not be read."""
+    return token if isinstance(token, str) else token()
+
+
 class Forge(Protocol):
     name: str
     """The adapter's settings name: its secret is ASHIGARU_WEBHOOK_SECRET_<NAME>, its API token
-    ASHIGARU_FORGE_TOKEN_<NAME>."""
+    ASHIGARU_FORGE_TOKEN_<NAME> (or, for a forge in forges.APPS, an App's installation token), and
+    deliveries come to /webhook/<name>."""
 
     def verify(self, headers: Mapping[str, str], body: bytes, secret: bytes) -> bool:
         """Timing-safe: True only when `body` was signed with `secret`."""
@@ -128,25 +156,81 @@ class Forge(Protocol):
         """Map a verified delivery. Raises ValueError for one it cannot read."""
         ...
 
-    def may_write(self, repo: str, account: str, token: str) -> bool:
+    def may_write(self, repo: str, account: str, token: Token) -> bool:
         """True only when the forge says `account` may write to `repo`; False on any doubt (no
         answer, an error, a name it would not ask about)."""
         ...
 
-    def required(self, repo: str, sha: str, branch: str | None, token: str) -> tuple[str, dict[str, Verdict]]:
+    def required(
+        self, repo: str, sha: str, branch: str | None, token: Token
+    ) -> tuple[str, dict[str, Verdict]]:
         """The branch (`branch`, else the repo's default) and the verdict on `sha` of each check it
         requires, pending for one that has not reported. Raises OSError or ValueError when the forge
         cannot say."""
         ...
 
-    def subject(self, repo: str, number: int, token: str) -> IntakeItem:
+    def subject(self, repo: str, number: int, token: Token) -> IntakeItem:
         """One issue or PR as a delivery would have mapped it, read from the forge. Raises OSError or
         ValueError when the forge cannot say."""
         ...
 
-    def updated(self, org: str, since: str, token: str) -> Search:
+    def updated(self, org: str, since: str, token: Token) -> Search:
         """Every subject in `org` changed at or after `since` (a UTC time as ISO 8601 with a Z),
         oldest change first. Raises OSError or ValueError when the forge cannot say."""
+        ...
+
+    def locate(self, key: str) -> tuple[str, int] | None:
+        """The (repo, number) `subject` reads for a subject key of this forge's; None for any other
+        forge's key, so each forge reads back only its own subjects."""
+        ...
+
+
+class Releasing(Forge, Protocol):
+    """A forge whose repos have a CHANGELOG and tags, for the sweep's release invariant."""
+
+    def releases(self, repo: str, token: Token) -> Releases:
+        """The repo's CHANGELOG.md on its default branch and its tags. Raises OSError or ValueError
+        when the forge cannot say."""
+        ...
+
+
+class Hosted(Forge, Protocol):
+    """A forge that runs at an address of the owner's choosing, not one fixed public API, and whose
+    adapter takes only one scope's subjects (its ASHIGARU_FORGE_ORG_<FORGE>)."""
+
+    def at(self, url: str, scope: str, link: str = "") -> Forge:
+        """The adapter bound to the forge's API at `url` (ASHIGARU_FORGE_URL_<FORGE>) and to `scope`; one
+        with no scope takes nothing. Its subjects' links point at `link`
+        (ASHIGARU_FORGE_LINK_URL_<FORGE>), the address people use, `url` when none is given."""
+        ...
+
+    def account(self, name: str) -> str:
+        """An account as the adapter compares it, for the trusted authors read from the environment."""
+        ...
+
+
+@runtime_checkable
+class Writer(Protocol):
+    """A forge whose subjects are the owner's own, so the Desk writes back to them: the one exception
+    to "the Desk only reads a forge" (writeback.py). Both writes are idempotent and read the subject
+    first; both raise OSError or ValueError when the forge would not take them."""
+
+    def name_subject(self, key: str, item_id: str, title: str, token: Token) -> bool:
+        """Put "(<item_id>)" at the end of the subject's title unless it is there already (in `title`,
+        the Desk's last copy, or in the forge's own). True when it wrote."""
+        ...
+
+    def finish_subject(self, key: str, token: Token) -> bool:
+        """Close the subject at the source, as done, unless it is closed already. True when it wrote."""
+        ...
+
+
+class AppForge(Forge, Protocol):
+    """A forge whose API can be read as an App installed on an org, not with a person's token."""
+
+    def app(self, app_id: str, key_pem: str, org: str) -> Callable[[], str]:
+        """A source of the org installation's token, minted on first use and renewed as it nears
+        expiry. Raises ValueError for an org it cannot name or a key it cannot sign with."""
         ...
 
 

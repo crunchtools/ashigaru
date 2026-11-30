@@ -36,9 +36,21 @@ which writes the token to a new file, mode 0600, and never prints it. If the
 identity exists with another role it refuses, unless `--change-role` is given.
 
 Every 4xx body is `{"detail": "..."}`; each route's contract lists the codes it
-can return. A 409 or 412 body also carries a `code`: `stale-session`, `busy`,
-`held`, `unseen`, `no-lane`, `missing`, `derived`, `not-ready` (a wrap before
-CC-DONE or mid-turn) or `version`.
+can return. A 409, 410 or 412 body also carries a `code`: `stale-session`,
+`busy`, `held`, `unseen`, `no-lane`, `missing`, `derived`, `not-ready` (a wrap
+before CC-DONE or mid-turn), `unproven` (a seat's DONE with no passing push for
+its PR's head), `not-holder` (a push for an item the seat does not hold),
+`unready` (an assign or claim of an item in `triage` or `proposed`), `unsized`
+(a move from `triage` to `queued` with no `size`), `children-open` (a close, or
+a release, of a parent with an open child), `unreleased` (a close as `done` of
+an item that owes a repo a merged release), `unsplittable` (a split of an item
+closed, held by a seat, a child itself, or being released), `release-in-flight`
+(a second release lease for a repo, or a close of an item with one in flight),
+`closed` (a release of a parent closed with its children), `sealed` (a move
+out of a closed state of an item shipped in a merged release), `not-triage` (a
+triage verdict on an item not in triage), `too-big` (a triage size of 13 or
+more: split it), `retired` (410) or
+`version`.
 
 A seat's requests carry `X-Ashigaru-Session`, the Claude Code session id its
 hook was handed or its shell sees as `CLAUDE_CODE_SESSION_ID`. One that names
@@ -62,19 +74,26 @@ changes nothing. Without the header the write applies as before.
 | `POST /webhook/{forge}` | a forge's webhook delivery (`/webhook/github`); its signature, not a key, authenticates it (see Webhooks) |
 | `GET /me` | the caller's identity and role |
 | `GET /items` | list, newest first; filters `state` (repeat it for any of several), `seat`, `lane`, `kind`, `mode`, `parent`, `subject_key` (normalised the same way), `ref`, `learned` (true: a Learned line other than `none` is recorded) and `memorized`; pages of `limit` (200, at most 1000) from `offset` |
-| `POST /items` | admin: create; `id` defaults to the next `a<N>`, `state` to `queued`; 409 on a taken id or `subject_key`, whose detail names the item holding it (`subject_key RT#9 is taken by a3`). A `subject_key` that is a ref is stored as its key: a GitHub issue or PR URL or `owner/repo#N` becomes `owner/repo#N` in lowercase, an RT URL or `RT #N` becomes `RT#N`; any other key is stored as given. An admin may set `filed_by`, and `pr`, the PR carrying a story's work as `owner/repo#N` (a seat may set it on its own item); `landed_at` is server-set when that subject merges. `outcome` (an outcome's id, or an issue or RT ref: the item of kind outcome for it, recorded if none, never a story holding the key; a PR's ref is 422) or `outcome_text` (with or without `outcome` as its short name: a new one-off outcome keeping the instruction as its note; blank is 422) sets `parent`; an outcome neither found nor given text is 422. `assign` (`{seat}`, `{lane}` or `{}`, as `POST /items/{id}/assign`) records and assigns in one transaction: the item is never seen `queued`, and a refused assign (409) records nothing |
+| `POST /items` | retired in 6.2: always 410 `retired` (admin; 403 for anyone else), and nothing is recorded. An item's id comes from intake: work is filed where it lives (an issue, a PR, an RT ticket), intake records it in `triage`, and triage moves it to `queued`. The body is still read as before (`ItemCreate`, with `assign`), so an older client sees the refusal rather than a validation error |
 | `GET /items/{id}` | one item |
-| `PATCH /items/{id}` | the fields sent change; `null` clears; a `subject_key` is stored as `POST /items` stores it; `outcome`/`outcome_text` as `POST /items`; `pr` is settable by an admin and by the item's seat; takes `If-Match`. A `seat` moves the item: the new seat must hold no other open item (409 `busy`) and must have reported (409 `unseen`), and the old seat is freed; moving to `queued` or `proposed` drops the seat, and a seat given to a queued item makes it `assigned`. A seat's write to an item that another session took (its `epoch`) is refused |
-| `POST /items/{id}/report` | the report contract: `DONE` to `review` with `text` as the result, `BLOCKED` to `blocked` with `text` as the reason, `WORKING` to `working`, `CC-DONE` sets `memorized`; a `learned` of `none` is not recorded; takes `If-Match` |
-| `POST /items/{id}/file` | `desk_file`: a `proposed` child under the story's outcome; one per assignment (409 on the second); abandoned 14 days later unless Josui promotes it; takes `If-Match` |
-| `POST /items/{id}/assign` | admin: `{seat}` names one; `{}` or `{lane}` picks the seat in the lane (default: the item's) free longest and not held by Scott. 409 when the item is closed or waits on an `after` item not done, or the seat is busy (`busy`), held (`held`), missing (`missing`) or unknown; the pick skips a missing, held, busy or mid-turn seat. 409 `taken` when another seat holds the item, unless `If-Match` names the version the caller read: then the item moves, and if it was `assigned` or `working` the losing seat's session is ended (next epoch, session and lease cleared), so that seat's next request is 409 `stale-session`. No version takes Scott's item while a seat holds it (409 `held`) or an item being wrapped (409 `wrapping`). Takes `If-Match` |
+| `PATCH /items/{id}` | the fields sent change; `null` clears; a `subject_key` that is a ref is stored as its key (a GitHub issue or PR URL or `owner/repo#N` becomes `owner/repo#N` in lowercase, an RT URL or `RT #N` becomes `RT#N`); `outcome` (an outcome's id, or an issue or RT ref: the item of kind outcome for it, recorded if none; a PR's ref is 422) or `outcome_text` (a new one-off outcome keeping the instruction as its note) sets `parent`; `pr` is settable by an admin and by the item's seat, and links that PR to the item (moving it from any other); `size` (points) is an admin's, set at triage; takes `If-Match`. A seat's move to `review` needs the evidence `report` DONE does (409 `unproven`); an admin's is Josui's override. A `seat` moves the item: the new seat must hold no other open item (409 `busy`) and must have reported (409 `unseen`), and the old seat is freed; moving to `queued` or `proposed` drops the seat, and a seat given to a queued item makes it `assigned`. A seat's write to an item that another session took (its `epoch`) is refused |
+| `POST /items/{id}/report` | the report contract: `DONE` to `review` with `text` as the result, from a seat only when the item's PR head (as the forge last reported it) has a passing push from the seat holding it in the session that took it (`POST /items/{id}/pushes`), else 409 `unproven` saying why and the item stays as it was, `BLOCKED` to `blocked` with `text` as the reason, `WORKING` to `working`, `CC-DONE` sets `memorized`; a `learned` of `none` is not recorded; takes `If-Match` |
+| `POST /items/{id}/pushes` | seats only: record one push for the item the seat holds, `{sha, result: pass\|fail}` (the full commit), at the seat's epoch: the evidence a DONE needs, which the seat's pre-push chain sends (`ashigaru hook pre-push after`, reached only once sdlc's hook passed). 409 `not-holder` unless the seat holds the item, open; 409 `stale-session` from a session the Desk ended or one other than the session that took the item. The seat's last row for a commit counts, so a later fail undoes a pass. CI's `check` run is to replace it (`dispatch.unproven` is the one place it is read) |
+| `GET /items/{id}/pushes` | `desk_pushes`: the item's push rows, oldest first (`PushEvidence`); an admin reads every seat's, anyone else only the rows it pushed itself. 404 for no such item |
+| `GET /items/{id}/holder` | seats only: the pre-push check (`ashigaru hook pre-push before`), whether this session may push for the item: 200 `{item_id, seat, epoch}` when the seat holds it, open, in its current session, which took it; else the 409 a push row would get (`not-holder`, `stale-session`), so a stale seat's push stops before it leaves. Writes nothing |
+| `POST /items/{id}/file` | `desk_file`, retired: always 410 `retired` (admin; 403 for anyone else), and nothing is recorded. A child comes from a split. The body is still read as before (`FileChild`), so an older client sees the refusal rather than a validation error. Proposed children filed before stay, and still expire |
+| `POST /items/{id}/split` | admin, `desk_split`: `{children: [{task, size?}, ...]}` (1 to 50). In one transaction the item becomes an outcome (kind `outcome`, `working`), keeping its id and subject, and each child is minted under it, a story in `triage` with its own id, task and size, `parent` the item, in the item's `repo` and `lane`. 201 `{outcome, children}`. 409 `unsplittable` for an item closed, held by a seat, a child itself (one level deep), or with a release lease in flight; takes `If-Match` (412 `version`). See Work trees |
+| `GET /triage` | `desk_triage` with no item: the items in `triage`, oldest first |
+| `POST /items/{id}/triage` | admin, `desk_triage`: the verdict that moves an item out of triage, `{size?, lane?, task?, done_when?, touches?, hold?, review?, duplicate_of?, fixes?, approve}`. `duplicate_of` closes it `wontdo`. Else it needs its own task (422 while it has intake's) and a size of 1, 2, 3, 5 or 8 (422 off the scale; 409 `too-big` for 13 or more: split it); `touches` (`release`, `ci`, `image`, `desk`, `host`) or a floor repo raises it to 5. `hold` keeps it in triage, manual, for Scott (`triage-held`); a size of 5 or 8 stays in triage for Scott (`triage-approval`) until `approve`; anything else is queued in its lane (422 with none). `review` (`gatehouse`, `gatehouse+ai`) defaults to gatehouse below 5, gatehouse+ai from 5 and for a dependency bot's PR. `fixes` names a closed item this one fixes (`Item.fixes`): the brief carries its PR and Learned line, the catalogue counts this one's cost against it, and its `reopened-shipped` flag clears. The verdict is kept in `extra.triage`. 409 `not-triage` for an item not in triage; takes `If-Match` |
+| `GET /catalogue` | `desk_catalogue`: `envelopes`, per size (XS, S, M, L) the median hours from assigned to review and, once five sized actuals have a cost, the median cost, over Josui's `references` (catalogue.toml) and the sized items done since, each with its fixes' hours and cost added; and `escaped`, the items later work fixed, counted by size, repo, seat and `reviewed` (`scott` when he approved it at triage). The stop rule reads the envelopes on every reconcile: an auto item a seat holds past its envelope (floored at half an hour) is flagged `over-envelope`; past twice its seat's session ends and the item is back in triage, held for Scott |
+| `POST /items/{id}/assign` | admin: `{seat}` names one; `{}` or `{lane}` picks the seat in the lane (default: the item's) free longest and not held by Scott. 409 when the item is closed, still in `triage` or `proposed` (`unready`), or waits on an `after` item not done, or the seat is busy (`busy`), held (`held`), missing (`missing`) or unknown; the pick skips a missing, held, busy or mid-turn seat. 409 `taken` when another seat holds the item, unless `If-Match` names the version the caller read: then the item moves, and if it was `assigned` or `working` the losing seat's session is ended (next epoch, session and lease cleared), so that seat's next request is 409 `stale-session`. No version takes Scott's item while a seat holds it (409 `held`) or an item being wrapped (409 `wrapping`). Takes `If-Match` |
 | `POST /items/{id}/wrap` | admin, `wrap` in the CLI and MCP: `{stage: wrapping}` records that `/cc seat` was sent. `{stage: cleared}` (the default) is 409 until the item is memorized (CC-DONE) or `learned` is sent, and while its seat's turn is active or its seat never reported, unless `force`; then it clears the wrap and closes an open item in `state` (`done`, `wontdo`, `abandoned`), which frees the seat. Forced or not, it is 409 `not-ready` while the item's seat is up and has started no session since it took the item (its epoch is not past the item's): the /clear never landed, so the item stays `wrapping`. `force` passes that only where the seat cannot show it: it is missing, never in a registered session, or holds an item recorded before 5.0, which names no epoch. A forced close without the clear ends the seat's session (next epoch, session and lease cleared), so its old context is fenced out (409 `stale-session`) instead of coming back to take new work; takes `If-Match` |
-| `POST /items/{id}/claim` | `desk_claim`, seats only: take a `queued`, seatless, `auto` item in the seat's lane whose `after` items are done. Atomic; the loser of a race gets 409. The seat must be free, unheld and have a lane: a seat with no lane claims nothing, and an item with no lane is claimed by no seat (Josui sets its lane or assigns it). Takes `If-Match` |
+| `POST /items/{id}/claim` | `desk_claim`, seats only: take a `queued` (never `triage`: 409 `unready`), seatless, `auto` item in the seat's lane whose `after` items are done. Atomic; the loser of a race gets 409. The seat must be free, unheld and have a lane: a seat with no lane claims nothing, and an item with no lane is claimed by no seat (Josui sets its lane or assigns it). Takes `If-Match` |
 | `GET /items/{id}/events` | the item's history, ledger lines included, oldest first; pages of `limit` (200, at most 1000) after `after` (a seq) |
 | `GET /ci/wait` | `desk_wait`: `repo` (owner/name), full `sha` and optional `branch` (default the repo's); the commit's CI result as soon as it is not `pending`, which needs every check that branch requires to have a conclusion (see CI below), else as it stands after `timeout` seconds (default and most 90; 0 reads now). A client waits again on `pending` |
 | `GET /work` | `ashigaru work`, the whole check round: `items`, the check table (id, seat, mode, task, state, wrap, result or blocker, next, `since` the state was entered, `outcome` and its `outcome_label`, `step`: the one next step, and `needs_you`) of open items, never outcomes (an auto outcome closes once its stories all have), grouped by outcome: groups holding `needs_you` work first, then by newest, then work serving none; an item's outcome is its parent, else that of the story whose `pr` is its subject (a review), else that of the story it was filed under; with `?all=true` adding done, wontdo, abandoned and cleared ones, at most 1000 (`truncated`); `seats` as `GET /seats`; `summary` (`up`: seats not missing, `seats`, `open` items); `queue` as `GET /queue`; and `catch_up`, the issues and PRs intake recorded from the org webhook after a cursor: `new`, first seen, with title, `filed_by` (the author), lane, mode and `held`, and `reopened`, the delivery that took the source from closed to open while the item is closed, each item once. The cursor is an event seq (`after`): the `sweep` mark, or with `?since=` (or a mark that is a time) the event before the first stamped then; with neither, a day back; 422 for a time that is not one. `until` is the last event covered: the last committed when the round began, or the 1000th read when `truncated`. Events are numbered in commit order, so nothing is lost or repeated between rounds. It leaves the mark alone, though like `GET /queue` it abandons proposed children past their expiry |
 | `POST /work` | admin: the same round, then the `sweep` mark becomes its `until` (`advanced` is true), so the next round reads on from there. Only forward: when it is already there, or a concurrent round moved it further, it stays and `advanced` is false. `?since=` is 422 here, since a round read from a time could move the mark past events it never read |
-| `GET /status` | `ashigaru status` (`desk_status`), the `Board`: `busy` seats (seat, mode, item, `since`, last check-in, whole task, `outcome_label`), `free` and `missing` seat names, `summary` (`up`, `seats`, `open`), `needs_you`: manual seats idle with their `waiting_on`, Scott's holds on seats silent for a day (`stale`), Scott's blocked manual items, blocked items no seat holds (`blocked`: cleared before the wrap), a writer's PR that names no item while a seat holds an open pr-less item in its repo (`unlinked`), subjects intake holds for approval, and `outsider` subjects the sweep listed in the last day without storing them (at most 50); and `sweep`, the last run, for the board's last line; and `changes`, the caller's `GET /changes`, read without moving its mark |
+| `GET /status` | `ashigaru status` (`desk_status`), the `Board`: `busy` seats (seat, mode, item, `since`, last check-in, whole task, `outcome_label`), `free` and `missing` seat names, `summary` (`up`, `seats`, `open`), `needs_you`: manual seats idle with their `waiting_on`, Scott's holds on seats silent for a day (`stale`), Scott's blocked manual items, blocked items no seat holds (`blocked`: cleared before the wrap), a writer's PR that names no item while a seat holds an open pr-less item in its repo (`unlinked`), subjects intake holds for approval, parents whose subject closed at the source while a child is open (`closed-upstream`), items shipped in a merged release whose subject reopened at the source (`reopened-shipped`: file a new issue that links to it; it clears once an item `fixes` it), items triage keeps for Scott (`triage-approval`, `triage-held`), work a seat holds past its size's envelope (`over-envelope`), and `outsider` subjects the sweep listed in the last day without storing them (at most 50), and `untagged` versions a repo's CHANGELOG heads with no tag for an hour (Release invariant); and `sweep`, the last run, for the board's last line; and `changes`, the caller's `GET /changes`, read without moving its mark |
 | `GET /changes?since=` | `ashigaru changes` (`desk_changes`), the `Changes`: each item an event touched after the caller's own `seen:<identity>` mark (else the last day, or from `since`), written by anyone but the caller (an item whose writes set only `updated_at`, `version` or `extra` is left out), once, last changed first: `new`, the `fields` its writes set, `by` (writers in order), `writes`, `at`, its outcome and `step` (NEXT); `seen_at`, `after`, `until` and `truncated` (at 1000 events) as in the catch-up. It leaves the mark alone |
 | `POST /changes` | `ashigaru changes --ack`: the same look, then the caller's seen mark moves to its `until`, only forward; `acked` is false when it was already there. Any identity, each its own mark |
 | `GET /sweep` | `ashigaru sweep` (`desk_sweep`), anyone: `configured`, `every` (seconds), `running`, and `last`, the latest run with `trigger`, `started_at`, `finished_at`, `subjects`, `new`, `closed` and `error` |
@@ -92,6 +111,9 @@ changes nothing. Without the header the write applies as before.
 | `GET /usage` | `ashigaru usage`: per seat model, context, session tokens and cost, turn and seconds in it; spend by billing source today and this month (UTC) with limits |
 | `PUT /billing/{billing}` | admin: `daily_usd`, `monthly_usd` limits |
 | `GET /outcomes` | `ashigaru outcomes`: each outcome item with its stories' total, done, blocked and open counts |
+| `GET /releases?all=` | `ashigaru release` (`desk_release`), anyone: the release leases in flight, newest first; `all=true` adds the ended ones (the newest 200 in all). Each: `id`, `repo`, `version`, `item`, `started_at`, `started_by`, `ended_at`, `ended_by`, `ended_why` (`merged`, `closed`, `ended`, `dispatch-failed`), `pr`, `children` (the ids it ships) and `includes` (`Includes: aX, aY`, null for none) |
+| `POST /releases` | admin: `{repo, version, item}` takes the repo's release lease (201), recording the children it ships. 404 for no such item; 409 `release-in-flight` while the repo has one, its detail naming it; 409 `children-open` while the item has an open child; 409 `unready` for an item in `triage` or `proposed`; 409 `closed` for a parent closed with its children. See Release leases |
+| `DELETE /releases/{owner}/{name}` | admin, `ashigaru release <repo> --end`: end the repo's lease in flight by hand (`ended_why` `ended`); 404 when it has none |
 | `GET`, `POST /identities` | admin; a POST of a retired name brings it back with no keys |
 | `DELETE /identities/{name}` | admin: retire it (keys and MCP codes revoked, its seat off the board; 409 while its seat holds open work) |
 | `GET /identities/{name}/keys` | admin or the owner; metadata only |
@@ -114,7 +136,7 @@ redact the path the same way.
 
 The tools are the shared command set: each `ashigaru` command but `mcp` and
 `hook` is the tool `desk_<command>` with the command's arguments, from
-`desk_usage` to `desk_file` (`tests/test_skill.py` fails when they drift).
+`desk_usage` to `desk_release` (`tests/test_skill.py` fails when they drift).
 `desk_wait` takes an `item_id`, polling it until it settles, or a `repo` and
 `sha` (the `GET /ci/wait` long-poll), and returns `{"result": ...}`. Each calls the REST route's own
 function with the code's identity, so authority is the API's: a refusal comes
@@ -174,14 +196,65 @@ row.
 
 ## Item
 
-States: `proposed`, `queued`, `assigned`, `working`, `review`, `done`,
-`blocked`, `wontdo`, `abandoned`. Wrap-up is separate, in `wrap`: `wrapping`
+States: `proposed`, `triage`, `queued`, `assigned`, `working`, `review`, `done`,
+`blocked`, `wontdo`, `abandoned`. Every new intake item starts in `triage`;
+nothing assigns or claims it until triage sizes it (`size`, in points) and moves
+it to `queued`, which is ready. `cost_usd` is what its seats spent while they
+held it (`POST /seats/{name}/usage` books each delta to the item the seat
+holds, without an item write, so `version` does not move). Wrap-up is separate, in `wrap`: `wrapping`
 when `/cc seat` has been sent, `cleared` once the seat is cleared. Setting a
 state stamps `assigned_at`, `queued_at` or `closed_at`; `wrap: cleared` stamps
 `cleared_at`. `version` is the seq of the item's last event, `epoch` the session that took it.
 Closing an item, clearing it, moving it to another seat, or moving it to
-`queued` or `proposed` frees the seat that held it.
+`triage`, `queued` or `proposed` frees the seat that held it. Migration 15 (6.2)
+is additive only, so a 6.1 Desk still runs on it: the `item_subjects` link table
+(each subject owned by one item, backfilled from `pr`, then `subject_key`),
+`items.size`, `items.cost_usd` and `push_evidence`. Migration 16 is additive too,
+so the Desk that applied 15 still runs on it: `items.source_closed_at` and the
+`releases` table.
 Times are UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+
+**Work trees.** One level deep: an outcome's stories name it as `parent`, and a
+split (`POST /items/{id}/split`) makes an item an outcome with new children in
+`triage`. A parent closes only once every child has: any write that would close
+or clear an item with an open child is 409 `children-open`, from an admin as
+from anyone, and an auto outcome no seat holds closes on its own (`all its
+stories closed`) once its last child does and it owes no release. A child that
+opens again under a closed parent opens the parent (`working`). Settling
+respects it (see Settling). A parent's releases hold it too: while one it opened
+is in flight, any close is 409 `release-in-flight`; and it closes `done` (409
+`unreleased` before) only once every repo it owes has a merged release: each
+repo whose last release it opened did not merge, and, for a parent a split made,
+each repo a `done` child's PR shipped in. A parent whose work spans repos takes
+one release per repo, all carrying its id, so it (and so its RT ticket) closes
+only when every one has merged. `wontdo` and `abandoned` stay open to an admin
+once nothing is in flight. An item shipped in a merged release (the parent it
+carries, or a child it lists) is sealed: any move out of its closed state is 409
+`sealed` ("shipped in <repo> <version>; file a new issue that links to it"),
+admins included. Its own subject reopening at the source (GitHub or RT, one path)
+never queues it again: it shows under NEEDS YOU as `reopened-shipped`, with the
+release, while the subject stays open. An item closed with no merged release
+(`wontdo`, or `done` with no PR) opens again as before.
+
+**Release leases.** One release in flight per repo: `POST /releases` records a
+lease (`repo` unique while `ended_at` is null), refused while the repo has one
+or the item has an open child, since a release ships one triaged parent with all
+its children. It records those it ships, the parent's `done` children whose work
+(their PR, else their repo) is in the lease's repo, as `children`, and
+`includes` is the line `Includes: aX, aY` the dispatcher passes into the
+release PR's body as plain text: sdlc takes it as an optional input and never
+calls the Desk. Taking a lease writes an event on the item (`release`). It ends when the release PR merges or closes: settling a PR
+subject in the lease's repo, closed or merged and changed at the source since
+the lease began, whose title carries the version (`1.2.3` or `v1.2.3`) and
+`(aN)` for the lease's item, and which is linked to that item or is its own
+trusted intake item, ends the lease (`ended_why` `merged` or `closed`, `pr` the
+subject). A PR the Desk cannot tie to the item that way (first seen already
+merged, against an item closed by then) leaves the lease for `DELETE`. Taking a
+lease does not dispatch the release: while CI is off, the `workflow_dispatch`
+stays outside the Desk, run by hand once the lease is held. The seam is
+`releases.take`'s `dispatch`, run after the lease is taken and ending it
+(`dispatch-failed`) when the forge refuses; the next step is the Desk's own
+dispatch there, after which nothing else dispatches a release.
 
 ## Webhooks
 
@@ -204,7 +277,15 @@ requests and Pull request reviews (`pull_request_review`: submitted or dismissed
 sets the subject's review to approved, changes_requested or dismissed). Its permission checks call the collaborator permission API with
 `ASHIGARU_FORGE_TOKEN_GITHUB`, which needs read access to the repos'
 collaborators, metadata (rulesets, branches), checks and commit statuses, issues and pull requests, and the search API, and
-nothing more. GitHub never calls an app's bot a writer, so
+nothing more. With `ASHIGARU_FORGE_APP_ID_GITHUB`, `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` and
+`ASHIGARU_FORGE_ORG_GITHUB` set, every read goes instead as the App's installation token for the
+org, which covers each repo the App is installed on, new private ones included (a fine-grained PAT
+limited to selected repos gets 403 on those). The Desk mints it as sdlc does (an RS256 JWT, then
+`POST /app/installations/{id}/access_tokens`), asking for read alone: metadata (collaborator
+permissions, rulesets, tags), contents, issues, pull requests, checks and commit statuses, all of
+which the App must hold or GitHub refuses to mint. The collaborator permission API needs only
+metadata, so no organization permission is involved. A token is reused until five minutes before
+it expires, and a failed renewal keeps the old one while it lasts. GitHub never calls an app's bot a writer, so
 the accounts in `ASHIGARU_FORGE_AUTHORS_GITHUB` (the image sets
 `ashigaru-crunchtools-com[bot]`) are trusted as authors of their own issues and
 PRs, so listing an account makes its own subjects auto-claimable: a `lane:*`
@@ -217,6 +298,39 @@ authored by a bot that is not in that list (Dependabot or Renovate, say) is not
 queued when first seen, by webhook or sweep; it used to be held. The sweep queues
 a Dependabot or Renovate PR that is still open a day on (see Sweep).
 
+RT's (`forges/rt.py`, RT 6): a scrip on the queue (`deploy/rt-scrip.pl`, installed
+as README.md's RT intake says) POSTs each ticket On Create, On Status Change and On
+Correspond to `/webhook/rt` as JSON (`event`, `transaction`, `id`, `queue`,
+`subject`, `status`, `creator`, `requestors`, `created`, `last_updated`; never the
+ticket's text), signed as GitHub signs: `X-RT-Signature-256: sha256=<hex>`, an
+HMAC-SHA256 of the body with `ASHIGARU_WEBHOOK_SECRET_RT`. A ticket is an outcome
+keyed `RT#N`, its ref `<ASHIGARU_FORGE_LINK_URL_RT>/Ticket/Display.html?id=N` (the
+public host people open; the API URL when unset). Only
+the queue in `ASHIGARU_FORGE_ORG_RT` (Professional) is taken; a delivery from any
+other, or to a Desk with no queue set, is answered and dropped. RT has no write
+permission to ask about, so trust is `ASHIGARU_FORGE_AUTHORS_RT` alone: a ticket
+whose creator's address (else RT user name) is listed is a writer's, both sides
+compared lowercased and without the quotes RT keeps around an address entered
+quoted; anyone
+else's (RT takes outside mail) is held for Scott, as an outsider's issue is.
+Resolved, rejected and deleted are closed and settle the item as a closed issue
+does; new, open and stalled are open.
+
+**Writing back** (`writeback.py`) is the one exception to "the Desk only reads a
+forge", and only for a forge whose adapter writes (RT; never GitHub), through one
+call in the adapter (`PUT /REST/2.0/ticket/N`). An open item whose own ticket is
+open and that is trusted (its author writes, or Josui set it `auto`) gets
+` (aN)` appended to the ticket's subject, unless the Desk's copy or RT's own has it:
+right after the Desk answers the delivery that brought it (never before: the
+scrip waits inside RT's own update), else on the next sweep run.
+An item the Desk closed `done` (its stories all closed, or its PR merged) whose
+ticket is still open is resolved by the next sweep run, once: the item records
+`finished_at_source`, so a ticket someone reopens after that is left alone. Both read the
+ticket first, so repeating one writes nothing. A write that fails is logged and is
+the run's error, never the delivery's, and the next run tries again. The RT user
+behind `ASHIGARU_FORGE_TOKEN_RT` needs SeeQueue, ShowTicket and ModifyTicket on
+the queue, and nothing more.
+
 **Seat reconcile.** `serve` runs it at startup and every 5 minutes; it needs no
 forge. It ends the session of a seat whose lease ran out (see Seats). A seat turn active longer than `ASHIGARU_TURN_MAX` (3 hours) whose row
 has had no write for 10 minutes (the `statusline` hook posts every 30 seconds)
@@ -228,9 +342,14 @@ a day shows under NEEDS YOU as `stale` (migration 10 adds the column). A busy
 seat with no write for `ASHIGARU_SILENT_AFTER` (an hour) gets `silent_since`
 and shows as `silent`; any write clears it (migration 11).
 
-**Sweep.** With `ASHIGARU_FORGE_TOKEN_GITHUB` and `ASHIGARU_FORGE_ORG_GITHUB`
+**Sweep.** With `ASHIGARU_FORGE_TOKEN_GITHUB` (or the App, above) and `ASHIGARU_FORGE_ORG_GITHUB`
 set, `serve` runs a sweep at startup, every `ASHIGARU_SWEEP_EVERY` seconds and
-on `POST /sweep`. A run re-reads every open item's subject and PR and settles
+on `POST /sweep`. One run covers every forge with a token and an org (RT: a token,
+`ASHIGARU_FORGE_URL_RT` and the queue), GitHub first, each re-reading only its own
+subjects and searching from its own mark (`sweep-search`, `sweep-search:rt`). RT's
+search is REST2's `GET /tickets` with the TicketSQL
+`Queue = '<queue>' AND LastUpdated >= '<mark less 10 minutes>Z'`, oldest first,
+100 a page, at most 10 pages; its read-back is `GET /ticket/N`. A run re-reads every open item's subject and PR and settles
 them as a delivery does; searches the org for subjects updated since the
 `sweep-search` mark less 10 minutes (the search index lags), queuing only an
 OWNER's, MEMBER's or trusted author's new subject (claimable when the forge says
@@ -242,7 +361,8 @@ open, and one still open `ASHIGARU_DEPENDABOT_AFTER` seconds after it was
 opened is queued, auto on exedore-max, to land or close (Renovate waits a week
 after a release and automerges green minor and patch bumps, so one still open is
 stuck: red CI, a major, or a conflict);
-links a writer's PR as Linking says; then settles everything. The mark moves to the
+links a writer's PR as Linking says; once an hour checks the release invariant
+(below); then settles everything. The mark moves to the
 run's start once the search was read whole, or to the last hit's time when the
 forge's cap of 1000 cut it short, but never past a hit it could not judge (its
 author's write access unknown), so the next run reads that hit again; a hit
@@ -252,20 +372,42 @@ run at a time holds the `sweep-lock` mark as a 60-second lease it renews every
 15 seconds, so a run killed mid-way frees it within a minute; a run that finds a
 live lease writes a row with `skipped` saying whose, and the timer retries once
 it could lapse. A subject it cannot read, or whose author's write access the
-forge cannot say, is one error and the run goes on, and its row always finishes. It never writes to GitHub. Runs are rows of the
+forge cannot say, is one error and the run goes on, and its row always finishes. After settling it
+closes each outcome whose stories are all closed, then writes back to RT (above); it never writes
+to GitHub. Runs are rows of the
 `sweeps` table (migration 9).
+
+**Release invariant.** Every version a repo's CHANGELOG heads has a tag. Once an
+hour (the `sweep-releases` mark) a run reads each repo the Desk saw a subject or
+an item of in the last 30 days (at most 100, the most recent first) back from
+the forge: `CHANGELOG.md` on its default branch and every tag. A `## [x.y.z]`
+heading with neither `vx.y.z` nor `x.y.z` as a tag is merged but not released;
+once it has been so for an hour (the release job tags in minutes) it shows under
+NEEDS YOU as `untagged`, and it leaves when a check finds the tag. What it found
+is the `changelog-untagged` mark (`{repo: {version: first seen}}`); a repo the
+forge cannot read keeps what it had and is the run's error. Only read: the fix,
+tagging it or cutting the release again, is Prime's.
 
 **Settling.** Each delivery records the subject; one older by `updated_at`
 never overwrites, and merged is sticky. It then settles items whose
-`subject_key` or `pr` names it. A seatless item nobody has started (`auto`, or
-`manual` still `queued` or `proposed`) goes `done` ("merged at
-<sha12>") when merged, `done` ("closed at the source") for a closed issue, or
+`subject_key` or `pr` names it, or that owns it in `item_subjects` (a linked
+subject acts as a `pr` does). A seatless item nobody has started (`auto`, or
+`manual` still `triage`, `queued` or `proposed`) goes `done` ("merged at
+<sha12>") when merged, `done` ("closed at the source") for a closed issue or
+ticket while none of its stories is open (with one open, it waits and closes with
+its last story), or
 `wontdo` ("closed unmerged at the source") for a closed-unmerged PR, with
 `verified_by` desk. A seat-held item, or a `manual` one Scott has started, is
 never closed, only given `landed_at` on merge. An item settling closed (by its events, not by
 `verified_by`, which an admin can write) is queued again when its own subject
 reopens and nothing else it names is closed or merged. A `pr` link acts only on
-merge. `GET /work` and `GET /status` run the same pass as a fallback, as they do
+merge. A re-cut moves it: an open item whose `pr` closed unmerged while another
+PR it owns is open takes the newest such as its `pr` (actor `desk`), whether the
+closing or the replacement arrives first. Settling never closes a parent with an
+open child: it marks it `source_closed_at` instead, and it stays open under NEEDS
+YOU (`closed-upstream`) until its last child closes, when it closes; its own
+subject reopening, with nothing else it names closed or merged, clears the mark.
+Settling a PR also ends the release lease it carries (Release leases). `GET /work` and `GET /status` run the same pass as a fallback, as they do
 proposed expiry; the pass matches only items it will change, so a read with
 nothing due takes no write lock.
 
@@ -300,11 +442,22 @@ GitHub's merge gate does; without one, any run or status of that name counts.
 
 **Linking.** A seat's brief says to branch `fix/aN-<short-slug>` (or another
 type prefix) and end the PR body with `Ashigaru-Item: aN`. Intake, by webhook
-and by sweep alike, links a writer's PR to the open, pr-less item in its repo
-that it names, by the trailer line, else a head branch `aN-` or `aN/` after one
-type prefix (`fix/aN-...`) or none, else `(aN)` in the title or body, by setting
-that item's `pr` and inserting no item. A PR an item already names in `pr` never
-queues one again, and a stranger's PR never links. A writer's PR (not a bot's)
+and by sweep alike, links a subject whose author it trusts (a writer, or a
+trusted author such as the app's bot) to the first open item it names, in its
+own repo or another the author may also write to (the forge is asked; a trusted
+author may name any), whether or not that item has a PR already, by the trailer line, else a
+head branch `aN-` or `aN/` after one type prefix (`fix/aN-...`) or none, else
+`(aN)` in the title or body: the link goes in `item_subjects`, a PR becomes the
+item's `pr` when it has none, and no item is inserted. A new link is an event in
+the item's history: `{"pr": ...}` when it became the `pr`, else
+`{"linked": "<subject>"}`. Linking runs on every
+delivery, edits included: a subject with an item of its own that intake made and
+nobody has touched (still `triage` or `queued`, seatless, written only by intake
+and settling), edited to name another open item, is linked there and its own
+item folded in (`abandoned`, its note naming the item, one event with the
+delivery's refresh); a touched one is Josui's
+to fold. A subject already linked stays where it is. A subject an item owns never
+queues one again, and a stranger's never links. A writer's PR (not a bot's)
 that names nothing while a seat holds an open pr-less item in its repo is not
 queued: it is recorded as a subject with `unlinked_at` and listed under NEEDS
 YOU as `unlinked` until an item names it (`ashigaru update aN --pr <url>`). The
@@ -312,8 +465,8 @@ app's own bot PRs queue as before.
 
 
 **Intake.** An issue or PR becomes an item keyed `owner/repo#N`, lower case as
-GitHub's names are case-insensitive (`crunchtools/ashigaru#190`): an issue a
-queued `outcome`, a PR a queued `story`. Its task is the Desk's own words
+GitHub's names are case-insensitive (`crunchtools/ashigaru#190`): an issue an
+`outcome` in `triage`, a PR a `story` in `triage`. Its task is the Desk's own words
 (`Triage owner/name#N (from github; read it at the ref)`, `Review ...` for a
 PR), never the source's title, which is data under `extra`. An item is
 claimable (mode `auto`) only when the forge says its **author** may write to the
@@ -387,9 +540,19 @@ Settings are flags on `ashigaru-desk serve`, else these environment variables:
 | `ASHIGARU_WEBHOOK_SECRET_GITHUB_FILE` | a file of GitHub's secrets, one per line, all accepted while one rotates | none |
 | `ASHIGARU_FORGE_TOKEN_GITHUB` | a GitHub token that can read collaborator permissions, rulesets, branches, checks, commit statuses, issues and pull requests, and use the search API; each forge has its own `ASHIGARU_FORGE_TOKEN_<FORGE>` | none: all intake is held for Josui, and no commit's CI is `success` |
 | `ASHIGARU_FORGE_TOKEN_GITHUB_FILE` | a file holding that token | none |
+| `ASHIGARU_FORGE_APP_ID_GITHUB` | the Ashigaru App's Client ID (or numeric App ID); with the key file and `ASHIGARU_FORGE_ORG_GITHUB`, every GitHub read goes as the App's installation token and the token above is unused | none: the token above |
+| `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` | a file holding that App's private key (PEM); one that is not an RSA key stops `serve` | none |
 | `ASHIGARU_FORGE_AUTHORS_GITHUB` | comma-separated accounts, such as the app's bot, whose own issues and PRs are trusted as a writer's, so a lane label on one makes it auto-claimable; each forge has its own `ASHIGARU_FORGE_AUTHORS_<FORGE>` | none; the image sets `ashigaru-crunchtools-com[bot]` |
 | `ASHIGARU_FORGE_ORG_GITHUB` | the GitHub org the sweep searches; the sweep runs only with this and the token | none: no sweep |
-| `ASHIGARU_SWEEP_EVERY` | seconds between sweeps | `600` |
+| `ASHIGARU_WEBHOOK_SECRET_RT` | the RT scrip's signing secret (the same bytes as the scrip's secret file) | none: RT's deliveries are refused |
+| `ASHIGARU_WEBHOOK_SECRET_RT_FILE` | a file of RT's secrets, one per line | none |
+| `ASHIGARU_FORGE_URL_RT` | RT's web root as the Desk reaches it, such as `http://10.89.20.2` when the public host sits behind an access gate: REST2 at `/REST/2.0`, and ticket links unless the next is set | none: no RT reads or writes |
+| `ASHIGARU_FORGE_LINK_URL_RT` | RT's web root people open, such as `https://rt.fatherlinux.com`: ticket links | `ASHIGARU_FORGE_URL_RT` |
+| `ASHIGARU_FORGE_ORG_RT` | the one RT queue the Desk takes and sweeps (`Professional`) | none: RT deliveries are dropped and RT is not swept |
+| `ASHIGARU_FORGE_TOKEN_RT` | an RT auth token (RT::Authen::Token) for a user with SeeQueue, ShowTicket and ModifyTicket on that queue | none: RT is not swept or written |
+| `ASHIGARU_FORGE_TOKEN_RT_FILE` | a file holding that token | none |
+| `ASHIGARU_FORGE_AUTHORS_RT` | comma-separated addresses (or RT user names) whose tickets are a writer's: Scott's and Josui's; matched without case or surrounding quotes | none: every ticket is held |
+| `ASHIGARU_SWEEP_EVERY` | seconds between sweeps | `3600` |
 | `ASHIGARU_DEPENDABOT_AFTER` | seconds a Dependabot or Renovate PR may stay open before the sweep queues it for an exedore-max seat to land or close | `86400` |
 | `ASHIGARU_TURN_MAX` | seconds a seat turn may stay active, with no write to its row for 10 minutes, before seat reconcile ends it | `10800` |
 | `ASHIGARU_SILENT_AFTER` | seconds a busy seat may go without a write before seat reconcile flags it silent | `900` |

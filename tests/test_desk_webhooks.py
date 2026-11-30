@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import json
+import re
 import sqlite3
 import urllib.error
 import urllib.request
@@ -154,7 +155,7 @@ def test_secrets_come_from_the_variable_and_the_file(tmp_path: Path, monkeypatch
     monkeypatch.setenv("ASHIGARU_WEBHOOK_SECRET_GITHUB", "env")
     monkeypatch.setenv("ASHIGARU_WEBHOOK_SECRET_GITHUB_FILE", str(rotated))
     monkeypatch.setenv("ASHIGARU_WEBHOOK_SECRET", "bare")
-    assert desk_main.webhook_secrets() == {"github": [b"env", b"new", b"old", b"bare"]}
+    assert desk_main.webhook_secrets()["github"] == [b"env", b"new", b"old", b"bare"]
     assert set(desk_main.SETTINGS) >= {
         "ASHIGARU_WEBHOOK_SECRET",
         "ASHIGARU_WEBHOOK_SECRET_GITHUB",
@@ -167,20 +168,20 @@ def test_a_forge_token_comes_from_its_variable_else_its_file(
 ) -> None:
     for name in ("ASHIGARU_FORGE_TOKEN_GITHUB", "ASHIGARU_FORGE_TOKEN_GITHUB_FILE"):
         monkeypatch.delenv(name, raising=False)
-    assert desk_main.forge_tokens() == {"github": ""}
+    assert desk_main.forge_tokens()["github"] == ""
     held = tmp_path / "token"
     held.write_text("\n  from-file  \nsecond\n")
     monkeypatch.setenv("ASHIGARU_FORGE_TOKEN_GITHUB_FILE", str(held))
-    assert desk_main.forge_tokens() == {"github": "from-file"}
+    assert desk_main.forge_tokens()["github"] == "from-file"
     monkeypatch.setenv("ASHIGARU_FORGE_TOKEN_GITHUB", "from-env")
-    assert desk_main.forge_tokens() == {"github": "from-env"}
+    assert desk_main.forge_tokens()["github"] == "from-env"
 
 
 def test_the_bare_secret_alone_is_the_default_forges(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("ASHIGARU_WEBHOOK_SECRET_GITHUB", "ASHIGARU_WEBHOOK_SECRET_GITHUB_FILE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ASHIGARU_WEBHOOK_SECRET", "bare")
-    assert desk_main.webhook_secrets() == {"github": [b"bare"]}
+    assert desk_main.webhook_secrets()["github"] == [b"bare"]
 
 
 def test_only_the_adapters_name_a_forge() -> None:
@@ -188,12 +189,16 @@ def test_only_the_adapters_name_a_forge() -> None:
     # model.subject_key is the exception (#194): it reads a ref from any writer, URL or key, so it
     # knows the forms of every source's refs. Nothing in the webhook path does.
     checked = [path for path in core.glob("*.py") if path.name != "model.py"]
-    for path in [*checked, core / "forges" / "__init__.py", core / "forges" / "base.py"]:
+    registry = core / "forges" / "__init__.py"
+    for path in [*checked, registry, core / "forges" / "base.py"]:
         text = path.read_text().lower()
-        assert "github" not in text.replace("from . import github", "").replace(
-            "github.forge.name", ""
-        ).replace("(github.forge,)", "").replace("from . import github", ""), path
-    assert set(FORGES) == {"github"}
+        if path == registry:  # the registry imports each adapter, and only names them there
+            for line in ("from . import github, rt", "github.forge", "rt.forge"):
+                text = text.replace(line, "")
+        assert "github" not in text, path
+        # RT is named as a key's form (RT#N) in docstrings; never as an adapter, a module or a name.
+        assert not re.search(r"""\brt\.|import rt\b|["']rt["']|forge_[a-z_]*_rt\b""", text), path
+    assert set(FORGES) == {"github", "rt"}
 
 
 # CI
@@ -580,12 +585,14 @@ class Permissions:
     def __init__(self, **by_account: str) -> None:
         self.by_account: dict[str, str] = by_account
         self.asked: list[str] = []
+        self.refused_repos: set[str] = set()
 
     def __call__(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
         assert request.get_header("Authorization") == "Bearer token"
         self.asked.append(request.full_url)
         account = request.full_url.rsplit("/", 2)[-2]
-        if account not in self.by_account:
+        repo = request.full_url.split("/repos/", 1)[-1].split("/collaborators/", 1)[0]
+        if account not in self.by_account or repo in self.refused_repos:
             raise urllib.error.HTTPError(request.full_url, NOT_FOUND, "Not Found", Message(), None)
         return io.BytesIO(json.dumps({"permission": self.by_account[account]}).encode())
 
@@ -607,14 +614,14 @@ def trusting(db: Path, conn: sqlite3.Connection, permissions: Permissions) -> An
 ISSUE_TASK = f"Triage {REPO}#190 (from github; read it at the ref)"
 
 
-def test_an_issue_from_a_writer_is_a_claimable_outcome(
+def test_an_issue_from_a_writer_is_a_claimable_outcome_once_triaged(
     trusting: TestClient, conn: sqlite3.Connection, permissions: Permissions
 ) -> None:
     deliver(trusting, "issues", payload("issues"))
     item = store.item_by_subject(conn, f"{REPO}#190") or {}
     assert (item["kind"], item["state"], item["lane"], item["mode"]) == (
         "outcome",
-        "queued",
+        "triage",
         "dolza-max",
         "auto",
     )
@@ -1205,7 +1212,7 @@ def test_a_record_issue_queued_before_is_held_on_its_next_delivery(
 
 def test_trusted_authors_come_from_their_variable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ASHIGARU_FORGE_AUTHORS_GITHUB", f" {BOT}, ,other ")
-    assert desk_main.forge_authors() == {"github": [BOT, "other"]}
+    assert desk_main.forge_authors()["github"] == [BOT, "other"]
 
 
 def bot_pr(action: str = "opened", by: str = BOT, head: str = FORK_HEAD) -> dict[str, Any]:
@@ -1297,23 +1304,116 @@ def test_a_closed_items_pr_makes_no_second_item(trusting: TestClient, conn: sqli
     assert all_items(conn) == [work]
 
 
-def test_a_trailer_naming_an_item_in_another_repo_links_nothing(
+def test_a_trailer_naming_an_item_in_another_repo_links_it(
     trusting: TestClient, conn: sqlite3.Connection
 ) -> None:
     elsewhere = seated(conn, repo="crunchtools/y", seat=None)
     deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {elsewhere}"))
-    assert (store.get_item(conn, elsewhere) or {})["pr"] is None
-    assert (pr_item(conn)["mode"], pr_item(conn)["extra"]["trusted"]) == ("auto", True)
+    assert all_items(conn) == [elsewhere]
+    assert (store.get_item(conn, elsewhere) or {})["pr"] == PR_KEY
 
 
-@pytest.mark.parametrize("fields", [{"state": "done"}, {"pr": "crunchtools/ashigaru#7"}])
-def test_a_trailer_naming_a_closed_or_prd_item_links_nothing(
-    trusting: TestClient, conn: sqlite3.Connection, fields: dict[str, Any]
+def test_a_trailer_naming_an_item_in_a_repo_its_author_cannot_write_links_nothing(
+    trusting: TestClient, conn: sqlite3.Connection, permissions: Permissions
 ) -> None:
-    work = seated(conn, seat=None, **fields)
+    """A writer of one repo cannot attach its PR, and so its merge, to another repo's item."""
+    elsewhere = seated(conn, repo="crunchtools/y", seat=None)
+    permissions.refused_repos.add("crunchtools/y")
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {elsewhere}"))
+    assert (store.get_item(conn, elsewhere) or {})["pr"] is None
+    assert intake.by_pr(conn, PR_KEY) != elsewhere
+
+
+def test_a_trailer_naming_a_closed_item_links_nothing(trusting: TestClient, conn: sqlite3.Connection) -> None:
+    work = seated(conn, seat=None, state="done")
     deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
-    assert (store.get_item(conn, work) or {})["pr"] == fields.get("pr")
+    assert (store.get_item(conn, work) or {})["pr"] is None
     assert pr_item(conn)["extra"]["trusted"] is True
+
+
+def test_a_second_pr_naming_an_item_with_a_pr_is_linked_and_keeps_its_pr(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, seat=None, pr="crunchtools/ashigaru#7")
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
+    assert all_items(conn) == [work]
+    assert (store.get_item(conn, work) or {})["pr"] == "crunchtools/ashigaru#7"
+    assert set(store.subjects_of(conn, work)) == {"crunchtools/ashigaru#7", PR_KEY}
+
+
+def test_each_new_link_is_an_event_naming_the_subject_once(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, seat=None, pr="crunchtools/ashigaru#7")
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"), "d-1")
+    deliver(trusting, "pull_request", seat_pr("edited", body=f"Ashigaru-Item: {work}\n"), "d-2")
+    linked = [event for event in store.events(conn, work) if "linked" in event["patch"]]
+    assert [(event["patch"], event["actor"], event["source"]) for event in linked] == [
+        ({"linked": PR_KEY}, "intake", "webhook")
+    ]
+
+
+def waiting(conn: sqlite3.Connection, **fields: Any) -> str:
+    """An open item no seat holds, so a writer's PR naming nothing is queued as its own item."""
+    return seated(conn, seat=None, state="queued", mode="auto", **fields)
+
+
+def test_an_edit_that_adds_an_id_folds_the_untouched_intake_item(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = waiting(conn)
+    deliver(trusting, "pull_request", seat_pr(title="fix: the thing"), "d-1")
+    duplicate = pr_item(conn)["id"]
+    deliver(trusting, "pull_request", seat_pr("edited", title=f"fix: the thing ({work})"), "d-2")
+    folded = store.get_item(conn, duplicate) or {}
+    assert (folded["state"], folded["note"]) == ("abandoned", f"folded into {work}: {PR_KEY} names it")
+    assert (store.get_item(conn, work) or {})["pr"] == PR_KEY and intake.by_pr(conn, PR_KEY) == work
+    history = [event["patch"] for event in store.events(conn, duplicate)]
+    assert [patch.get("state") for patch in history] == ["triage", "abandoned"], "no write before the fold"
+    assert (history[-1]["state"], history[-1]["extra"]["title"]) == ("abandoned", f"fix: the thing ({work})")
+    deliver(trusting, "pull_request", seat_pr("edited", title="fix: renamed"), "d-3")
+    assert intake.by_pr(conn, PR_KEY) == work, "a link is never taken back by a later edit"
+
+
+def test_an_edit_never_folds_an_item_someone_touched(trusting: TestClient, conn: sqlite3.Connection) -> None:
+    work = waiting(conn)
+    deliver(trusting, "pull_request", seat_pr(title="fix: the thing"), "d-1")
+    duplicate = pr_item(conn)["id"]
+    with store.transaction(conn):
+        store.update_item(conn, duplicate, {"note": "mine"}, "Josui Prime")
+    deliver(trusting, "pull_request", seat_pr("edited", title=f"fix ({work})"), "d-2")
+    assert (store.get_item(conn, duplicate) or {})["state"] == "triage"
+    assert (store.get_item(conn, work) or {})["pr"] is None
+
+
+def test_a_strangers_edit_that_adds_an_id_folds_nothing(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = waiting(conn)
+    deliver(trusting, "pull_request", seat_pr(by="stranger"), "d-1")
+    duplicate = pr_item(conn)["id"]
+    deliver(trusting, "pull_request", seat_pr("edited", by="stranger", title=f"x ({work})"), "d-2")
+    assert (store.get_item(conn, duplicate) or {})["state"] != "abandoned"
+    assert (store.get_item(conn, work) or {})["pr"] is None
+
+
+def test_the_forge_is_asked_about_an_edits_author_only_when_it_names_an_item(
+    trusting: TestClient, conn: sqlite3.Connection, permissions: Permissions
+) -> None:
+    waiting(conn)
+    deliver(trusting, "pull_request", seat_pr(), "d-1")
+    asked = len(permissions.asked)
+    deliver(trusting, "pull_request", seat_pr("edited", title="no id here"), "d-2")
+    assert len(permissions.asked) == asked
+
+
+def test_a_linked_prs_merge_lands_the_item_it_belongs_to(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, pr="crunchtools/ashigaru#7")
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"), "d-1")
+    deliver(trusting, "pull_request", seat_pr("closed", state="closed", merged=True), "d-2")
+    assert (store.get_item(conn, work) or {})["landed_at"]
 
 
 def test_a_strangers_pr_with_a_trailer_is_not_linked(trusting: TestClient, conn: sqlite3.Connection) -> None:

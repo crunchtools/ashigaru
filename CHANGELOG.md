@@ -6,13 +6,180 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- tests/rt-scrip.t runs the RT scrip and its condition under perl against stand-ins for RT's objects (events, fields,
+  signature, failure logging), as two sdlc ci checks: `perl-image` (ci/perl.Containerfile) and `rt-scrip`.
+- Triage goes live (plan Phase 6): `POST /v1/items/{id}/triage` (admin; `ashigaru triage aN ...`,
+  `desk_triage`) is the one door from intake to the queue. A duplicate closes `wontdo`; otherwise
+  the item needs its own task (422 while it has intake's placeholder) and a size of 1, 2, 3, 5 or 8
+  points (409 `too-big` from 13: split it), floored at 5 when it touches releases, CI, seat images,
+  the Desk or a host (`--touches`, or its repo). A hold keeps it in triage, manual, for Scott
+  (`triage-held`); an M or L waits there for his approval (`triage-approval`, then `--approve`);
+  anything else is queued in its lane. Triage prescribes the review tier: gatehouse below M,
+  gatehouse+ai from M and for a dependency bot's PR. The verdict is kept in `extra.triage`.
+  `GET /v1/triage` (`ashigaru triage`) lists what waits.
+- The Desk triages the obvious case itself: a dependency bot's PR is XS, gatehouse+ai, in its lane
+  (M, waiting for Scott, in a floor repo), on the reconcile timer.
+- The catalogue (`catalogue.py`, `GET /v1/catalogue`, `ashigaru catalogue`, `desk_catalogue`):
+  Josui's 34 reference items (`catalogue.toml`, sized by hand from the Desk's history) and every
+  sized item done since give each size an envelope, the median hours from assigned to review, and the
+  median cost once five sized actuals have one; recalibrated live. Escaped defects are counted by
+  size, repo, seat and whether Scott approved the item.
+- The stop rule, on the reconcile timer: Josui's work a seat holds past its size's envelope (floored
+  at half an hour) is flagged under NEEDS YOU (`over-envelope`) with a note telling the seat to
+  report BLOCKED or return it; past twice it, the seat's session ends and the item goes back to
+  triage, held for Scott.
+- `fixes`: an item may name the shipped item it fixes (`ashigaru triage aN --fixes aM`). Its brief
+  carries that item's PR and Learned line, its hours and cost count against that item in the
+  catalogue, and that item's `reopened-shipped` flag clears. Schema 17 adds `items.fixes`, additive.
+- SIZE (`S·3`) and BURN (`2/3`: the points an item has burned, its hours since a seat took it and its
+  seat cost at the catalogue's rate per point) on `work`, `status`, `list`, `get` and their Markdown,
+  and `size` and `burn` on the MCP views' rows (`Item.burn`, `CheckRow`, `BoardRow`, `NeedsYou`).
+- `GET /v1/items/{id}/pushes` (`ashigaru pushes aN`, `desk_pushes`): an item's push rows, a seat's
+  own or every seat's for an admin, so a seat can check its evidence before its DONE.
+- `ASHIGARU_FORGE_LINK_URL_RT`: the RT host ticket links point at, when the Desk reaches RT's API at
+  another address (behind Cloudflare Access); the API URL by default.
+
+- RT intake: RT is a forge adapter (`forges/rt.py`) on the same `/webhook/<forge>` route, intake,
+  linking and sweep as GitHub. A scrip on the Professional queue (`deploy/rt-scrip.pl`) POSTs each
+  ticket On Create, On Status Change and On Correspond to `/webhook/rt`, signed with
+  `ASHIGARU_WEBHOOK_SECRET_RT` (`X-RT-Signature-256`, HMAC-SHA256 as GitHub's). A ticket is an
+  outcome keyed `RT#N`, taken only from `ASHIGARU_FORGE_ORG_RT`; one whose creator is in
+  `ASHIGARU_FORGE_AUTHORS_RT` is a writer's, anyone else's is held for Scott. Resolved, rejected and
+  deleted close it. The hourly sweep now runs over every configured forge, each from its own mark,
+  and reads the queue back through REST2 (`ASHIGARU_FORGE_URL_RT`, `ASHIGARU_FORGE_TOKEN_RT`).
+- Writing back (`writeback.py`), the one exception to "the Desk only reads a forge", for RT alone:
+  a trusted ticket's subject gets " (aN)", and a ticket whose item the Desk closed done is resolved
+  (once: one reopened after that is left alone). Both go through one adapter call and repeat harmlessly.
+
+- A work tree, one level deep: `POST /v1/items/{id}/split` (admin; `ashigaru split aN --child T
+  [--size N]...`, `desk_split`) turns the item into an outcome, keeping its id and subject, and mints
+  its children in one transaction: stories in `triage`, each with its own id, task and size, in the
+  item's repo and lane. 409 `unsplittable` for an item closed, held by a seat, a child itself, or with
+  a release in flight. Takes `If-Match`.
+- A parent closes only when its children have: any write that would close or clear an item with an
+  open child is 409 `children-open`, from every caller, admins included, and `close_finished` still
+  closes an auto outcome once its last child closes. A child that opens again opens its closed parent.
+  Settling never closes a parent early: one whose subject closes at the source while a child is open
+  stays open, marked `source_closed_at`, under NEEDS YOU as `closed-upstream`; it settles once the last
+  child closes, and its subject reopening clears the mark.
+- One release in flight per repo: `POST /v1/releases {repo, version, item}` (admin; `ashigaru release
+  REPO VERSION aN`, `desk_release`) takes the repo's lease, 409 `release-in-flight` while it has one and
+  409 `children-open` while the item has an open child. The lease ends when the release PR (in that
+  repo, titled with the version and `(aN)`, linked to the item or a trusted author's) merges or closes,
+  through the same settling as any subject, or by `ashigaru release REPO --end` (`DELETE
+  /v1/releases/{repo}`). `GET /v1/releases` (`ashigaru release`) lists the leases. A lease records
+  the children it ships in its repo, and `includes` is the `Includes: aX, aY` line the dispatcher
+  passes into the release PR's body as plain text (sdlc never calls the Desk). A parent whose work
+  spans repos takes one lease per repo, all carrying its id: no close while one is in flight (409
+  `release-in-flight`), and no close as done (409 `unreleased`) until each repo it owes has a merged
+  release, which for a split parent is every repo a done child's PR shipped in; settling holds it the
+  same way. A release refuses an item in triage (`unready`) and a parent closed with its children
+  (`closed`). The workflow_dispatch stays outside the Desk while CI is off; `releases.take` takes it
+  as a `dispatch` that ends the lease when the forge refuses, the seam for the Desk's own dispatch
+  next.
+- Shipped is sealed: an item shipped in a merged release (the parent it carries, or a child it lists)
+  never leaves its closed state, 409 `sealed` ("shipped in <repo> <version>; file a new issue that
+  links to it") for every caller, admins included. Its subject reopening at the source, GitHub or RT
+  through the same recording, never requeues it: NEEDS YOU shows it as `reopened-shipped` with the
+  release while the subject stays open. An item closed with no merged release opens again as before.
+- Schema 16, additive only so the Desk on schema 15 still runs on it: `items.source_closed_at` and the
+  `releases` table (with the `children` each ships), `repo` unique while a lease is in flight.
+
+- The Desk reads GitHub as the Ashigaru App when `ASHIGARU_FORGE_APP_ID_GITHUB`,
+  `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` and `ASHIGARU_FORGE_ORG_GITHUB` are set: the sweep, the
+  intake permission check and the required-check gate all use the org installation's token, minted
+  in-process as sdlc mints it (PyJWT, RS256) with read-only permissions, reused until five minutes
+  before it expires. A fine-grained PAT limited to selected repos got 403 on every new private repo;
+  the App's installation covers them. Without the App settings, `ASHIGARU_FORGE_TOKEN_GITHUB` is
+  used exactly as before. `pyjwt[crypto]` joins the `desk` extra.
+
+- `ashigaru hook pre-push before|after`: the Desk's step around sdlc's hook in a seat's git pre-push
+  chain, so sdlc never calls the Desk. `before` asks `GET /v1/items/{id}/holder` and exits 1 on a
+  409 (`not-holder`, `stale-session`): a seat that no longer holds the item at its session cannot
+  push for it. `after`, reached only once sdlc passed, posts the pass row to
+  `POST /v1/items/{id}/pushes`. The item is the newest pushed `Ashigaru-Item:` trailer, else the
+  branch (`fix/aN-...`). No `ASHIGARU_URL`, key, Claude Code session or item: a no-op; a Desk that
+  cannot answer warns and never blocks a push.
+- `GET /v1/items/{id}/holder` (seats only): whether this session may push for the item, refused as
+  a push row would be, writing nothing.
+- The sweep's release invariant: once an hour it reads each active repo's CHANGELOG and tags, and a
+  version heading with no tag for an hour shows under NEEDS YOU as `untagged`. Read-only.
+- `POST /v1/items/{id}/pushes` (seats only) records a push, `{sha, result}`, for the item the seat
+  holds, at its session's epoch: the evidence a DONE needs. 409 `not-holder` unless the seat holds
+  the item, open; 409 `stale-session` from a session the Desk ended or one that did not take it.
+- Items carry `size` (points, set at triage with `ashigaru update --size`) and `cost_usd`: each
+  seat's usage report books its cost delta to the item the seat holds, in the same transaction,
+  without an item write.
+- Schema 15, additive only so a 6.1 Desk still runs on it: the `item_subjects` link table (each
+  subject owned by one item, backfilled from `pr`, then `subject_key`), `items.size`,
+  `items.cost_usd` and `push_evidence`.
+
 ### Changed
 
-- The Worker bounds seat ssh by the server a seat runs on, not by its billing (a2070, #292). The inventory names the desktops in `seat_desktops` (Dolza, breetai). `host.yml` fails when a desktop's `seat_fence_ssh` max or vertex list misses a desktop, when another host's (Exedore's, gloval's) names one, or when `seat_access_targets` names one. The seat role no longer writes or removes a seat key in a desktop's `authorized_keys`: `seat-ssh` in crunchtools/josui is the only writer there. gloval and Exedore stay the Worker's to manage. Inventories must add `seat_desktops`; the seat and seat_host roles refuse to run without it.
+- The Worker bounds seat ssh by the server a seat runs on, not by its billing (a2070, #292). The inventory names the desktop hosts in `seat_desktops`. `host.yml` fails when a desktop's `seat_fence_ssh` max or vertex list misses a desktop, when any other host's names one, or when `seat_access_targets` names one. The seat role no longer writes or removes a seat key in a desktop's `authorized_keys`: `seat-ssh` in crunchtools/josui is the only writer there. Every other host stays the Worker's to manage. Inventories must add `seat_desktops`; the seat and seat_host roles refuse to run without it.
+- `ashigaru hook pre-push after` says `ashigaru: recorded pass for aN at <sha7>` on stderr when the
+  Desk records the push, so a step that ran is told from one that never did.
+- Seat reconcile's timer runs triage's pass after each run (`reconcile.triage_pass`): the obvious
+  cases, then the stop rule.
+- An issue or ticket closed at the source no longer closes its item while one of its stories is
+  open: the item waits and closes with its last story.
+- The sweep runs every hour, not every 10 minutes (`ASHIGARU_SWEEP_EVERY` now defaults to 3600):
+  webhooks are the fast path, and the sweep only catches what they missed. It still runs at startup
+  and on `ashigaru sweep --run`, and the hourly release check still runs on each.
+- **Breaking:** every new intake item, and the sweep's stuck Dependabot or Renovate PR, enters a new
+  `triage` state. Assign, claim and `next` refuse an item in `triage` or `proposed` (409 `unready`)
+  until triage moves it to `queued`. It settles when its subject closes, like a queued item, and a
+  held one still shows under NEEDS YOU.
+- **Breaking:** `POST /v1/items` is retired: always 410 `retired`, recording nothing, so an id comes
+  only from intake. `ashigaru create`, `ashigaru assign --task` and `desk_create` get the refusal.
+- **Breaking:** filing a proposed child (`ashigaru file`, `desk_file`, `POST /v1/items/{id}/file`) is
+  retired: always 410 `retired`, recording nothing, so a work tree grows only by a split. A seat's
+  findings go to Prime in its report. Proposed children filed before stay, and still expire.
+- **Breaking:** a seat's DONE report, or its patch to `review`, moves the item only when its PR head,
+  as the forge last reported it, has a passing push from that seat in the session that took the
+  item; otherwise 409 `unproven`, saying why, and the item stays `working`. An item with no PR
+  ships no code and goes to review on the seat's word, for Prime to verify. An admin's move to review
+  is Josui's override.
+- Linking: a writer's or trusted author's subject (the app's bot included) that names an open item
+  by `Ashigaru-Item: aN`, its head branch or `(aN)` is linked to it in any repo, even when the item
+  already has a PR, and on every delivery, not just the first. A subject with an intake item nobody
+  has touched, edited to name another item, is linked there and its own item folded in (closed
+  `abandoned`); the sweep folds the same way when it reads a subject back. A link to an item in another repo
+  counts only when the forge says the author writes there too (or the author is trusted), so a
+  writer of one repo cannot close another repo's item by merging its own PR. An item leaves
+  `triage` for `queued` only with a `size` (409 `unsized`). Settling follows every
+  linked subject as it does `pr`. These caused the nine duplicate items of 2026-11-29.
+
+- The seat brief, in the Desk and in the skill's hand-brief template, is rewritten for the
+  rebooted pipeline. Seats never file or touch issues or tickets: what they notice goes to Josui
+  Prime as a `Findings:` line, which replaces `Filed:`. Work stays inside the brief, and work
+  bigger than its size is reported `BLOCKED ... bigger than sized` and goes back to triage. PR titles
+  end with `(aN)`. Commits and pushes go only through the sdlc hooks, and code is done only as a PR
+  whose head passed the push hook. Gatehouse findings are fixed or answered "Not a bug", never
+  deferred. The brief shows the item's size in points when triage has set one.
 
 ### Fixed
 
-- The Worker installs its root-owned seat-host tools to `/var/lib/ashigaru/libexec` instead of `/usr/local/libexec` (a2068, #290). These are the fence hook and loader, `ashigaru-seats`, `-kv`, `-grant` and `-seat-attach`, `check_seat_audit`, `seat-audit-report` and `openbao-configure`, plus `seats.tsv`. On an image-mode host `/usr/local` is read-only image content, so the copies only landed under `bootc usr-overlay` and were lost at the next boot: gloval's reboot on 2026-11-29 left `seat-audit-check.service` failing and the host degraded. A local fcontext rule labels the new directory `bin_t` so systemd and the OCI runtime can run what is there. The OCI hook file, the audit unit, the loader's pinned hook path and sha, and the seat, gateway, openbao and adopt tasks all use the new path. `host.yml` removes the old copies last.
+- The catalogue's 34 references are rewritten, not copied from the Desk (constitution P4): ids `r01`-`r34`
+  and generic descriptions; their measured points and hours are unchanged.
+- The `desk` extra takes `pyjwt>=2.8` and `cryptography` instead of `pyjwt[crypto]>=2.10`, so the EL10 RPM
+  builds: EPEL 10 ships python3-jwt 2.8.0 without the crypto extra, and RS256 signing needs nothing newer.
+- The Worker installs its root-owned seat-host tools to `/var/lib/ashigaru/libexec` instead of `/usr/local/libexec` (a2068, #290). These are the fence hook and loader, `ashigaru-seats`, `-kv`, `-grant` and `-seat-attach`, `check_seat_audit`, `seat-audit-report` and `openbao-configure`, plus `seats.tsv`. On an image-mode host `/usr/local` is read-only image content, so the copies only landed under `bootc usr-overlay` and were lost at the next boot, leaving `seat-audit-check.service` failing and the host degraded. A local fcontext rule labels the new directory `bin_t` so systemd and the OCI runtime can run what is there. The OCI hook file, the audit unit, the loader's pinned hook path and sha, and the seat, gateway, openbao and adopt tasks all use the new path. `host.yml` removes the old copies last.
+- RT's trusted authors match a creator's address without case or the quotes RT keeps around an
+  address entered quoted (RT user 30 stores `"scott.mccarty@gmail.com"`), on both sides.
+- A finished outcome is closed once when several reads find it due at the same time; each used to
+  close it again, one event apiece.
+- A re-cut moves the item's `pr`: when its `pr` closes unmerged while another PR the open item owns
+  is open, or a new PR links to an item whose `pr` already closed unmerged, the newest open one
+  becomes its `pr` (actor `desk`). The `pr` used to stay on the closed PR.
+- Every new link is in the item's history: a subject intake links to an item that already has a
+  `pr` (a second PR, a cross-repo PR, an issue) writes the event `{"linked": "<subject>"}`; one that
+  becomes the `pr` is named by that event, as before. A repeat delivery writes nothing.
+- Folding an untouched duplicate is one event: the delivery's refresh of the duplicate's `extra`
+  (title, labels, source state) used to be written alone, an event with nothing a reader acts on,
+  just before the fold.
 
 ## [6.1.0] - 2026-11-29
 

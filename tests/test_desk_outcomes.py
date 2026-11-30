@@ -5,7 +5,7 @@ import sqlite3
 from http.client import CREATED, OK, UNPROCESSABLE_ENTITY
 from typing import Any
 
-from conftest import Keys
+from conftest import Keys, record
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import outcomes, store, subjects
@@ -18,7 +18,7 @@ INSTRUCTION = "Make the status board say what each seat's work is for, so Scott 
 
 
 def create(client: TestClient, keys: Keys, **body: Any) -> dict[str, Any]:
-    made = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t"} | body)
+    made = record(client, {"task": "t"} | body)
     assert made.status_code == CREATED, made.text
     result: dict[str, Any] = made.json()
     return result
@@ -65,7 +65,7 @@ def test_a_pr_or_blank_text_is_no_outcome(client: TestClient, keys: Keys) -> Non
         {"outcome": "board", "outcome_text": "   "},
         {"outcome_text": ""},
     ):
-        made = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t"} | body)
+        made = record(client, {"task": "t"} | body)
         assert made.status_code == UNPROCESSABLE_ENTITY, body
 
 
@@ -98,7 +98,7 @@ def test_an_instruction_with_no_ticket_is_a_one_off_outcome(
 
 
 def test_an_unknown_outcome_without_its_text_is_422(client: TestClient, keys: Keys) -> None:
-    made = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "outcome": "the board"})
+    made = record(client, {"task": "t", "outcome": "the board"})
     assert made.status_code == UNPROCESSABLE_ENTITY
     assert "give its instruction text" in made.text
 

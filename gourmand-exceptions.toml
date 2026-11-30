@@ -106,6 +106,35 @@ pattern = "/tmp"
 justification = "the py315 command's venv lives on the sdlc command container's /tmp tmpfs because /repo is mounted read-only; a container path, never a host one"
 classification = "by_design"
 
+# hooks._report and RT.parse both read a JSON object, guard its type and
+# dispatch on a field: the same statement shapes, nothing shared.
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/cli/hooks.py"
+item = "_report"
+justification = "matched against RT.parse (desk/forges/rt.py) on statement shape alone: a JSON load, a type guard, a dispatch on one field; no shared logic"
+classification = "gourmand_bug"
+
+# sweep._forge is one forge's steps of a run: set comprehensions, a guard and
+# calls, shapes Gourmand finds in five unrelated functions.
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/sweep.py"
+item = "_forge"
+justification = "matched against five unrelated functions (relock, hooks, render, dispatch, github) on statement shape alone; no shared logic"
+classification = "gourmand_bug"
+
+# Shape, not copy: an insert and an update of an item run the same write pipeline
+# (stamp, seat, busy check, execute, record, link, occupy) by design, so a rule
+# such as the seat's one open item holds for both; update also guards a parent's
+# close. Folding them would hide which write a rule is for.
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/store.py"
+item = "insert_item"
+justification = "matched against update_item, its twin by design: one item write pipeline, insert and patch; update adds the parent's close guard, and merging them would blur which write each rule serves"
+classification = "by_design"
+
 # Ansible's plugin loader imports filter_plugins/*.py and instantiates
 # FilterModule itself; nothing in the repo constructs it, by design.
 [[exceptions]]

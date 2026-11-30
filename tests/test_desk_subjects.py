@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
-from conftest import Keys, up_seat
+from conftest import Keys, record, up_seat
 from fastapi.testclient import TestClient
 from test_desk_webhooks import deliver, hooked, payload
 
@@ -23,7 +23,7 @@ HEAD = "0123456789abcdef0123456789abcdef01234567"
 
 
 def create(client: TestClient, keys: Keys, **body: Any) -> str:
-    made = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t"} | body)
+    made = record(client, {"task": "t"} | body)
     assert made.status_code == CREATED, made.text
     return str(made.json()["id"])
 
@@ -238,7 +238,7 @@ def test_a_pr_in_a_repo_named_issues_is_a_pr(hooked: TestClient, keys: Keys) -> 
     ],
 )
 def test_a_pr_must_name_a_pull_request(hooked: TestClient, keys: Keys, pr: str) -> None:
-    made = hooked.post("/v1/items", headers=keys[JOSUI], json={"task": "t", "pr": pr})
+    made = record(hooked, {"task": "t", "pr": pr})
     assert made.status_code == UNPROCESSABLE_ENTITY
 
 

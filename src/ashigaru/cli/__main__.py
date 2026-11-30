@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .. import __version__
-from . import commands, hooks, render
+from . import commands, hooks, prepush, render
 from .client import SESSION_ENV, Desk, DeskError, Unreachable
 from .config import ConfigError, load
 from .wait import CI_SUCCEEDED, SUCCEEDED
@@ -25,7 +25,8 @@ CHOICES = {
     "--lane": ("vertex", "dolza-max", "exedore-max", "prime", "rule"),
     "--mode": ("auto", "manual"),
     "--state": (
-        "proposed", "queued", "assigned", "working", "review", "done", "blocked", "wontdo", "abandoned",
+        "proposed", "triage", "queued", "assigned", "working",
+        "review", "done", "blocked", "wontdo", "abandoned",
     ),
 }  # fmt: skip
 """The Desk's enums, spelled out so the CLI stays stdlib-only; the drift test in test_skill.py keeps
@@ -158,6 +159,7 @@ def _item_commands(
     create.add_argument("--after", action="append", help="an item this one waits on (repeatable)")
     _fields(create, FIELDS)
     create.add_argument("--priority", type=int)
+    create.add_argument("--size", type=int, help="points, set at triage")
 
     update = sub.add_parser("update", parents=[common], help="set an item's fields; --clear nulls one")
     update.add_argument("item")
@@ -166,6 +168,7 @@ def _item_commands(
     update.add_argument("--clear", action="append", default=[], choices=CLEARABLE, metavar="FIELD")
     _fields(update, FIELDS + UPDATE_ONLY)
     update.add_argument("--priority", type=int)
+    update.add_argument("--size", type=int, help="points, set at triage")
 
     mark = sub.add_parser("mark", parents=[common], help="a named watermark, e.g. sweep; --set to move it")
     mark.add_argument("name")
@@ -182,7 +185,7 @@ def _item_commands(
 def _seat_commands(
     sub: "argparse._SubParsersAction[argparse.ArgumentParser]", common: argparse.ArgumentParser
 ) -> None:
-    """claim and file: the MCP's seat tools, desk_claim and desk_file."""
+    """claim and file: the MCP's seat tools, desk_claim and desk_file (retired)."""
     claim = sub.add_parser(
         "claim",
         parents=[common],
@@ -190,15 +193,85 @@ def _seat_commands(
     )
     claim.add_argument("item")
 
-    file = sub.add_parser(
-        "file",
-        parents=[common],
-        help="file one proposed child of this story, under its outcome; one per assignment",
-    )
+    file = sub.add_parser("file", parents=[common], help="retired: a child comes from split")
     file.add_argument("item")
     file.add_argument("--task", required=True, help="the child's one-line objective")
     file.add_argument("--done-when", dest="done_when")
     file.add_argument("--note")
+
+
+TREE_FLAGS = (
+    (
+        "split",
+        "--child",
+        {"action": "append", "required": True, "help": "a child's one-line objective (repeatable)"},
+    ),
+    ("split", "--size", {"action": "append", "type": int, "help": "its points, one per --child, in order"}),
+    ("release", "repo", {"nargs": "?", "help": "owner/name"}),
+    ("release", "version", {"nargs": "?", "help": "the version it releases, e.g. 1.2.3"}),
+    ("release", "item", {"nargs": "?", "help": "the triaged parent it ships"}),
+    ("release", "--end", {"action": "store_true", "help": "admin: end the repo's lease in flight"}),
+    ("release", "--all", {"action": "store_true", "help": "list the ended leases too"}),
+)
+"""split's and release's arguments after split's item, in order: desk_split and desk_release."""
+
+
+def _tree_commands(
+    sub: "argparse._SubParsersAction[argparse.ArgumentParser]", common: argparse.ArgumentParser
+) -> None:
+    """split and release: the work tree and the release lease."""
+    split = sub.add_parser(
+        "split",
+        parents=[common],
+        help="admin: make the item an outcome and mint its children in triage, in one step",
+    )
+    split.add_argument("item")
+    release = sub.add_parser(
+        "release",
+        parents=[common],
+        help="release leases, one in flight per repo: list; REPO VERSION ITEM takes one; REPO --end ends it",
+    )
+    for name, flag, options in TREE_FLAGS:
+        (split if name == "split" else release).add_argument(flag, **options)
+
+
+TRIAGE_FLAGS = (
+    ("item", {"nargs": "?", "help": "the item to triage; bare, list what is in triage"}),
+    ("--size", {"type": int, "help": "points: XS=1, S=2-3, M=5, L=8 (XL=13+ is split, not queued)"}),
+    ("--lane", {"choices": CHOICES["--lane"], "help": "the lane to queue it in (default its own)"}),
+    ("--task", {"help": "its one-line task in the Desk's words (required over intake's own)"}),
+    ("--done-when", {"dest": "done_when"}),
+    (
+        "--touches",
+        {"action": "append", "choices": ("release", "ci", "image", "desk", "host"), "help": "floors it at M"},
+    ),
+    ("--hold", {"help": "the security verdict: hold it for Scott, and why"}),
+    ("--review", {"choices": ("gatehouse", "gatehouse+ai"), "help": "default gatehouse below M"}),
+    ("--duplicate-of", {"dest": "duplicate_of", "help": "close it wontdo as a duplicate of this item"}),
+    ("--fixes", {"help": "the shipped item it fixes"}),
+    ("--approve", {"action": "store_true", "help": "Scott approved an M or L: queue it"}),
+)
+"""triage's arguments, in order: desk_triage's."""
+
+
+def _triage_commands(
+    sub: "argparse._SubParsersAction[argparse.ArgumentParser]", common: argparse.ArgumentParser
+) -> None:
+    """triage, catalogue and pushes: the door from intake to the queue, the sizes it reads, and the
+    push rows a DONE needs."""
+    triage = sub.add_parser(
+        "triage",
+        parents=[common],
+        help="admin: size, route and queue an item in triage, hold it for Scott, or close it as a duplicate",
+    )
+    for flag, options in TRIAGE_FLAGS:
+        triage.add_argument(flag, **options)
+    sub.add_parser(
+        "catalogue", parents=[common], help="the size envelopes, Josui's reference items and escaped defects"
+    )
+    sub.add_parser(
+        "pushes", parents=[common], help="an item's push rows: your own, or every seat's for an admin"
+    ).add_argument("item")
 
 
 def _wait_parser(
@@ -268,7 +341,9 @@ def parser() -> argparse.ArgumentParser:
     )
 
     _seat_commands(sub, common)
-    for name in ("update", "report", "assign", "wrap", "claim", "file"):
+    _tree_commands(sub, common)
+    _triage_commands(sub, common)
+    for name in ("update", "report", "assign", "wrap", "claim", "file", "split", "triage"):
         _if_version(sub.choices[name])
 
     mcp = sub.add_parser("mcp", help="hosted MCP URLs: mint, list, revoke")
@@ -289,9 +364,12 @@ def parser() -> argparse.ArgumentParser:
 
     hook = sub.add_parser(
         "hook",
-        help="Claude Code hooks and status line: report this seat's turn, task and usage; exit 0, next 2",
+        help="Claude Code hooks and status line: report this seat's turn, task and usage; exit 0, next 2;"
+        " pre-push before|after: the Desk's check and push row around sdlc's git hook, exit 1 on a refusal",
     )
-    hook.add_argument("event", choices=hooks.EVENTS)
+    hook.add_argument("event", choices=(*hooks.EVENTS, "pre-push"))
+    hook.add_argument("stage", nargs="?", help="pre-push only: before or after")
+    hook.add_argument("git", nargs="*", help="pre-push only: git's remote name and URL, unused")
     return top
 
 
@@ -340,6 +418,8 @@ def succeeded(waited: dict[str, Any]) -> bool:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.command == "hook":
+        if args.event == "pre-push":
+            return prepush.run(args.stage or "", sys.stdin)
         return hooks.run(args.event, sys.stdin)
     try:
         desk = Desk(load())

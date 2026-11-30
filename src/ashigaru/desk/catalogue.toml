@@ -1,0 +1,211 @@
+# Josui's reference catalogue (Phase 6): 34 reference items modeled on past Desk work he sized by hand
+# on Cohn's scale, with the hours each took from its last assign to its first review (read from the
+# Desk's events on 2026-11-30). Ids and descriptions are rewritten, not copied from the Desk
+# (constitution P4); only the sizes and hours are the measured ones. Triage sizes new work against
+# these; the envelopes are the medians of these and every sized item done since (triage.catalogue), so
+# they recalibrate as actuals accrue. They carry hours only: no item before 6.2 has a booked cost.
+# Add or resize a reference when an actual shows the scale has drifted.
+
+[[reference]]
+id = "r01"
+points = 1
+hours = 0.01
+why = "A dependency bump, CI already green"
+
+[[reference]]
+id = "r02"
+points = 1
+hours = 0.02
+why = "A dependency bump in another repo, CI already green"
+
+[[reference]]
+id = "r03"
+points = 1
+hours = 0.03
+why = "Land or close a dependency bump"
+
+[[reference]]
+id = "r04"
+points = 1
+hours = 0.05
+why = "A dependency bump"
+
+[[reference]]
+id = "r05"
+points = 1
+hours = 0.17
+why = "A dependency bump after one CI rerun"
+
+[[reference]]
+id = "r06"
+points = 1
+hours = 0.21
+why = "A dependency bump in another repo after one CI rerun"
+
+[[reference]]
+id = "r07"
+points = 1
+hours = 0.29
+why = "A dependency bump that needs one fix-up to go green"
+
+[[reference]]
+id = "r08"
+points = 1
+hours = 0.67
+why = "Land or close a dependency bump behind slow CI"
+
+[[reference]]
+id = "r09"
+points = 2
+hours = 0.06
+why = "Fix an agent's fetch of a shared checkout"
+
+[[reference]]
+id = "r10"
+points = 2
+hours = 0.30
+why = "Rename two entries in a monitoring config"
+
+[[reference]]
+id = "r11"
+points = 2
+hours = 0.32
+why = "Cut a routine release carrying one bump"
+
+[[reference]]
+id = "r12"
+points = 2
+hours = 2.38
+why = "Let a release workflow tag a new image's releases"
+
+[[reference]]
+id = "r13"
+points = 3
+hours = 0.24
+why = "Tighten a publish filter to deny two internal files"
+
+[[reference]]
+id = "r14"
+points = 3
+hours = 0.30
+why = "Clear two copy-paste lint findings that block commits"
+
+[[reference]]
+id = "r15"
+points = 3
+hours = 0.75
+why = "Make a CLI command clear the right terminal session"
+
+[[reference]]
+id = "r16"
+points = 3
+hours = 1.76
+why = "Make a test harness reap a child it cannot signal"
+
+[[reference]]
+id = "r17"
+points = 5
+hours = 0.37
+why = "Enforce a declared boot gate in an image job"
+
+[[reference]]
+id = "r18"
+points = 5
+hours = 0.50
+why = "Move a web app onto the shared CI, tests and images declared"
+
+[[reference]]
+id = "r19"
+points = 5
+hours = 0.57
+why = "Add an LLM provider with service-account token refresh"
+
+[[reference]]
+id = "r20"
+points = 5
+hours = 0.64
+why = "Make a credential store survive a key rotation"
+
+[[reference]]
+id = "r21"
+points = 5
+hours = 0.76
+why = "Seal a key at rest, with rotation"
+
+[[reference]]
+id = "r22"
+points = 5
+hours = 1.31
+why = "Size parallel test workers from a memory ceiling"
+
+[[reference]]
+id = "r23"
+points = 5
+hours = 1.74
+why = "Bump the right lockfile entry when writing a release"
+
+[[reference]]
+id = "r24"
+points = 5
+hours = 1.87
+why = "Trace and drop a vulnerable media library from an image"
+
+[[reference]]
+id = "r25"
+points = 5
+hours = 2.44
+why = "Rotate leaked credentials and remove them from a repo"
+
+[[reference]]
+id = "r26"
+points = 5
+hours = 2.89
+why = "Fix workflow-trigger security findings in two templates"
+
+[[reference]]
+id = "r27"
+points = 5
+hours = 3.15
+why = "Relock in a sandbox, and refuse risky files, in a release writer"
+
+[[reference]]
+id = "r28"
+points = 5
+hours = 3.17
+why = "Tune a classifier prompt to cut false positives"
+
+[[reference]]
+id = "r29"
+points = 8
+hours = 1.74
+why = "Stand up a self-hosted dependency bot from a shared preset"
+
+[[reference]]
+id = "r30"
+points = 8
+hours = 1.90
+why = "Fix every race in a service's linking and ownership in one PR"
+
+[[reference]]
+id = "r31"
+points = 8
+hours = 2.16
+why = "Build a toolchain's image tools and boot image"
+
+[[reference]]
+id = "r32"
+points = 8
+hours = 3.28
+why = "Move an image pipeline onto a shared release workflow"
+
+[[reference]]
+id = "r33"
+points = 8
+hours = 4.30
+why = "A local release loop: check, build, sign and push any repo"
+
+[[reference]]
+id = "r34"
+points = 8
+hours = 5.30
+why = "Move a coordinator's round server-side, with sweep and CI state"

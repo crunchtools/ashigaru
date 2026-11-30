@@ -29,3 +29,13 @@ classification = "gourmand_bug"
 path = "scripts/inbox.py"
 justification = "publish() finds or edits the inbox issue through the GitHub API; store.retire_identity() disables an identity and revokes its keys in SQLite. They share only statement shape (a lookup, a guard, a loop of updates), not code."
 classification = "gourmand_bug"
+
+[[locations]]
+path = "scripts/release.py"
+justification = "survey() and intake.upsert() share only a chain of guard clauses that each return early; survey reads a repo's CHANGELOG to plan a release, upsert writes a Desk item from a forge delivery, and no statement of one does the other's work."
+classification = "gourmand_bug"
+
+[[locations]]
+path = "src/ashigaru/desk/triage.py"
+justification = "ruling() matches dispatch, store and sweep functions only in the Desk-wide shape of a guarded write: a state check that raises store.Conflict, a lookup, then a patch dict built from the parts. What it checks (triage state, a duplicate, the floor, the approval rule) and the patch it builds are its own; the parts it calls (_premises, _size, _routed, _review) are already factored out."
+classification = "gourmand_bug"

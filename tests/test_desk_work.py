@@ -7,7 +7,7 @@ from http.client import CREATED, FORBIDDEN, NOT_FOUND, OK, UNPROCESSABLE_ENTITY
 from typing import Any
 
 import pytest
-from conftest import Keys, up_seat
+from conftest import Keys, record, up_seat
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import dispatch, intake, store
@@ -53,7 +53,7 @@ def advance(client: TestClient, keys: Keys) -> dict[str, Any]:
 
 
 def create(client: TestClient, keys: Keys, **body: Any) -> dict[str, Any]:
-    made = client.post("/v1/items", headers=keys[JOSUI], json={"task": "t"} | body)
+    made = record(client, {"task": "t"} | body)
     assert made.status_code == CREATED, made.text
     result: dict[str, Any] = made.json()
     return result

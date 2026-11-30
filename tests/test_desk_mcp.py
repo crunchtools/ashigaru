@@ -6,18 +6,27 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from http.client import CONFLICT, CREATED, FORBIDDEN, NOT_FOUND, OK, PRECONDITION_FAILED, UNPROCESSABLE_ENTITY
+from http.client import (
+    CONFLICT,
+    CREATED,
+    FORBIDDEN,
+    GONE,
+    NOT_FOUND,
+    OK,
+    PRECONDITION_FAILED,
+    UNPROCESSABLE_ENTITY,
+)
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 import uvicorn
-from conftest import Keys, RequiredChecks, up_seat
+from conftest import Keys, RequiredChecks, prove, up_seat
 from fastapi.testclient import TestClient
 
+from ashigaru.desk import catalogue, store
 from ashigaru.desk import mcp as mcp_package
-from ashigaru.desk import store
 from ashigaru.desk.api import create_app
 from ashigaru.desk.mcp import codes
 from ashigaru.desk.model import Verdict
@@ -83,7 +92,8 @@ def test_initialize_and_list_tools(client: TestClient, urls: dict[str, str]) -> 
         "desk_usage", "desk_agents", "desk_status", "desk_changes", "desk_work", "desk_queue", "desk_sweep",
         "desk_outcomes",
         "desk_list", "desk_get", "desk_create", "desk_update", "desk_mark", "desk_report", "desk_assign",
-        "desk_auto", "desk_manual", "desk_wait", "desk_wrap", "desk_claim", "desk_file",
+        "desk_auto", "desk_manual", "desk_wait", "desk_wrap", "desk_claim", "desk_file", "desk_split",
+        "desk_release", "desk_triage", "desk_catalogue", "desk_pushes",
     }  # fmt: skip
     for tool in listed.json()["result"]["tools"]:
         assert not {"who", "identity", "caller"} & set(tool["inputSchema"].get("properties", {}))
@@ -155,7 +165,7 @@ CASES: list[tuple[str, dict[str, Any], str, str, dict[str, Any] | None, set[str]
     ("desk_update", {"fields": {"seat": OTHER}}, "PATCH", "/v1/items/{id}", {"seat": OTHER}, ADMIN),
     ("desk_report", {"fields": {"verb": "DONE", "text": "ok"}}, "POST", "/v1/items/{id}/report",
      {"verb": "DONE", "text": "ok"}, OWNER_OR_ADMIN),
-    ("desk_file", {"task": "child"}, "POST", "/v1/items/{id}/file", {"task": "child"}, OWNER_OR_ADMIN),
+    ("desk_file", {"task": "child"}, "POST", "/v1/items/{id}/file", {"task": "child"}, set()),
     ("desk_auto", {}, "PATCH", "/v1/items/{id}", {"mode": "auto"}, ADMIN),
     ("desk_manual", {}, "PATCH", "/v1/items/{id}", {"mode": "manual"}, ADMIN),
     ("desk_wrap", {"fields": {"stage": "wrapping"}}, "POST", "/v1/items/{id}/wrap", {"stage": "wrapping"},
@@ -175,6 +185,7 @@ def arrange(conn: sqlite3.Connection, tool: str, item_id: str) -> None:
         store.insert_item(conn, {"id": item_id, "task": "t", "lane": "exedore-max", "state": "queued"}, JOSUI)
     else:
         store.insert_item(conn, {"id": item_id, "task": "t", "seat": SEAT, "state": "working"}, JOSUI)
+        prove(conn, item_id)
     for seat in (SEAT, OTHER):
         up_seat(conn, seat, lane="exedore-max")
         with store.transaction(conn):
@@ -204,15 +215,65 @@ def test_mcp_authority_matches_rest(
             assert result["structuredContent"][field] == rest.json()[field]
 
 
-def test_desk_create_is_admin_only_and_names_a_taken_subject_key(
-    client: TestClient, urls: dict[str, str]
+def test_desk_create_is_retired_and_admin_only(
+    client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
 ) -> None:
     fields = {"task": "t", "subject_key": "RT#7", "filed_by": SEAT}
-    created = call(client, urls[JOSUI], "desk_create", {"fields": fields})["structuredContent"]
-    assert (created["state"], created["seat"], created["filed_by"]) == ("queued", None, SEAT)
-    again = call(client, urls[JOSUI], "desk_create", {"fields": fields})
-    assert mcp_status(again) == CONFLICT and created["id"] in again["content"][0]["text"]
+    refused = call(client, urls[JOSUI], "desk_create", {"fields": fields})
+    assert mcp_status(refused) == GONE and "intake" in refused["content"][0]["text"]
     assert mcp_status(call(client, urls[SEAT], "desk_create", {"fields": {"task": "t"}})) == FORBIDDEN
+    assert conn.execute("SELECT count(*) FROM items").fetchone()[0] == 0
+
+
+def test_desk_split_and_desk_release_are_the_routes(
+    client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
+) -> None:
+    store.insert_item(conn, {"id": "a1", "task": "t", "repo": "crunchtools/x", "state": "queued"}, JOSUI)
+    assert mcp_status(call(client, urls[SEAT], "desk_split", {"item_id": "a1", "child": ["c"]})) == FORBIDDEN
+    uneven = call(client, urls[JOSUI], "desk_split", {"item_id": "a1", "child": ["c", "d"], "size": [3]})
+    assert mcp_status(uneven) == UNPROCESSABLE_ENTITY
+    made = call(client, urls[JOSUI], "desk_split", {"item_id": "a1", "child": ["c"], "size": [3]})
+    (child,) = made["structuredContent"]["children"]
+    assert (made["structuredContent"]["outcome"]["kind"], child["size"], child["parent"]) == (
+        "outcome",
+        3,
+        "a1",
+    )
+    take = {"repo": "crunchtools/x", "version": "1.0.0", "item_id": "a1"}
+    assert mcp_status(call(client, urls[JOSUI], "desk_release", take)) == CONFLICT, "its child is open"
+    store.update_item(conn, child["id"], {"state": "done"}, JOSUI)
+    assert mcp_status(call(client, urls[SEAT], "desk_release", take)) == FORBIDDEN
+    assert mcp_status(call(client, urls[JOSUI], "desk_release", take)) == OK
+    listed = call(client, urls[SEAT], "desk_release")
+    assert [lease["version"] for lease in listed["structuredContent"]["result"]] == ["1.0.0"]
+    end = {"repo": "crunchtools/x", "end": True}
+    assert mcp_status(call(client, urls[JOSUI], "desk_release", end)) == OK
+    assert mcp_status(call(client, urls[JOSUI], "desk_release", end)) == NOT_FOUND
+
+
+def test_desk_triage_catalogue_and_pushes_are_the_routes(
+    client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
+) -> None:
+    for item in ("a1", "a2"):
+        store.insert_item(conn, {"id": item, "task": "t", "repo": "crunchtools/x", "state": "triage"}, JOSUI)
+    waiting = call(client, urls[JOSUI], "desk_triage")["structuredContent"]["result"]
+    assert [row["id"] for row in waiting] == ["a1", "a2"]
+    verdict = {"size": 3, "task": "Fix the thing", "lane": "exedore-max"}
+    assert (
+        mcp_status(call(client, urls[SEAT], "desk_triage", {"item_id": "a1", "fields": verdict})) == FORBIDDEN
+    )
+    assert mcp_status(call(client, urls[JOSUI], "desk_triage", {"item_id": "a1"})) == UNPROCESSABLE_ENTITY
+    queued = call(client, urls[JOSUI], "desk_triage", {"item_id": "a1", "fields": verdict})[
+        "structuredContent"
+    ]["result"]
+    assert (queued["state"], queued["size"], queued["task"]) == ("queued", 3, "Fix the thing")
+    too_big = call(client, urls[JOSUI], "desk_triage", {"item_id": "a2", "fields": {**verdict, "size": 13}})
+    assert mcp_status(too_big) == CONFLICT
+    read = call(client, urls[SEAT], "desk_catalogue")["structuredContent"]
+    assert [ref["id"] for ref in read["references"]] == [ref.id for ref in catalogue.references()]
+    assert read["envelopes"]
+    assert call(client, urls[SEAT], "desk_pushes", {"item_id": "a1"})["structuredContent"]["result"] == []
+    assert mcp_status(call(client, urls[SEAT], "desk_pushes", {"item_id": "a9"})) == NOT_FOUND
 
 
 def test_desk_mark_reads_for_all_and_sets_for_an_admin(
@@ -384,28 +445,16 @@ def test_desk_get_by_subject_key_and_ref(
     assert mcp_status(call(client, urls[SEAT], "desk_get", both)) == UNPROCESSABLE_ENTITY
 
 
-def test_desk_assign_with_a_task_records_and_assigns_in_one_transaction(
+def test_desk_assign_with_a_task_is_retired_and_records_nothing(
     client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
 ) -> None:
     up_seat(conn, SEAT, lane="exedore-max")
     arguments = {"record": {"task": "do it", "done_when": "merged", "subject_key": "RT#9"}, "seat": SEAT}
     assert mcp_status(call(client, urls[SEAT], "desk_assign", arguments)) == FORBIDDEN
-    item = call(client, urls[JOSUI], "desk_assign", arguments)["structuredContent"]
-    assert (item["task"], item["done_when"], item["subject_key"]) == ("do it", "merged", "RT#9")
-    assert item["seat"] == SEAT and store.get_item(conn, item["id"]) is not None
-    assert mcp_status(call(client, urls[JOSUI], "desk_assign", {"seat": SEAT})) == UNPROCESSABLE_ENTITY
-    assert mcp_status(call(client, urls[JOSUI], "desk_assign", {"seat": SEAT})) == UNPROCESSABLE_ENTITY
-
-
-def test_desk_assign_with_a_task_refuses_a_version_and_records_nothing_when_refused(
-    client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
-) -> None:
-    up_seat(conn, SEAT, lane="exedore-max")
-    record = {"task": "do it", "subject_key": "RT#9"}
-    versioned = {"record": record, "seat": SEAT, "if_version": 1}
+    assert mcp_status(call(client, urls[JOSUI], "desk_assign", arguments)) == GONE
+    versioned = {**arguments, "if_version": 1}
     assert mcp_status(call(client, urls[JOSUI], "desk_assign", versioned)) == UNPROCESSABLE_ENTITY
-    unknown = {"record": record, "seat": "Exedore 9 - Max"}
-    assert mcp_status(call(client, urls[JOSUI], "desk_assign", unknown)) == CONFLICT
+    assert mcp_status(call(client, urls[JOSUI], "desk_assign", {"seat": SEAT})) == UNPROCESSABLE_ENTITY
     assert conn.execute("SELECT count(*) FROM items").fetchone()[0] == 0
 
 
