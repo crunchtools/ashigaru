@@ -142,6 +142,32 @@ The tools are the shared command set: each `ashigaru` command but `mcp` and
 function with the code's identity, so authority is the API's: a refusal comes
 back as a tool error carrying the same status and detail.
 
+## Web UI
+
+`/ui` is a read-only page set for Scott's browser, his phone included (`src/ashigaru/desk/ui/`):
+Jinja2 templates and one CSS file, no build step and no framework. Only the WireGuard-only vhost,
+`ashigaru.gloval.crunchtools.com` (it admits 10.44.0.0/24 and proxies nothing but `/ui`), serves it:
+the vhost sets `X-Ashigaru-Front` to a secret the Desk holds, `ASHIGARU_UI_FRONT_SECRET`, compared in
+constant time. Without the setting, or with the header missing or wrong, every `/ui` path, the CSS and
+JS included, answers the same 404 as a path that does not exist, so the public vhost never shows the
+pages. The secret opens nothing under `/v1`, `/mcp` or `/webhook/`, and an API key opens nothing here.
+
+| Route | |
+|---|---|
+| `GET /ui` | the Board: NEEDS YOU, then the pipeline as six stations (Intake, Triage, Queued, Working, Review, Shipped today), each card with its seat, a pill and a burn meter (full at twice its size's envelope, the tick at the envelope); shipped work carries the seal |
+| `GET /ui/items/{id}` | one item: its phase, burn against its envelope, facts (seat, blocker, PR and its state, source, done-when, NEXT, result) and its last 60 events; 404 for none |
+| `GET /ui/seats` | every seat by host: status, its work, context use, last check-in and session cost |
+| `GET /ui/fragment/{page}` | the live part of `board`, `seats` or `item` (`?id=`) alone, which the page's script swaps in every 15 s; `X-Desk-Updated` says when its data was read |
+| `GET /ui/static/{file}` | `desk.css` and `desk.js`, behind the same front |
+
+Scott's own work stays off the page: a seat he holds, and an item it holds, that is manual or that
+sits in the Vertex lane, shows as "Your session" (or "Your item") with its id, state and meter,
+never its task, prompt, question, done-when, blocker, PR or the text in its history. No route
+writes: actions are phase 2 (#300).
+
+The secret is the vhost's to set and the Desk's to check: a client that sends the header itself
+still needs the secret. Write actions (phase 2) get their own sign-in.
+
 ## Scott's hold
 
 The Desk infers it from a seat's own reports, so no seat can claim or drop one.
