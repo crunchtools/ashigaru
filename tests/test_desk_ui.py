@@ -226,7 +226,7 @@ def test_manual_sessions_are_not_reminders_on_the_board(ui: TestClient, seeded: 
     assert "Manual session" in body(ui, "/ui/seats")
 
 
-# Phase 2: Scott's unblock buttons
+# Scott's unblock buttons, behind his sign-in
 
 ORIGIN = {"Origin": "https://desk.test"}
 SEAT = "Exedore 2 - Max"
@@ -465,7 +465,9 @@ def test_an_action_without_a_session_is_403_and_changes_nothing(
 
 
 @pytest.mark.parametrize("verb", VERBS)
-@pytest.mark.parametrize("origin", [None, "https://evil.test", "http://desk.test.evil.test"])
+@pytest.mark.parametrize(
+    "origin", [None, "https://evil.test", "http://desk.test.evil.test", "http://desk.test", "null"]
+)
 def test_an_action_from_another_origin_is_403(
     signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str], verb: str, origin: str | None
 ) -> None:
@@ -534,6 +536,52 @@ def test_a_revoked_key_ends_its_session(
     assert found.status_code == HTTPStatus.FORBIDDEN
     assert row(conn, desk["blocked"]) == before
     assert "Sign in to act" in body(signed, "/ui")
+
+
+def test_an_expired_session_or_a_disabled_identity_cannot_act(
+    signed: TestClient, keys: Keys, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    before = row(conn, desk["blocked"])
+    conn.execute("UPDATE ui_sessions SET expires_at = '2000-01-01T00:00:00Z'")
+    assert post(signed, conn, desk["blocked"], "wontdo").status_code == HTTPStatus.FORBIDDEN
+    conn.execute("UPDATE ui_sessions SET expires_at = '2999-01-01T00:00:00Z'")
+    with store.transaction(conn):
+        store.retire_identity(conn, "Scott")
+    assert post(signed, conn, desk["blocked"], "wontdo").status_code == HTTPStatus.FORBIDDEN
+    assert row(conn, desk["blocked"]) == before
+
+
+def test_approving_a_held_pr_ties_the_approval_to_the_head_it_was_held_at(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    held = put(
+        conn,
+        task="Triage o/r#6 (from github; read it at the ref)",
+        state="triage",
+        mode="manual",
+        subject_key="o/r#6",
+        extra={"trusted": False, "title": "Bump a pin", "held_head": "abc123"},
+    )
+    lands(
+        signed,
+        post(signed, conn, held, "approve", lane="dolza-max"),
+        "Approved for Dolza Max. Prime sizes it at triage.",
+    )
+    extra = row(conn, held)["extra"]
+    assert (extra["approved_head"], extra["approved_by"], extra["approved_lane"]) == (
+        "abc123",
+        "Scott",
+        "dolza-max",
+    )
+
+
+def test_a_form_over_the_limit_is_413_and_changes_nothing(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    before = row(conn, desk["blocked"])
+    found = post(signed, conn, desk["blocked"], "ask", note="x" * 20_000)
+    assert found.status_code == HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+    assert row(conn, desk["blocked"]) == before
 
 
 def test_a_stale_version_is_409_with_a_reload_and_changes_nothing(

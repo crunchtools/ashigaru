@@ -96,6 +96,29 @@ item = "GitHub.subject"
 justification = "matched against dispatch.assign_in, relock, hooks and render on statement shape alone (a read, guards, one write and a return); an issue fetch shares no logic with any of them"
 classification = "gourmand_bug"
 
+# The web UI's routes are FastAPI's seam: each binds a path, its dependencies (the front header, the
+# sign-in) and its query to the one renderer, `page`. Inlining them would make one route serve three paths.
+[[exceptions]]
+check = "over_abstraction"
+path = "src/ashigaru/desk/ui/__init__.py"
+pattern = "board_page|seats_page|item_page|viewer"
+justification = "FastAPI route handlers and a dependency: each binds a path, the front check and the sign-in to the shared renderer, so they are thin by design"
+classification = "by_design"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/ui/__init__.py"
+item = "_need"
+justification = "matched against _event, github.required_checks and intake.upsert on statement shape alone (lookups, guards, a dict built and returned); a NEEDS YOU row shares no logic with any of them"
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/ui/actions.py"
+item = "_return"
+justification = "matched against scripts/publish.rebuild on statement shape alone (reads, one guard, a dict and one call); sending an item back to triage shares no logic with a publish"
+classification = "gourmand_bug"
+
 # [tool.sdlc.ci.py315] runs in sdlc's nested container, where the repo is
 # mounted read-only at /repo and /tmp is the one writable tmpfs: the venv has
 # to live there. It is a path inside that container, not on any host.

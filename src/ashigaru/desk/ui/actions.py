@@ -121,7 +121,11 @@ def _approve(
     fields: dict[str, str],
     checked: api.Guard,
 ) -> str:
-    lane = _lane(fields)
+    if fields.get("lane") not in LANES:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "Pick a lane: Exedore, Dolza Max or Vertex."
+        )
+    lane = Lane(fields["lane"])
     if intake.held(row):
         api._patch_item(conn, row["id"], intake.approve(row, lane, who.name), who, checked)
     else:
@@ -236,7 +240,7 @@ def act(who: Signed, conn: Conn, fields: Fields, item_id: str, verb: str) -> Res
     if doing is None or row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     back = "item" if fields.get("back") == "item" else "board"
-    there = f"/ui/items/{item_id}" if back == "item" else "/ui"
+    there = f"/ui/items/{row['id']}" if back == "item" else "/ui"
     try:
         said = doing(conn, who, row, fields, api.Guard(version=_version(fields)))
     except HTTPException as error:
@@ -248,7 +252,7 @@ def act(who: Signed, conn: Conn, fields: Fields, item_id: str, verb: str) -> Res
             "code": status.HTTP_409_CONFLICT if stale else error.status_code,
         }
         return page(conn, back, who, item_id, line)
-    return RedirectResponse(f"{there}?said={said}&on={item_id}", status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(f"{there}?said={said}&on={row['id']}", status.HTTP_303_SEE_OTHER)
 
 
 def _version(fields: dict[str, str]) -> int:
@@ -258,15 +262,6 @@ def _version(fields: dict[str, str]) -> int:
             status.HTTP_422_UNPROCESSABLE_ENTITY, "The form names no version: reload the page."
         )
     return int(value)
-
-
-def _lane(fields: dict[str, str]) -> Lane:
-    value = fields.get("lane", "")
-    if value not in LANES:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "Pick a lane: Exedore, Dolza Max or Vertex."
-        )
-    return Lane(value)
 
 
 def _note(fields: dict[str, str]) -> str:

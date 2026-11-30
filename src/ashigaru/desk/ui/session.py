@@ -44,12 +44,8 @@ def holder(conn: sqlite3.Connection, request: Request) -> auth.Caller | None:
     expired session, or one whose key or identity has since lost the right to sign in."""
     token = request.cookies.get(COOKIE)
     row = store.ui_session_owner(conn, auth.digest(token)) if token else None
-    found = _caller(row) if row else None
+    found = auth.Caller(name=row["name"], role=Role(row["role"]), key_id=row["key_id"]) if row else None
     return found if may_sign_in(found) else None
-
-
-def _caller(row: sqlite3.Row) -> auth.Caller:
-    return auth.Caller(name=row["name"], role=Role(row["role"]), key_id=row["key_id"])
 
 
 def close_session(conn: sqlite3.Connection, request: Request) -> None:
@@ -60,9 +56,11 @@ def close_session(conn: sqlite3.Connection, request: Request) -> None:
 
 
 def same_origin(request: Request) -> bool:
-    """The request's Origin names the host it was sent to: the form came from the Desk's own page."""
-    origin, host = request.headers.get("origin", ""), request.headers.get("host", "")
-    return bool(host) and urlsplit(origin).netloc == host
+    """The request's Origin is https and names the host it was sent to: the form came from the Desk's
+    own page. The Desk is served over TLS only, so a page on the same name over http is another
+    origin."""
+    origin, host = urlsplit(request.headers.get("origin", "")), request.headers.get("host", "")
+    return bool(host) and origin.scheme == "https" and origin.netloc == host
 
 
 def set_cookie(response: Response, token: str) -> None:
