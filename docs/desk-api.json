@@ -996,7 +996,7 @@
       },
       "FileChild": {
         "additionalProperties": false,
-        "description": "desk_file: one child per assignment, recorded as proposed.",
+        "description": "desk_file's body, read only so a client sees the 410 (`retired`), not a validation error: a child\ncomes from a split.",
         "properties": {
           "done_when": {
             "anyOf": [
@@ -1436,6 +1436,18 @@
             ],
             "description": "Points, set at triage (XS=1, S=2-3, M=5, L=8, XL=13+).",
             "title": "Size"
+          },
+          "source_closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When its subject closed at the source while a child was open: it stays open, under NEEDS YOU (`closed-upstream`), and closes when its children do.",
+            "title": "Source Closed At"
           },
           "state": {
             "$ref": "#/components/schemas/State"
@@ -2430,7 +2442,7 @@
         "type": "string"
       },
       "NeedsYou": {
-        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nversion a repo's CHANGELOG heads that has had no tag for an hour (`untagged`: merged, not released).",
+        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nversion a repo's CHANGELOG heads that has had no tag for an hour (`untagged`: merged, not released),\nor a parent whose subject closed at the source while a child is open (`closed-upstream`: finish or\nclose its children).",
         "properties": {
           "check_after": {
             "anyOf": [
@@ -2568,7 +2580,8 @@
               "stale",
               "silent",
               "unlinked",
-              "untagged"
+              "untagged",
+              "closed-upstream"
             ],
             "title": "Why",
             "type": "string"
@@ -2716,7 +2729,7 @@
                 "type": "null"
               }
             ],
-            "description": "What a 409, 410 or 412 is, for a client that acts on it: stale-session (the seat session has ended), busy or held (the seat holds an item, or Scott does), unseen (never reported), no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), not-ready (a wrap before CC-DONE or mid-turn), unproven (a seat's DONE with no passing push for its PR's head), not-holder (a push for an item the seat does not hold), unready (an assign or claim of an item still in triage or proposed), unsized (an item leaving triage with no size), retired (410: a route the Desk no longer serves), version (412: the item moved since If-Match).",
+            "description": "What a 409, 410 or 412 is, for a client that acts on it: stale-session (the seat session has ended), busy or held (the seat holds an item, or Scott does), unseen (never reported), no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), not-ready (a wrap before CC-DONE or mid-turn), unproven (a seat's DONE with no passing push for its PR's head), not-holder (a push for an item the seat does not hold), unready (an assign or claim, or a release, of an item still in triage or proposed), unsized (an item leaving triage with no size), retired (410: a route the Desk no longer serves), children-open (a close, or a release, of an item with an open child), unreleased (a close as done of an item that owes a repo a merged release), unsplittable (a split of an item closed, held by a seat, a child itself, or being released), release-in-flight (a second release lease for a repo, or a close of an item with one in flight), closed (a release of a parent closed with its children), version (412: the item moved since If-Match).",
             "title": "Code"
           },
           "detail": {
@@ -3162,6 +3175,18 @@
             "description": "Points, set at triage (XS=1, S=2-3, M=5, L=8, XL=13+).",
             "title": "Size"
           },
+          "source_closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When its subject closed at the source while a child was open: it stays open, under NEEDS YOU (`closed-upstream`), and closes when its children do.",
+            "title": "Source Closed At"
+          },
           "state": {
             "$ref": "#/components/schemas/State"
           },
@@ -3230,6 +3255,144 @@
           "updated_at"
         ],
         "title": "QueuedItem",
+        "type": "object"
+      },
+      "Release": {
+        "description": "A release lease: one in flight per repo, from its start until its PR merges or closes, or an\nadmin ends it.",
+        "properties": {
+          "children": {
+            "description": "The children it ships: the parent's done children in its repo.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null while it is in flight.",
+            "title": "Ended At"
+          },
+          "ended_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended By"
+          },
+          "ended_why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "merged, closed, or the admin's word for it.",
+            "title": "Ended Why"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "includes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`Includes: aX, aY`, the plain text the dispatcher passes into the release PR's body; null for a release that ships no child.",
+            "readOnly": true,
+            "title": "Includes"
+          },
+          "item": {
+            "title": "Item",
+            "type": "string"
+          },
+          "pr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The release PR whose merge or close ended it.",
+            "title": "Pr"
+          },
+          "repo": {
+            "title": "Repo",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "started_by": {
+            "title": "Started By",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "version",
+          "item",
+          "started_at",
+          "started_by",
+          "includes"
+        ],
+        "title": "Release",
+        "type": "object"
+      },
+      "ReleaseStart": {
+        "additionalProperties": false,
+        "description": "POST /v1/releases: take the repo's release lease for the version, carrying the item's id.",
+        "properties": {
+          "item": {
+            "description": "The triaged parent it ships, whose id the release PR's title carries.",
+            "title": "Item",
+            "type": "string"
+          },
+          "repo": {
+            "description": "owner/name.",
+            "pattern": "^[^/\\s]+/[^/\\s]+$",
+            "title": "Repo",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version it releases, e.g. 1.2.3.",
+            "pattern": "^v?\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "version",
+          "item"
+        ],
+        "title": "ReleaseStart",
         "type": "object"
       },
       "Report": {
@@ -3886,6 +4049,77 @@
           "monthly_limit_usd"
         ],
         "title": "Spend",
+        "type": "object"
+      },
+      "Split": {
+        "description": "What a split made: the item, now an outcome, and its new children.",
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Item"
+          }
+        },
+        "required": [
+          "outcome",
+          "children"
+        ],
+        "title": "Split",
+        "type": "object"
+      },
+      "SplitChild": {
+        "additionalProperties": false,
+        "description": "One child a split mints.",
+        "properties": {
+          "size": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Points, when triage sized it already.",
+            "title": "Size"
+          },
+          "task": {
+            "description": "The child's one-line objective.",
+            "minLength": 1,
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "title": "SplitChild",
+        "type": "object"
+      },
+      "SplitRequest": {
+        "additionalProperties": false,
+        "description": "POST /v1/items/{id}/split: the children to mint under the item, in order.",
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/SplitChild"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Children",
+            "type": "array"
+          }
+        },
+        "required": [
+          "children"
+        ],
+        "title": "SplitRequest",
         "type": "object"
       },
       "State": {
@@ -4972,7 +5206,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {
@@ -5060,7 +5294,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {
@@ -5473,7 +5707,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {
@@ -6094,7 +6328,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -6256,7 +6490,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -6408,7 +6642,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -6541,7 +6775,7 @@
     },
     "/v1/items/{item_id}/file": {
       "post": {
-        "description": "Josui Prime only (admin): record a child of this story as proposed, under the story's outcome.\nOne per assignment (409 on the second); abandoned after 14 days unless Josui promotes it. A seat\nfiles nothing: what it finds goes to Prime with its report.",
+        "description": "Retired: always 410 (`code` retired), recording nothing, so a work tree has one way to grow, the\nsplit (`ashigaru file`, `desk_file`). The body is still read as before, so a client sees the refusal,\nnot a validation error. A seat files nothing: what it finds goes to Prime with its report.",
         "operationId": "file_v1_items__item_id__file_post",
         "parameters": [
           {
@@ -6649,7 +6883,7 @@
             },
             "description": "The caller's role, or its seat, may not do this."
           },
-          "404": {
+          "410": {
             "content": {
               "application/json": {
                 "schema": {
@@ -6657,27 +6891,7 @@
                 }
               }
             },
-            "description": "No such item, seat, identity or key."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The item moved since the version named in If-Match (`code` version): read it again."
+            "description": "A route the Desk no longer serves (`code` retired); the detail says what replaced it."
           },
           "422": {
             "content": {
@@ -7123,7 +7337,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -7152,6 +7366,168 @@
           }
         ],
         "summary": "Report",
+        "tags": [
+          "items"
+        ]
+      }
+    },
+    "/v1/items/{item_id}/split": {
+      "post": {
+        "description": "Admin, triage's split of a big item, in one transaction: the item becomes an outcome (kind\noutcome, working), keeping its id and subject, and each child is minted under it, a story in\n`triage` with its own id, its task and size, in the item's repo and lane. 409 `unsplittable` for an\nitem closed, held by a seat, a child itself (a tree is one level deep), or being released. The\nparent closes only once every child has, and then closes on its own. Takes `If-Match`.",
+        "operationId": "split_v1_items__item_id__split_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The item's `version` the write was decided on.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The item's `version` the write was decided on.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "The seat session's epoch, from a 5.0 seat.",
+            "in": "header",
+            "name": "X-Ashigaru-Epoch",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The seat session's epoch, from a 5.0 seat.",
+              "title": "X-Ashigaru-Epoch"
+            }
+          },
+          {
+            "description": "The seat's Claude Code session id, from its hooks and its CLI.",
+            "in": "header",
+            "name": "X-Ashigaru-Session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The seat's Claude Code session id, from its hooks and its CLI.",
+              "title": "X-Ashigaru-Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Split"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing, unknown or revoked API key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's role, or its seat, may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such item, seat, identity or key."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The item moved since the version named in If-Match (`code` version): read it again."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Split",
         "tags": [
           "items"
         ]
@@ -7285,7 +7661,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -7584,6 +7960,232 @@
         "summary": "Queue",
         "tags": [
           "views"
+        ]
+      }
+    },
+    "/v1/releases": {
+      "get": {
+        "description": "`ashigaru release`: the release leases in flight, one per repo at most, newest first; `all` adds\nthe ended ones, the newest 200 in all.",
+        "operationId": "list_releases_v1_releases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "All",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Release"
+                  },
+                  "title": "Response List Releases V1 Releases Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing, unknown or revoked API key."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Releases",
+        "tags": [
+          "releases"
+        ]
+      },
+      "post": {
+        "description": "Admin: take the repo's release lease for the version, carrying the item (the triaged parent it\nships, whose `(aN)` the release PR's title carries). 409 `release-in-flight` while the repo has\none, naming it; 409 `children-open` while the item has an open child. The lease ends when that PR\nmerges or closes, or with DELETE. The workflow_dispatch stays outside the Desk for now\n(releases.Dispatch is where it goes).",
+        "operationId": "start_release_v1_releases_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Release"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing, unknown or revoked API key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's role, or its seat, may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such item, seat, identity or key."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Release",
+        "tags": [
+          "releases"
+        ]
+      }
+    },
+    "/v1/releases/{repo}": {
+      "delete": {
+        "description": "Admin, `ashigaru release --end`: end the repo's lease in flight by hand (`ended_why` ended); 404\nwhen it has none.",
+        "operationId": "end_release_v1_releases__repo__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "title": "Repo",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Release"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing, unknown or revoked API key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's role, or its seat, may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such item, seat, identity or key."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "End Release",
+        "tags": [
+          "releases"
         ]
       }
     },
@@ -7906,7 +8508,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a second child in one assignment, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {

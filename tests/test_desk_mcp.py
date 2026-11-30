@@ -92,7 +92,8 @@ def test_initialize_and_list_tools(client: TestClient, urls: dict[str, str]) -> 
         "desk_usage", "desk_agents", "desk_status", "desk_changes", "desk_work", "desk_queue", "desk_sweep",
         "desk_outcomes",
         "desk_list", "desk_get", "desk_create", "desk_update", "desk_mark", "desk_report", "desk_assign",
-        "desk_auto", "desk_manual", "desk_wait", "desk_wrap", "desk_claim", "desk_file",
+        "desk_auto", "desk_manual", "desk_wait", "desk_wrap", "desk_claim", "desk_file", "desk_split",
+        "desk_release",
     }  # fmt: skip
     for tool in listed.json()["result"]["tools"]:
         assert not {"who", "identity", "caller"} & set(tool["inputSchema"].get("properties", {}))
@@ -164,7 +165,7 @@ CASES: list[tuple[str, dict[str, Any], str, str, dict[str, Any] | None, set[str]
     ("desk_update", {"fields": {"seat": OTHER}}, "PATCH", "/v1/items/{id}", {"seat": OTHER}, ADMIN),
     ("desk_report", {"fields": {"verb": "DONE", "text": "ok"}}, "POST", "/v1/items/{id}/report",
      {"verb": "DONE", "text": "ok"}, OWNER_OR_ADMIN),
-    ("desk_file", {"task": "child"}, "POST", "/v1/items/{id}/file", {"task": "child"}, ADMIN),
+    ("desk_file", {"task": "child"}, "POST", "/v1/items/{id}/file", {"task": "child"}, set()),
     ("desk_auto", {}, "PATCH", "/v1/items/{id}", {"mode": "auto"}, ADMIN),
     ("desk_manual", {}, "PATCH", "/v1/items/{id}", {"mode": "manual"}, ADMIN),
     ("desk_wrap", {"fields": {"stage": "wrapping"}}, "POST", "/v1/items/{id}/wrap", {"stage": "wrapping"},
@@ -222,6 +223,32 @@ def test_desk_create_is_retired_and_admin_only(
     assert mcp_status(refused) == GONE and "intake" in refused["content"][0]["text"]
     assert mcp_status(call(client, urls[SEAT], "desk_create", {"fields": {"task": "t"}})) == FORBIDDEN
     assert conn.execute("SELECT count(*) FROM items").fetchone()[0] == 0
+
+
+def test_desk_split_and_desk_release_are_the_routes(
+    client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
+) -> None:
+    store.insert_item(conn, {"id": "a1", "task": "t", "repo": "crunchtools/x", "state": "queued"}, JOSUI)
+    assert mcp_status(call(client, urls[SEAT], "desk_split", {"item_id": "a1", "child": ["c"]})) == FORBIDDEN
+    uneven = call(client, urls[JOSUI], "desk_split", {"item_id": "a1", "child": ["c", "d"], "size": [3]})
+    assert mcp_status(uneven) == UNPROCESSABLE_ENTITY
+    made = call(client, urls[JOSUI], "desk_split", {"item_id": "a1", "child": ["c"], "size": [3]})
+    (child,) = made["structuredContent"]["children"]
+    assert (made["structuredContent"]["outcome"]["kind"], child["size"], child["parent"]) == (
+        "outcome",
+        3,
+        "a1",
+    )
+    take = {"repo": "crunchtools/x", "version": "1.0.0", "item_id": "a1"}
+    assert mcp_status(call(client, urls[JOSUI], "desk_release", take)) == CONFLICT, "its child is open"
+    store.update_item(conn, child["id"], {"state": "done"}, JOSUI)
+    assert mcp_status(call(client, urls[SEAT], "desk_release", take)) == FORBIDDEN
+    assert mcp_status(call(client, urls[JOSUI], "desk_release", take)) == OK
+    listed = call(client, urls[SEAT], "desk_release")
+    assert [lease["version"] for lease in listed["structuredContent"]["result"]] == ["1.0.0"]
+    end = {"repo": "crunchtools/x", "end": True}
+    assert mcp_status(call(client, urls[JOSUI], "desk_release", end)) == OK
+    assert mcp_status(call(client, urls[JOSUI], "desk_release", end)) == NOT_FOUND
 
 
 def test_desk_mark_reads_for_all_and_sets_for_an_admin(

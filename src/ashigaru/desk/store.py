@@ -1,7 +1,7 @@
 """SQLite storage for the Desk: the schema, its migrations, and every read and write.
 
-One connection per request. Writes that read-then-write (new ids, the one-child
-rule) run under BEGIN IMMEDIATE so two callers cannot interleave. Every change
+One connection per request. Writes that read-then-write (new ids, a parent's
+open children) run under BEGIN IMMEDIATE so two callers cannot interleave. Every change
 to an item also lands in `events`, so the ledger's history survives the import
 and the API keeps adding to it.
 """
@@ -15,8 +15,6 @@ from pathlib import Path
 from typing import Any
 
 from .model import CLOSED, State, Wrap
-
-PROPOSED_TTL = timedelta(days=14)
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -357,6 +355,27 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX push_evidence_item ON push_evidence(item_id, sha);
     """,
+    # Still 6.2.0, a step of its own because the hot-patched Desk already applied the one above; additive
+    # only, so that Desk still runs on it. When a parent's subject closed at the source while a child was
+    # open (it stays open), and the release leases: one in flight per repo, until its PR merges or closes,
+    # each with the children it ships.
+    """
+    ALTER TABLE items ADD COLUMN source_closed_at TEXT;
+    CREATE TABLE releases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo TEXT NOT NULL,
+        version TEXT NOT NULL,
+        item TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        started_by TEXT NOT NULL,
+        ended_at TEXT,
+        ended_by TEXT,
+        ended_why TEXT,
+        pr TEXT,
+        children TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE UNIQUE INDEX releases_in_flight ON releases(repo) WHERE ended_at IS NULL;
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {
@@ -366,6 +385,7 @@ ITEM_DEFAULTS: dict[str, Any] = {
     "verified_by": None, "priority": 0, "wrap": None, "filed_by": None, "filed_under": None,
     "assigned_at": None, "queued_at": None, "closed_at": None, "cleared_at": None, "expires_at": None,
     "extra": {}, "pr": None, "landed_at": None, "epoch": None, "size": None, "cost_usd": None,
+    "source_closed_at": None,
 }  # fmt: skip
 """Every column but the four insert_item always sets: id, state, created_at, updated_at."""
 
@@ -374,12 +394,13 @@ INSERT_ITEM = """
         id, kind, parent, subject_key, task, done_when, ref, repo, lane, seat, mode, state, after,
         check_after, result, next, learned, note, blocked_reason, memorized, verified_by, priority, wrap,
         filed_by, filed_under, created_at, updated_at, assigned_at, queued_at, closed_at, cleared_at,
-        expires_at, extra, pr, landed_at, epoch, size, cost_usd
+        expires_at, extra, pr, landed_at, epoch, size, cost_usd, source_closed_at
     ) VALUES (
         :id, :kind, :parent, :subject_key, :task, :done_when, :ref, :repo, :lane, :seat, :mode, :state,
         :after, :check_after, :result, :next, :learned, :note, :blocked_reason, :memorized, :verified_by,
         :priority, :wrap, :filed_by, :filed_under, :created_at, :updated_at, :assigned_at, :queued_at,
-        :closed_at, :cleared_at, :expires_at, :extra, :pr, :landed_at, :epoch, :size, :cost_usd
+        :closed_at, :cleared_at, :expires_at, :extra, :pr, :landed_at, :epoch, :size, :cost_usd,
+        :source_closed_at
     )
 """
 
@@ -393,7 +414,7 @@ UPDATE_ITEM = """
         created_at = :created_at, updated_at = :updated_at, assigned_at = :assigned_at,
         queued_at = :queued_at, closed_at = :closed_at, cleared_at = :cleared_at,
         expires_at = :expires_at, extra = :extra, pr = :pr, landed_at = :landed_at, epoch = :epoch,
-        size = :size, cost_usd = :cost_usd
+        size = :size, cost_usd = :cost_usd, source_closed_at = :source_closed_at
     WHERE id = :id
 """
 
@@ -423,6 +444,52 @@ LIST_ITEMS = f"""
 """
 
 OPEN = "coalesce(wrap, '') != 'cleared' AND state NOT IN ('done', 'wontdo', 'abandoned')"
+OPEN_CHILDREN = f"SELECT id FROM items WHERE parent = ? AND {OPEN} ORDER BY id"
+"""A parent's open children: while there is one, nobody closes it (`update_item`)."""
+LATEST_RELEASES = """
+    SELECT r.repo || ' ' || r.version AS lease, r.ended_at IS NULL AS flying, r.ended_why FROM releases r
+    WHERE r.item = ? AND r.id = (SELECT max(q.id) FROM releases q WHERE q.item = r.item AND q.repo = r.repo)
+    ORDER BY r.repo
+"""
+"""The last release the item opened in each repo: in flight, or ended (merged, or not)."""
+
+
+def shipped_in(alias: str) -> str:
+    """SQL for the repo an item's work shipped in: its PR's, else its own, lower case."""
+    return (
+        f"lower(CASE WHEN instr({alias}.pr, '#') > 1 THEN substr({alias}.pr, 1, instr({alias}.pr, '#') - 1)"
+        f" ELSE {alias}.repo END)"
+    )
+
+
+def _unreleased(item: str) -> str:
+    """SQL for the repos the item `item` (an SQL expression) still owes a merged release in: each whose
+    last release it opened has not merged (in flight, or ended otherwise), and, for a parent a split
+    made, each a done child's PR shipped code in with no merged release by the parent."""
+    merged = f"""SELECT 1 FROM releases m WHERE m.item = {item} AND m.repo = {shipped_in("c")}
+        AND m.ended_why = 'merged'
+        AND m.id = (SELECT max(q.id) FROM releases q WHERE q.item = {item} AND q.repo = m.repo)"""
+    return f"""
+        SELECT r.repo FROM releases r WHERE r.item = {item} AND coalesce(r.ended_why, '') != 'merged'
+          AND r.id = (SELECT max(q.id) FROM releases q WHERE q.item = {item} AND q.repo = r.repo)
+        UNION
+        SELECT {shipped_in("c")} FROM items c
+        WHERE c.parent = {item} AND c.state = 'done' AND c.pr IS NOT NULL AND NOT EXISTS ({merged})
+          AND EXISTS (
+              SELECT 1 FROM events e WHERE e.item_id = {item} AND e.source = 'split'
+                AND json_extract(e.patch, '$.kind') = 'outcome'
+          )
+    """
+
+
+UNRELEASED = f"SELECT DISTINCT repo FROM ({_unreleased(':id')}) ORDER BY repo"
+
+
+def release_pending(alias: str) -> str:
+    """SQL true when the item `alias` names may not close done yet for its releases (`_unreleased`)."""
+    return f"EXISTS ({_unreleased(f'{alias}.id')})"
+
+
 CHECK_ORDER = "ORDER BY state = 'blocked' DESC, updated_at DESC, id DESC LIMIT :limit"
 STATE_SINCE = """(
     SELECT max(e.at) FROM events e WHERE e.item_id = items.id AND json_type(e.patch, '$.state') IS NOT NULL
@@ -508,9 +575,10 @@ TIMESTAMP_FOR_STATE = {State.ASSIGNED: "assigned_at", State.QUEUED: "queued_at"}
 
 
 class Conflict(Exception):
-    """A write that would break a uniqueness rule (id, subject_key, one child, one item per seat), or
-    an item or seat not in a state for it. `code` says which, where a client acts on it; a
-    stale-session one names the seat's current `session`, None once the Desk ended it."""
+    """A write that would break a uniqueness rule (id, subject_key, one item per seat, one release in
+    flight per repo), a parent closed while a child is open, or an item or seat not in a state for
+    it. `code` says which, where a client acts on it; a stale-session one names the seat's current
+    `session`, None once the Desk ended it."""
 
     def __init__(self, message: str, code: str | None = None, session: str | None = None) -> None:
         super().__init__(message)
@@ -638,7 +706,10 @@ def _stamp(fields: dict[str, Any], at: str) -> dict[str, Any]:
     return {**stamped, **fields}
 
 
-def _record(conn: sqlite3.Connection, item_id: str, actor: str, source: str, patch: dict[str, Any]) -> None:
+def record_event(
+    conn: sqlite3.Connection, item_id: str, actor: str, source: str, patch: dict[str, Any]
+) -> None:
+    """One event in the item's history; the caller holds the transaction. It moves the item's version."""
     conn.execute(
         "INSERT INTO events (item_id, at, actor, source, patch) VALUES (?, ?, ?, ?, ?)",
         (item_id, patch.get("updated_at") or now(), actor, source, json.dumps(patch, default=str)),
@@ -656,7 +727,7 @@ def link_subject(conn: sqlite3.Connection, key: str, item_id: str, actor: str, m
 def record_link(conn: sqlite3.Connection, item_id: str, key: str, actor: str, source: str) -> None:
     """A new link in the item's history, the event `{"linked": key}`: what a write's own event, naming
     its subject_key or `pr`, says for the links it makes."""
-    _record(conn, item_id, actor, source, {"linked": key})
+    record_event(conn, item_id, actor, source, {"linked": key})
 
 
 def linked_item(conn: sqlite3.Connection, key: str) -> str | None:
@@ -689,6 +760,54 @@ def _taken(conn: sqlite3.Connection, fields: dict[str, Any]) -> str | None:
     key = fields.get("subject_key")
     row = conn.execute("SELECT id FROM items WHERE subject_key = ?", (key,)).fetchone() if key else None
     return f"subject_key {key} is taken by {row[0]}" if row else None
+
+
+def is_open(item: dict[str, Any]) -> bool:
+    """Neither closed nor cleared: what OPEN selects."""
+    return item["state"] not in CLOSED and item["wrap"] != Wrap.CLEARED
+
+
+def open_children(conn: sqlite3.Connection, item_id: str) -> list[str]:
+    """The ids of the item's open children, oldest id first."""
+    return [str(row[0]) for row in conn.execute(OPEN_CHILDREN, (item_id,))]
+
+
+def unshipped(conn: sqlite3.Connection, item: dict[str, Any]) -> Conflict | None:
+    """Why the item may not close as it would, or None: a child is open (children-open); a release it
+    opened is in flight (release-in-flight); or, closing it done, a repo still owes a merged release
+    (unreleased): the last release it opened there did not merge, or, for a parent a split made, a done
+    child's PR shipped there and no release of the parent has merged there. A parent whose work spans
+    repos has one release per repo, and closes done only once every one has merged."""
+    if children := open_children(conn, item["id"]):
+        return Conflict(
+            f"{item['id']} has open children ({', '.join(children)}): it closes when they do", "children-open"
+        )
+    latest = conn.execute(LATEST_RELEASES, (item["id"],)).fetchall()
+    if flying := [row["lease"] for row in latest if row["flying"]]:
+        why = f"{item['id']} has a release in flight ({', '.join(flying)}): it closes once that merges"
+        return Conflict(why, "release-in-flight")
+    owed = (
+        [row[0] for row in conn.execute(UNRELEASED, {"id": item["id"]})]
+        if item["state"] == State.DONE
+        else []
+    )
+    if owed:
+        why = f"{item['id']} is not released in {', '.join(owed)}: it closes done once a release there merges"
+        return Conflict(f"{why} (or close it wontdo)", "unreleased")
+    return None
+
+
+def _parentage(conn: sqlite3.Connection, current: dict[str, Any], after: dict[str, Any], actor: str) -> None:
+    """A parent closes only when its children and its releases have: a write that would close (or
+    clear) an item `unshipped` refuses raises that Conflict, whoever makes it. A child that opens again
+    under a closed parent opens the parent, as new work under a done outcome does (outcomes.resolve)."""
+    if is_open(current) and not is_open(after) and (refused := unshipped(conn, after)):
+        raise refused
+    parent = get_item(conn, after["parent"]) if after["parent"] and is_open(after) else None
+    if parent and not is_open(current) and not is_open(parent):
+        update_item(
+            conn, parent["id"], {"state": State.WORKING, "wrap": None, "result": None}, actor, "child"
+        )
 
 
 def _seated(current: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
@@ -737,7 +856,7 @@ def insert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str, so
         conn.execute(INSERT_ITEM, _encode({**ITEM_DEFAULTS, **fields}))
     except sqlite3.IntegrityError as error:
         raise Conflict(_taken(conn, fields) or str(error)) from error
-    _record(conn, fields["id"], actor, source, fields)
+    record_event(conn, fields["id"], actor, source, fields)
     _link(conn, fields["id"], fields, actor)
     occupy(conn, fields.get("seat"), at)
     return str(fields["id"])
@@ -747,8 +866,9 @@ def update_item(
     conn: sqlite3.Connection, item_id: str, fields: dict[str, Any], actor: str, source: str = "api"
 ) -> None:
     """Apply a patch to the stored row; the caller holds the transaction. KeyError if no such item.
-    Conflict (busy) when it would give a seat a second open item. The seats it leaves and takes are
-    occupied anew (`occupy`)."""
+    Conflict (busy) when it would give a seat a second open item, (children-open, release-in-flight,
+    unreleased) when it would close an item before its children and its releases (`_parentage`). The
+    seats it leaves and takes are occupied anew (`occupy`)."""
     found = get_item(conn, item_id)
     if found is None:
         raise KeyError(item_id)
@@ -758,37 +878,15 @@ def update_item(
     patch = _stamp(_seated(current, patch), at)
     after = {**current, **patch, "id": item_id}
     _busy(conn, after)
+    _parentage(conn, current, after, actor)
     try:
         conn.execute(UPDATE_ITEM, _encode(after))
     except sqlite3.IntegrityError as error:
         raise Conflict(str(error)) from error
-    _record(conn, item_id, actor, source, patch)
+    record_event(conn, item_id, actor, source, patch)
     _link(conn, item_id, patch, actor)
     for seat in dict.fromkeys((current["seat"], after["seat"]) if set(patch) & OCCUPANCY_FIELDS else ()):
         occupy(conn, seat, at)
-
-
-def file_child(conn: sqlite3.Connection, story: dict[str, Any], fields: dict[str, Any], actor: str) -> str:
-    """desk_file: one proposed child per assignment of `story`, under the story's outcome."""
-    since = story["assigned_at"] or story["created_at"]
-    taken = conn.execute(
-        "SELECT id FROM items WHERE filed_under = ? AND created_at >= ?", (story["id"], since)
-    ).fetchone()
-    if taken:
-        raise Conflict(f"{story['id']} already filed {taken[0]} in this assignment")
-    at = now()
-    expires = (datetime.now(UTC) + PROPOSED_TTL).strftime("%Y-%m-%dT%H:%M:%SZ")
-    child = {
-        **fields,
-        "state": State.PROPOSED,
-        "parent": story["parent"],
-        "repo": story["repo"],
-        "filed_by": actor,
-        "filed_under": story["id"],
-        "expires_at": expires,
-        "at": at,
-    }
-    return insert_item(conn, child, actor)
 
 
 def expire_proposed(conn: sqlite3.Connection) -> list[str]:

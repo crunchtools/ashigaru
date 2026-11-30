@@ -8,6 +8,35 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A work tree, one level deep: `POST /v1/items/{id}/split` (admin; `ashigaru split aN --child T
+  [--size N]...`, `desk_split`) turns the item into an outcome, keeping its id and subject, and mints
+  its children in one transaction: stories in `triage`, each with its own id, task and size, in the
+  item's repo and lane. 409 `unsplittable` for an item closed, held by a seat, a child itself, or with
+  a release in flight. Takes `If-Match`.
+- A parent closes only when its children have: any write that would close or clear an item with an
+  open child is 409 `children-open`, from every caller, admins included, and `close_finished` still
+  closes an auto outcome once its last child closes. A child that opens again opens its closed parent.
+  Settling never closes a parent early: one whose subject closes at the source while a child is open
+  stays open, marked `source_closed_at`, under NEEDS YOU as `closed-upstream`; it settles once the last
+  child closes, and its subject reopening clears the mark.
+- One release in flight per repo: `POST /v1/releases {repo, version, item}` (admin; `ashigaru release
+  REPO VERSION aN`, `desk_release`) takes the repo's lease, 409 `release-in-flight` while it has one and
+  409 `children-open` while the item has an open child. The lease ends when the release PR (in that
+  repo, titled with the version and `(aN)`, linked to the item or a trusted author's) merges or closes,
+  through the same settling as any subject, or by `ashigaru release REPO --end` (`DELETE
+  /v1/releases/{repo}`). `GET /v1/releases` (`ashigaru release`) lists the leases. A lease records
+  the children it ships in its repo, and `includes` is the `Includes: aX, aY` line the dispatcher
+  passes into the release PR's body as plain text (sdlc never calls the Desk). A parent whose work
+  spans repos takes one lease per repo, all carrying its id: no close while one is in flight (409
+  `release-in-flight`), and no close as done (409 `unreleased`) until each repo it owes has a merged
+  release, which for a split parent is every repo a done child's PR shipped in; settling holds it the
+  same way. A release refuses an item in triage (`unready`) and a parent closed with its children
+  (`closed`). The workflow_dispatch stays outside the Desk while CI is off; `releases.take` takes it
+  as a `dispatch` that ends the lease when the forge refuses, the seam for the Desk's own dispatch
+  next.
+- Schema 16, additive only so the Desk on schema 15 still runs on it: `items.source_closed_at` and the
+  `releases` table (with the `children` each ships), `repo` unique while a lease is in flight.
+
 - The Desk reads GitHub as the Ashigaru App when `ASHIGARU_FORGE_APP_ID_GITHUB`,
   `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` and `ASHIGARU_FORGE_ORG_GITHUB` are set: the sweep, the
   intake permission check and the required-check gate all use the org installation's token, minted
@@ -33,7 +62,7 @@ All notable changes to this project are documented here. The format follows
 - Items carry `size` (points, set at triage with `ashigaru update --size`) and `cost_usd`: each
   seat's usage report books its cost delta to the item the seat holds, in the same transaction,
   without an item write.
-- Schema 16, additive only so a 6.1 Desk still runs on it: the `item_subjects` link table (each
+- Schema 15, additive only so a 6.1 Desk still runs on it: the `item_subjects` link table (each
   subject owned by one item, backfilled from `pr`, then `subject_key`), `items.size`,
   `items.cost_usd` and `push_evidence`.
 
@@ -48,8 +77,9 @@ All notable changes to this project are documented here. The format follows
   held one still shows under NEEDS YOU.
 - **Breaking:** `POST /v1/items` is retired: always 410 `retired`, recording nothing, so an id comes
   only from intake. `ashigaru create`, `ashigaru assign --task` and `desk_create` get the refusal.
-- **Breaking:** filing a proposed child (`ashigaru file`, `desk_file`) is Josui Prime's (admin) only;
-  a seat's findings go to Prime in its report.
+- **Breaking:** filing a proposed child (`ashigaru file`, `desk_file`, `POST /v1/items/{id}/file`) is
+  retired: always 410 `retired`, recording nothing, so a work tree grows only by a split. A seat's
+  findings go to Prime in its report. Proposed children filed before stay, and still expire.
 - **Breaking:** a seat's DONE report, or its patch to `review`, moves the item only when its PR head,
   as the forge last reported it, has a passing push from that seat in the session that took the
   item; otherwise 409 `unproven`, saying why, and the item stays `working`. An item with no PR

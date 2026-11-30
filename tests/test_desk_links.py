@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 
 from ashigaru.desk import dispatch, store, subjects
 
-SIX_ONE = len(store.MIGRATIONS) - 1
-"""Schema 15, the last a 6.1 Desk knows."""
+SIX_ONE = 14
+"""Schema 14, the last a 6.1 Desk knows."""
 POINTS = 3
 
 
@@ -60,7 +60,7 @@ def test_the_migration_is_additive_so_a_six_one_desk_still_runs(tmp_path: Path) 
     for table, cols in before.items():
         assert after[table][: len(cols)] == cols, table
     added = {col[1]: col for col in after["items"][len(before["items"]) :]}
-    assert set(added) == {"size", "cost_usd"}
+    assert set(added) == {"size", "cost_usd", "source_closed_at"}
     assert all(col[3] == 0 and col[4] is None for col in added.values())  # nullable, no default
     six_one = {col[1] for col in before["items"]}
     named = ("id", "task", "state", "created_at", "updated_at", "pr", "landed_at", "epoch")

@@ -20,7 +20,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.concurrency import run_in_threadpool
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from . import auth, changes, dispatch, store, subjects, sweep
+from . import auth, changes, dispatch, releases, store, subjects, sweep
 from . import outcomes as served
 from .forges import Token
 from .model import (
@@ -57,6 +57,8 @@ from .model import (
     PushEvidence,
     PushReport,
     Queue,
+    Release,
+    ReleaseStart,
     Report,
     Role,
     Round,
@@ -64,6 +66,8 @@ from .model import (
     SeatPatch,
     SessionStart,
     SessionStarted,
+    Split,
+    SplitRequest,
     State,
     Subject,
     Sweep,
@@ -313,9 +317,11 @@ ERRORS = {
     404: "No such item, seat, identity or key.",
     410: "A route the Desk no longer serves (`code` retired); the detail says what replaced it.",
     409: (
-        "A taken id or subject_key (the detail names the item holding it), an existing identity, a"
-        " second child in one assignment, a seat that holds another open item, a seat session the Desk"
-        " has ended (`code` stale-session), or an item or seat not in a state to assign, claim or wrap."
+        "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat"
+        " that holds another open item, a seat session the Desk has ended (`code` stale-session), a"
+        " parent closed or released while a child is open (`code` children-open), a second release in"
+        " flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign,"
+        " claim, wrap or split."
     ),
     412: "The item moved since the version named in If-Match (`code` version): read it again.",
     422: "A query or body the Desk cannot read, such as a time that is not one.",
@@ -457,23 +463,48 @@ def item_holder(conn: Conn, who: Who, item_id: str, checked: Guarded = UNGUARDED
     return Holder.model_validate(found)
 
 
+RETIRED_FILE = (
+    "file is retired: a child comes from a split (POST /v1/items/{id}/split, `ashigaru split`), which "
+    "makes the item an outcome and mints its children in triage"
+)
+
+
 @router.post(
     "/v1/items/{item_id}/file",
     tags=["items"],
     status_code=status.HTTP_201_CREATED,
-    responses=errors(401, 403, 404, 409, 412),
+    responses=errors(401, 403, 410),
 )
 def file(conn: Conn, who: Admin, item_id: str, body: FileChild, checked: Guarded = UNGUARDED) -> Item:
-    """Josui Prime only (admin): record a child of this story as proposed, under the story's outcome.
-    One per assignment (409 on the second); abandoned after 14 days unless Josui promotes it. A seat
-    files nothing: what it finds goes to Prime with its report."""
+    """Retired: always 410 (`code` retired), recording nothing, so a work tree has one way to grow, the
+    split (`ashigaru file`, `desk_file`). The body is still read as before, so a client sees the refusal,
+    not a validation error. A seat files nothing: what it finds goes to Prime with its report."""
+    raise ProblemError(status.HTTP_410_GONE, RETIRED_FILE, "retired")
+
+
+@router.post(
+    "/v1/items/{item_id}/split",
+    tags=["items"],
+    status_code=status.HTTP_201_CREATED,
+    responses=errors(401, 403, 404, 409, 412),
+)
+def split(conn: Conn, who: Admin, item_id: str, body: SplitRequest, checked: Guarded = UNGUARDED) -> Split:
+    """Admin, triage's split of a big item, in one transaction: the item becomes an outcome (kind
+    outcome, working), keeping its id and subject, and each child is minted under it, a story in
+    `triage` with its own id, its task and size, in the item's repo and lane. 409 `unsplittable` for an
+    item closed, held by a seat, a child itself (a tree is one level deep), or being released. The
+    parent closes only once every child has, and then closes on its own. Takes `If-Match`."""
     with store.transaction(conn):
-        story = writable_item(conn, item_id, who, checked)
+        item = writable_item(conn, item_id, who, checked)
+        wanted = [child.model_dump(exclude_none=True) for child in body.children]
         try:
-            child = store.file_child(conn, story, body.model_dump(exclude_unset=True), who.name)
+            minted = served.split(conn, item, wanted, who.name)
         except store.Conflict as error:
             raise _conflict(error) from error
-    return Item.model_validate(store.get_item(conn, child))
+    return Split(
+        outcome=Item.model_validate(store.get_item(conn, item_id)),
+        children=[Item.model_validate(store.get_item(conn, child)) for child in minted],
+    )
 
 
 @router.get("/v1/items/{item_id}/events", tags=["items"], responses=errors(401, 404))
@@ -868,6 +899,46 @@ def claim(conn: Conn, who: Who, item_id: str, checked: Guarded = UNGUARDED) -> I
     except store.Conflict as error:
         raise _conflict(error) from error
     return Item.model_validate(store.get_item(conn, item_id))
+
+
+@router.get("/v1/releases", tags=["releases"], responses=errors(401))
+def list_releases(
+    conn: Conn, who: Who, include_ended: Annotated[bool, Query(alias="all")] = False
+) -> list[Release]:
+    """`ashigaru release`: the release leases in flight, one per repo at most, newest first; `all` adds
+    the ended ones, the newest 200 in all."""
+    return [Release.model_validate(row) for row in releases.leases(conn, include_ended)]
+
+
+@router.post(
+    "/v1/releases",
+    tags=["releases"],
+    status_code=status.HTTP_201_CREATED,
+    responses=errors(401, 403, 404, 409),
+)
+def start_release(conn: Conn, who: Admin, body: ReleaseStart) -> Release:
+    """Admin: take the repo's release lease for the version, carrying the item (the triaged parent it
+    ships, whose `(aN)` the release PR's title carries). 409 `release-in-flight` while the repo has
+    one, naming it; 409 `children-open` while the item has an open child. The lease ends when that PR
+    merges or closes, or with DELETE. The workflow_dispatch stays outside the Desk for now
+    (releases.Dispatch is where it goes)."""
+    try:
+        lease = releases.take(conn, body.model_dump(), who.name)
+    except KeyError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item") from error
+    except store.Conflict as error:
+        raise _conflict(error) from error
+    return Release.model_validate(lease)
+
+
+@router.delete("/v1/releases/{repo:path}", tags=["releases"], responses=errors(401, 403, 404))
+def end_release(conn: Conn, who: Admin, repo: str) -> Release:
+    """Admin, `ashigaru release --end`: end the repo's lease in flight by hand (`ended_why` ended); 404
+    when it has none."""
+    with store.transaction(conn):
+        held = releases.in_flight(conn, repo)
+        ended = releases.end(conn, held["id"], who.name, "ended") if held else None
+    return Release.model_validate(_found(ended, "release in flight for that repo"))
 
 
 MarkName = Annotated[str, PathParam(pattern=MARK_NAME, description="e.g. sweep")]

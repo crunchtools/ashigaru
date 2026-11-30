@@ -20,13 +20,20 @@ ever marked landed. A PR named in `pr` only lands or closes an item on merge; a
 PR closed unmerged says nothing about the story it carried, except that it is re-cut: while another
 PR the open item owns is open, the newest of them becomes its `pr`, whichever of the closing and the
 replacement arrives first.
+
+An item closes only once its children and its releases have (store.unshipped). Settling that would
+close one too early marks it `source_closed_at` instead: it stays open, under NEEDS YOU, and settles
+once the last child closes and every release it opened has merged (or `outcomes.close_finished`
+closes it first); its own subject opening again, with nothing else it names closed or merged, clears
+the mark. Settling a subject first ends the release lease its PR carries (releases.settle), so the
+release PR that ships an item closes it in the same pass.
 """
 
 import json
 import sqlite3
 from typing import Any
 
-from . import store
+from . import releases, store
 from .forges import IntakeItem
 from .model import Kind, Mode, State, SubjectState
 
@@ -60,9 +67,22 @@ CLOSED_HERE = """(
     ORDER BY e.seq DESC LIMIT 1
 ) = :actor || ' ' || :source"""
 """The item's state was last set by settling, not by anyone who can also write `verified_by`."""
+NOTHING_ELSE = """NOT EXISTS (
+    SELECT 1 FROM subjects o WHERE o.state != 'open' AND (
+        o.subject_key IN (i.subject_key, i.pr)
+        OR o.subject_key IN (SELECT l.subject_key FROM item_subjects l WHERE l.item_id = i.id)
+    )
+)"""
+"""Nothing the item names (its subject, its `pr`, a linked subject) is closed or merged."""
+HELD = f"""(EXISTS (
+    SELECT 1 FROM items c
+    WHERE c.parent = i.id AND coalesce(c.wrap, '') != 'cleared'
+      AND c.state NOT IN ('done', 'wontdo', 'abandoned')
+) OR {store.release_pending("i")})"""
+"""Nobody closes the item yet: a child is open, or a release it opened has not merged (store.unshipped)."""
 DUE = f"""
     SELECT i.*, s.subject_key AS due_subject, s.kind AS due_kind, s.state AS due_state,
-           s.head_sha AS due_head
+           s.head_sha AS due_head, {HELD} AS due_held
     FROM subjects s JOIN items i ON s.subject_key IN (i.subject_key, i.pr)
         OR i.id = (SELECT l.item_id FROM item_subjects l WHERE l.subject_key = s.subject_key)
     WHERE (:key IS NULL OR s.subject_key = :key)
@@ -70,22 +90,21 @@ DUE = f"""
           {OPEN} AND s.state = 'merged' AND NOT ({PARKED}) AND i.landed_at IS NULL
           OR {OPEN} AND {PARKED}
               AND (s.state = 'merged' OR s.state = 'closed' AND s.subject_key = i.subject_key)
+              AND NOT (i.source_closed_at IS NOT NULL AND {HELD})
+          OR {OPEN} AND i.source_closed_at IS NOT NULL
+              AND s.state = 'open' AND s.subject_key = i.subject_key AND {NOTHING_ELSE}
           OR i.state IN ('done', 'wontdo') AND coalesce(i.wrap, '') != 'cleared'
-              AND s.state = 'open' AND s.subject_key = i.subject_key AND {CLOSED_HERE}
-              AND NOT EXISTS (
-                  SELECT 1 FROM subjects o WHERE o.state != 'open' AND (
-                      o.subject_key IN (i.subject_key, i.pr)
-                      OR o.subject_key IN (SELECT l.subject_key FROM item_subjects l WHERE l.item_id = i.id)
-                  )
-              )
+              AND s.state = 'open' AND s.subject_key = i.subject_key AND {CLOSED_HERE} AND {NOTHING_ELSE}
       )
     ORDER BY i.id, s.state = 'merged' DESC, s.subject_key
 """
 """Exactly the items a subject's state moves, so a read that finds none writes nothing: a seat's or
 Scott's open item whose subject or PR merged and is not yet marked landed; a PARKED item whose
-subject or PR merged, or whose own subject closed; and one settling closed whose own subject is open
-again while nothing else it names is closed or merged. An item with two subjects due comes once per
-subject, its merged one first, and settles by that one."""
+subject or PR merged, or whose own subject closed, unless it is already marked closed at the source
+and still HELD; a parent so marked whose own subject is open again; and one settling
+closed whose own subject is open again; the last two while nothing else it names is closed or
+merged. An item with two subjects due comes once per subject, its merged one first, and settles by
+that one."""
 RECUT = f"""
     SELECT id, replacement FROM (
         SELECT i.id, (
@@ -154,6 +173,8 @@ def transition(due: dict[str, Any]) -> dict[str, Any]:
     """The patch a DUE row makes to its item: see the module's rules."""
     if due["state"] in (State.DONE, State.WONTDO):
         return {"state": State.QUEUED, "result": None, "verified_by": None, "closed_at": None}
+    if due["due_state"] == SubjectState.OPEN:
+        return {"source_closed_at": None}
     if due["seat"] is not None or due["mode"] != Mode.AUTO and due["state"] not in UNHELD:
         return {"landed_at": store.now()}
     if due["due_state"] == SubjectState.MERGED:
@@ -162,6 +183,8 @@ def transition(due: dict[str, Any]) -> dict[str, Any]:
         state, why = State.DONE, "closed at the source"
     else:
         state, why = State.WONTDO, "closed unmerged at the source"
+    if due["due_held"]:
+        return {"source_closed_at": store.now()}
     return {"state": state, "result": due["result"] or why, "verified_by": ACTOR}
 
 
@@ -175,8 +198,10 @@ def recut(conn: sqlite3.Connection, key: str | None = None) -> list[str]:
 
 
 def settle(conn: sqlite3.Connection, key: str | None = None) -> list[str]:
-    """Move each re-cut item's `pr` (`recut`), then apply each due transition, for one subject or all,
-    once per item; the caller holds the transaction. Returns the ids the transitions changed."""
+    """End the release leases the subjects end (releases.settle), move each re-cut item's `pr`
+    (`recut`), then apply each due transition, for one subject or all, once per item; the caller holds
+    the transaction. Returns the ids the transitions changed."""
+    releases.settle(conn, key)
     recut(conn, key)
     moved: dict[str, None] = {}
     for row in conn.execute(DUE, {"key": key, "actor": ACTOR, "source": SOURCE}).fetchall():
@@ -191,7 +216,7 @@ def hygiene(conn: sqlite3.Connection) -> list[str]:
     only when something is due. It catches a transition a webhook could not make (a rule added later,
     or an item linked to its PR after the merge), and moves a re-cut item's `pr` the same way."""
     due = conn.execute(DUE, {"key": None, "actor": ACTOR, "source": SOURCE}).fetchone()
-    if due is None and conn.execute(RECUT, {"key": None}).fetchone() is None:
+    if due is None and conn.execute(RECUT, {"key": None}).fetchone() is None and not releases.lease_due(conn):
         return []
     with store.transaction(conn):
         return settle(conn)

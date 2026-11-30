@@ -185,7 +185,7 @@ def _item_commands(
 def _seat_commands(
     sub: "argparse._SubParsersAction[argparse.ArgumentParser]", common: argparse.ArgumentParser
 ) -> None:
-    """claim and file: the MCP's seat tools, desk_claim and desk_file."""
+    """claim and file: the MCP's seat tools, desk_claim and desk_file (retired)."""
     claim = sub.add_parser(
         "claim",
         parents=[common],
@@ -193,15 +193,46 @@ def _seat_commands(
     )
     claim.add_argument("item")
 
-    file = sub.add_parser(
-        "file",
-        parents=[common],
-        help="file one proposed child of this story, under its outcome; one per assignment",
-    )
+    file = sub.add_parser("file", parents=[common], help="retired: a child comes from split")
     file.add_argument("item")
     file.add_argument("--task", required=True, help="the child's one-line objective")
     file.add_argument("--done-when", dest="done_when")
     file.add_argument("--note")
+
+
+TREE_FLAGS = (
+    (
+        "split",
+        "--child",
+        {"action": "append", "required": True, "help": "a child's one-line objective (repeatable)"},
+    ),
+    ("split", "--size", {"action": "append", "type": int, "help": "its points, one per --child, in order"}),
+    ("release", "repo", {"nargs": "?", "help": "owner/name"}),
+    ("release", "version", {"nargs": "?", "help": "the version it releases, e.g. 1.2.3"}),
+    ("release", "item", {"nargs": "?", "help": "the triaged parent it ships"}),
+    ("release", "--end", {"action": "store_true", "help": "admin: end the repo's lease in flight"}),
+    ("release", "--all", {"action": "store_true", "help": "list the ended leases too"}),
+)
+"""split's and release's arguments after split's item, in order: desk_split and desk_release."""
+
+
+def _tree_commands(
+    sub: "argparse._SubParsersAction[argparse.ArgumentParser]", common: argparse.ArgumentParser
+) -> None:
+    """split and release: the work tree and the release lease."""
+    split = sub.add_parser(
+        "split",
+        parents=[common],
+        help="admin: make the item an outcome and mint its children in triage, in one step",
+    )
+    split.add_argument("item")
+    release = sub.add_parser(
+        "release",
+        parents=[common],
+        help="release leases, one in flight per repo: list; REPO VERSION ITEM takes one; REPO --end ends it",
+    )
+    for name, flag, options in TREE_FLAGS:
+        (split if name == "split" else release).add_argument(flag, **options)
 
 
 def _wait_parser(
@@ -271,7 +302,8 @@ def parser() -> argparse.ArgumentParser:
     )
 
     _seat_commands(sub, common)
-    for name in ("update", "report", "assign", "wrap", "claim", "file"):
+    _tree_commands(sub, common)
+    for name in ("update", "report", "assign", "wrap", "claim", "file", "split"):
         _if_version(sub.choices[name])
 
     mcp = sub.add_parser("mcp", help="hosted MCP URLs: mint, list, revoke")

@@ -7,6 +7,12 @@ Work recorded for a story's PR, such as its review or a fix-up, has no parent of
 its own and inherits the story's: an item whose subject_key is another's `pr`
 serves that item's outcome, as does a child filed under a story.
 
+A split makes a tree one level deep: the item becomes an outcome, keeping its id and subject, and
+mints its children, stories in triage that name it as `parent`. A child is never split again. The
+parent closes only once every child has, and every release it opened (one per repo its work spans)
+has merged, and a release has merged in each repo its children's PRs shipped in (store.unshipped
+refuses it before); it closes on its own then (`close_finished`). The split's own event marks it.
+
 The work view groups its rows by outcome: groups holding something only Scott
 can move first, then the rest, newest first, then the work that serves none,
 shown as `-` so the gap is seen.
@@ -17,7 +23,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
-from . import store
+from . import releases, store
 from .model import CLOSED, Kind, Mode, State, Verdict, subject_key
 
 UNASSIGNED = (State.TRIAGE, State.QUEUED)
@@ -37,7 +43,7 @@ OUTCOME_BY_KEY = """
 """The outcome item a ref names: one recorded with that subject_key, or one minted here that carries
 it as its ref; an open one first."""
 IS_PR = "SELECT 1 FROM items WHERE pr = ? LIMIT 1"
-FINISHED = """
+FINISHED = f"""
     SELECT o.id FROM items o
     WHERE o.kind = 'outcome' AND o.mode = 'auto' AND o.seat IS NULL
       AND coalesce(o.wrap, '') != 'cleared' AND o.state NOT IN ('done', 'wontdo', 'abandoned')
@@ -46,8 +52,10 @@ FINISHED = """
           SELECT 1 FROM items c WHERE c.parent = o.id
           AND coalesce(c.wrap, '') != 'cleared' AND c.state NOT IN ('done', 'wontdo', 'abandoned')
       )
+      AND NOT {store.release_pending("o")}
 """
-"""Open auto outcomes no seat holds whose stories, of which there is one at least, are all closed."""
+"""Open auto outcomes no seat holds whose stories, of which there is one at least, are all closed, and
+whose releases, if it opened any, have all merged."""
 ACTOR = "desk"
 STORIES = """
     SELECT pr, parent FROM items
@@ -63,6 +71,9 @@ RED = f"""
        AND sum(c.verdict IN ('{Verdict.FAILURE}', '{Verdict.CANCELLED}')) > 0
 """
 """The PRs among :prs whose head's CI ended failed, as ci.status_of says: nothing pending, one failed."""
+
+
+SPLIT_SOURCE = "split"
 
 
 class Unknown(ValueError):
@@ -126,6 +137,34 @@ def resolve(conn: sqlite3.Connection, name: str | None, text: str | None, actor:
     return store.insert_item(
         conn, {**minted, "mode": Mode.AUTO, "state": State.WORKING}, actor, source="outcome"
     )
+
+
+def _unsplittable(conn: sqlite3.Connection, item: dict[str, Any]) -> str | None:
+    """Why the item cannot be split, or None: closed, held by a seat, a child already, or being
+    released, which ships it with the children it has."""
+    if not store.is_open(item):
+        return f"{item['id']} is closed"
+    if item["seat"]:
+        return f"{item['id']} is held by {item['seat']}: split it before it is assigned, or requeue it"
+    if item["parent"]:
+        return f"{item['id']} is a child of {item['parent']}: a work tree is one level deep"
+    if shipping := releases.releasing(conn, item["id"]):
+        return f"{item['id']} is being released ({shipping}): split it after the release"
+    return None
+
+
+def split(
+    conn: sqlite3.Connection, item: dict[str, Any], children: list[dict[str, Any]], actor: str
+) -> list[str]:
+    """Make the item an outcome, keeping its id and subject, and mint each child under it: a story in
+    triage with its task and size, in the item's repo and lane. The caller holds the transaction and has
+    read the item. Raises store.Conflict (unsplittable) for an item closed, held by a seat, a child
+    itself, or with a release lease in flight. Returns the children's ids, in order."""
+    if why := _unsplittable(conn, item):
+        raise store.Conflict(why, "unsplittable")
+    store.update_item(conn, item["id"], {"kind": Kind.OUTCOME, "state": State.WORKING}, actor, SPLIT_SOURCE)
+    inherited = {"parent": item["id"], "repo": item["repo"], "lane": item["lane"], "state": State.TRIAGE}
+    return [store.insert_item(conn, {**child, **inherited}, actor, SPLIT_SOURCE) for child in children]
 
 
 def close_finished(conn: sqlite3.Connection) -> list[str]:

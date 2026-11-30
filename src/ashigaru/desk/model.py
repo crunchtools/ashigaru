@@ -160,6 +160,11 @@ class Item(BaseModel):
     )
     size: int | None = Field(None, description="Points, set at triage (XS=1, S=2-3, M=5, L=8, XL=13+).")
     cost_usd: float | None = Field(None, description="Seat cost booked to it while a seat held it.")
+    source_closed_at: str | None = Field(
+        None,
+        description="When its subject closed at the source while a child was open: it stays open, under "
+        "NEEDS YOU (`closed-upstream`), and closes when its children do.",
+    )
     version: int = Field(
         0, description="Its last event's seq. Sent back as If-Match, a write answers 412 once the item moved."
     )
@@ -364,13 +369,96 @@ class Holder(BaseModel):
 
 
 class FileChild(BaseModel):
-    """desk_file: one child per assignment, recorded as proposed."""
+    """desk_file's body, read only so a client sees the 410 (`retired`), not a validation error: a child
+    comes from a split."""
 
     model_config = ConfigDict(extra="forbid")
 
     task: str
     done_when: str | None = None
     note: str | None = None
+
+
+SPLIT_MAX = 50
+"""The most children one split mints."""
+
+
+class SplitChild(BaseModel):
+    """One child a split mints."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task: str = Field(min_length=1, description="The child's one-line objective.")
+    size: int | None = Field(None, ge=0, description="Points, when triage sized it already.")
+
+
+class SplitRequest(BaseModel):
+    """POST /v1/items/{id}/split: the children to mint under the item, in order."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    children: list[SplitChild] = Field(min_length=1, max_length=SPLIT_MAX)
+
+    @classmethod
+    def paired(cls, tasks: list[str], sizes: list[int] | None) -> "SplitRequest":
+        """The request for `ashigaru split`'s repeated --child and --size: the sizes, when given, one
+        per task in order. ValueError otherwise."""
+        if sizes is not None and len(sizes) != len(tasks):
+            raise ValueError("give one size per child, or none")
+        points = iter(sizes or ())
+        return cls(children=[SplitChild(task=task, size=next(points, None)) for task in tasks])
+
+
+class Split(BaseModel):
+    """What a split made: the item, now an outcome, and its new children."""
+
+    outcome: Item
+    children: list[Item]
+
+
+RELEASE_VERSION = r"^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$"
+"""A release's version, as a CHANGELOG heading names it (releases.HEADING); a leading v is dropped."""
+
+
+class ReleaseStart(BaseModel):
+    """POST /v1/releases: take the repo's release lease for the version, carrying the item's id."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    repo: str = Field(pattern=r"^[^/\s]+/[^/\s]+$", description="owner/name.")
+    version: str = Field(pattern=RELEASE_VERSION, description="The version it releases, e.g. 1.2.3.")
+    item: str = Field(description="The triaged parent it ships, whose id the release PR's title carries.")
+
+    @field_validator("version")
+    @classmethod
+    def _bare(cls, value: str) -> str:
+        return value.removeprefix("v")
+
+
+class Release(BaseModel):
+    """A release lease: one in flight per repo, from its start until its PR merges or closes, or an
+    admin ends it."""
+
+    id: int
+    repo: str
+    version: str
+    item: str
+    started_at: str
+    started_by: str
+    ended_at: str | None = Field(None, description="null while it is in flight.")
+    ended_by: str | None = None
+    ended_why: str | None = Field(None, description="merged, closed, or the admin's word for it.")
+    pr: str | None = Field(None, description="The release PR whose merge or close ended it.")
+    children: list[str] = Field(
+        default_factory=list, description="The children it ships: the parent's done children in its repo."
+    )
+
+    @computed_field(
+        description="`Includes: aX, aY`, the plain text the dispatcher passes into the release PR's body; "
+        "null for a release that ships no child."
+    )
+    def includes(self) -> str | None:
+        return f"Includes: {', '.join(self.children)}" if self.children else None
 
 
 class Problem(BaseModel):
@@ -384,8 +472,13 @@ class Problem(BaseModel):
         "no-lane, missing (the seat's lease ran out), derived (a seat's occupancy follows its items), "
         "not-ready (a wrap before CC-DONE or mid-turn), unproven (a seat's DONE with no passing push for "
         "its PR's head), not-holder (a push for an item the seat does not hold), unready (an assign or "
-        "claim of an item still in triage or proposed), unsized (an item leaving triage with no size), "
-        "retired (410: a route the Desk no longer serves), version (412: the item moved since If-Match).",
+        "claim, or a release, of an item still in triage or proposed), unsized (an item leaving triage "
+        "with no size), retired (410: a route the Desk no longer serves), children-open (a close, or a "
+        "release, of an item with an open child), unreleased (a close as done of an item that owes a "
+        "repo a merged release), unsplittable (a split of an item closed, held by a seat, a child itself, "
+        "or being released), release-in-flight (a second release lease for a repo, or a close of an item "
+        "with one in flight), closed (a release of a parent closed with its children), version (412: the "
+        "item moved since If-Match).",
     )
     session: str | None = Field(
         None,
@@ -675,9 +768,13 @@ class NeedsYou(BaseModel):
     idle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),
     an outsider's subject the sweep found and did not store, or a writer's PR intake did not queue
     because it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a
-    version a repo's CHANGELOG heads that has had no tag for an hour (`untagged`: merged, not released)."""
+    version a repo's CHANGELOG heads that has had no tag for an hour (`untagged`: merged, not released),
+    or a parent whose subject closed at the source while a child is open (`closed-upstream`: finish or
+    close its children)."""
 
-    why: Literal["blocked", "held", "waiting", "outsider", "stale", "silent", "unlinked", "untagged"]
+    why: Literal[
+        "blocked", "held", "waiting", "outsider", "stale", "silent", "unlinked", "untagged", "closed-upstream"
+    ]
     work: str | None
     seat: str | None = None
     mode: Mode | None

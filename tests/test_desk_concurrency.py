@@ -2,7 +2,8 @@
 released together at a barrier, against a fresh copy of a migrated database. The invariants are
 plan §2's (one item per subject, deliveries deduped, one open item per seat, version CAS, epoch
 fencing with requeue, outcome auto-close, one sweep at a time) and 6.2's (one item per linked
-subject, the fold on edit, no work out of triage, DONE only on evidence, cost booked once).
+subject, the fold on edit, no work out of triage, DONE only on evidence, cost booked once, a parent
+closed only after its children, one release in flight per repo).
 
 Each round arranges its race and returns what it saw; the test asserts on that, round by round."""
 
@@ -21,9 +22,9 @@ import pytest
 from conftest import up_seat
 from fastapi import HTTPException
 
-from ashigaru.desk import api, auth, dispatch, intake, outcomes, store, sweep, webhooks
+from ashigaru.desk import api, auth, dispatch, intake, outcomes, releases, store, sweep, webhooks
 from ashigaru.desk.forges import Delivery, IntakeItem, github
-from ashigaru.desk.model import Kind, Role, SessionStart
+from ashigaru.desk.model import CLOSED, Kind, Role, SessionStart
 
 ITERATIONS = 100
 RACERS = 4
@@ -404,3 +405,88 @@ def _usage_reports_racing(db: Path) -> tuple[list[Any], float, float]:
         item_cost,
         read(db, lambda conn: conn.execute("SELECT sum(cost_usd) FROM spend").fetchone()[0]),
     )
+
+
+# Phase 5b: the work tree and the release lease.
+
+
+def test_a_parent_never_closes_while_a_child_or_a_release_is_open(rounds: Callable[[], Path]) -> None:
+    for _ in range(ITERATIONS):
+        results, state, still_open = _a_parent_racing_its_children(rounds())
+        assert not (state in CLOSED and still_open), (state, still_open, results)
+        closing = results[0]
+        assert closing is None or getattr(closing, "code", None) in ("children-open", "release-in-flight")
+
+
+def _a_parent_racing_its_children(db: Path) -> tuple[list[Any], str, int]:
+    """Josui closes the parent while its last child closes, another split adds a child, a release of it
+    is taken, and a reader closes what is finished: whatever the order, the parent is never closed with
+    a child open or a release in flight."""
+    (parent,) = setup(db, insert(state="queued"))
+    ((child,),) = setup(db, split(parent, "c"))
+
+    def close(item_id: str) -> Call:
+        def write(conn: sqlite3.Connection) -> None:
+            with store.transaction(conn):
+                store.update_item(conn, item_id, {"state": "done"}, "Josui Prime")
+
+        return write
+
+    def take(conn: sqlite3.Connection) -> dict[str, Any]:
+        return releases.take(conn, {"repo": REPO, "version": "1.0.0", "item": parent}, "Josui Prime")
+
+    results = race(db, close(parent), close(child), split(parent, "d"), outcomes.close_finished, take)
+    state = read(db, lambda conn: (store.get_item(conn, parent) or {})["state"])
+    flying = "SELECT count(*) FROM releases WHERE ended_at IS NULL"
+    still_open = read(
+        db, lambda conn: len(store.open_children(conn, parent)) + conn.execute(flying).fetchone()[0]
+    )
+    return results, state, still_open
+
+
+def split(parent: str, *tasks: str) -> Call:
+    def write(conn: sqlite3.Connection) -> list[str]:
+        with store.transaction(conn):
+            found = store.get_item(conn, parent) or {}
+            return outcomes.split(conn, found, [{"task": task} for task in tasks], "Josui Prime")
+
+    return write
+
+
+def test_one_release_in_flight_per_repo(rounds: Callable[[], Path]) -> None:
+    for _ in range(ITERATIONS):
+        results, in_flight = _releases_racing(rounds())
+        assert len(refused(results)) == RACERS - 1 and in_flight == 1
+        assert {getattr(loser, "code", None) for loser in refused(results)} == {"release-in-flight"}
+
+
+def _releases_racing(db: Path) -> tuple[list[Any], int]:
+    (work,) = setup(db, insert())
+
+    def take(version: str) -> Call:
+        return lambda conn: releases.take(
+            conn, {"repo": REPO, "version": version, "item": work}, "Josui Prime"
+        )
+
+    results = race(db, *(take(f"1.0.{n}") for n in range(RACERS)))
+    count = "SELECT count(*) FROM releases WHERE ended_at IS NULL"
+    return results, read(db, lambda conn: conn.execute(count).fetchone()[0])
+
+
+def test_a_release_and_a_split_of_its_item_never_both_land(rounds: Callable[[], Path]) -> None:
+    for _ in range(ITERATIONS):
+        results, leased, children = _a_release_racing_a_split(rounds())
+        assert len(refused(results)) == 1 and leased + bool(children) == 1, results
+
+
+def _a_release_racing_a_split(db: Path) -> tuple[list[Any], int, int]:
+    """A release ships the parent with all its children, so a split cannot slip children under a
+    lease, nor a lease over children still open."""
+    (work,) = setup(db, insert(state="queued"))
+
+    def take(conn: sqlite3.Connection) -> dict[str, Any]:
+        return releases.take(conn, {"repo": REPO, "version": "1.0.0", "item": work}, "Josui Prime")
+
+    results = race(db, take, split(work, "c"))
+    leased = read(db, lambda conn: conn.execute("SELECT count(*) FROM releases").fetchone()[0])
+    return results, leased, read(db, lambda conn: len(store.open_children(conn, work)))

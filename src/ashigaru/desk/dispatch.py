@@ -113,11 +113,13 @@ NEEDS_YOU = f"""
     WHERE {store.OPEN} AND seat IS NULL AND state IN ('triage', 'queued')
           AND json_extract(extra, '$.trusted') = 0
        OR {store.OPEN} AND state = 'blocked' AND (mode = 'manual' OR seat IS NULL)
+       OR {store.OPEN} AND source_closed_at IS NOT NULL
     ORDER BY state = 'blocked' DESC, updated_at DESC, id DESC
     LIMIT :limit
 """
 """Scott's blocked work and blocked work no seat holds (one cleared before its wrap), then the subjects
-intake holds for a maintainer's approval."""
+intake holds for a maintainer's approval and the items whose subject closed at the source while a
+child or a release of theirs was open."""
 
 UNSEEN_SEATS = """
     SELECT name FROM identities
@@ -1004,6 +1006,12 @@ def summary(conn: sqlite3.Connection, roster: list[dict[str, Any]]) -> dict[str,
 def _needs(item: dict[str, Any]) -> dict[str, Any]:
     if item["state"] == State.BLOCKED:
         why, text = "blocked", item["blocked_reason"]
+    elif item["source_closed_at"]:
+        subject = item["subject_key"] or item["ref"] or item["id"]
+        why, text = (
+            "closed-upstream",
+            f"{subject} closed at the source; it waits on open children or releases",
+        )
     else:
         subject = item["subject_key"] or item["ref"] or item["task"]
         author = item["extra"].get("author")

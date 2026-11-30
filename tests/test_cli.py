@@ -482,13 +482,50 @@ def test_claim_refused_exits_1(desk: FakeDesk, capsys: pytest.CaptureFixture[str
     assert "not queued" in capsys.readouterr().err
 
 
-def test_file_sends_the_fields_given(desk: FakeDesk) -> None:
-    desk.on("POST", "/v1/items/a1/file", (201, item(id="a9", state="proposed")))
-    assert main(["file", "a1", "--task", "split it", "--done-when", "tests pass", "--note", "n"]) == 0
-    assert main(["file", "a1", "--task", "bare"]) == 0
+def test_file_sends_the_fields_given_and_shows_the_refusal(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone = (410, {"detail": "file is retired: a child comes from a split", "code": "retired"})
+    desk.on("POST", "/v1/items/a1/file", gone)
+    assert main(["file", "a1", "--task", "split it", "--done-when", "tests pass", "--note", "n"]) == 1
+    assert main(["file", "a1", "--task", "bare"]) == 1
     full, bare = desk.seen
     assert full.body == {"task": "split it", "done_when": "tests pass", "note": "n"}
     assert bare.body == {"task": "bare"}
+    assert "split" in capsys.readouterr().err
+
+
+def test_split_pairs_each_child_with_its_size(desk: FakeDesk, capsys: pytest.CaptureFixture[str]) -> None:
+    made = {"outcome": item(kind="outcome", state="working"), "children": [item(id="a2", parent="a1")]}
+    desk.on("POST", "/v1/items/a1/split", (201, made))
+    assert main(["split", "a1", "--child", "header", "--child", "body", "--size", "3", "--size", "5"]) == 0
+    assert main(["split", "a1", "--child", "bare"]) == 0
+    sized, bare = desk.seen
+    assert sized.body == {"children": [{"task": "header", "size": 3}, {"task": "body", "size": 5}]}
+    assert bare.body == {"children": [{"task": "bare"}]}
+    assert "a2" in capsys.readouterr().out
+    assert main(["split", "a1", "--child", "a", "--child", "b", "--size", "3"]) == 1, "one size per child"
+    assert len(desk.seen) == len((sized, bare)), "refused before any request"
+
+
+def test_release_lists_takes_and_ends_a_lease(desk: FakeDesk, capsys: pytest.CaptureFixture[str]) -> None:
+    lease = {"id": 1, "repo": "crunchtools/x", "version": "1.2.3", "item": "a1", "started_at": "t",
+             "started_by": "Josui Prime"}  # fmt: skip
+    desk.on("GET", "/v1/releases", (200, [lease]))
+    desk.on("POST", "/v1/releases", (201, lease))
+    desk.on("DELETE", "/v1/releases/crunchtools/x", (200, lease | {"ended_at": "u", "ended_why": "ended"}))
+    assert main(["release"]) == 0
+    assert main(["release", "--all"]) == 0
+    assert main(["release", "crunchtools/x", "1.2.3", "a1"]) == 0
+    assert main(["release", "crunchtools/x", "--end"]) == 0
+    listed, every, taken, ended = desk.seen
+    assert (listed.query, every.query) == ({}, {"all": ["true"]})
+    assert taken.body == {"repo": "crunchtools/x", "version": "1.2.3", "item": "a1"}
+    assert (ended.method, ended.path) == ("DELETE", "/v1/releases/crunchtools/x")
+    assert "in flight" in capsys.readouterr().out
+    assert main(["release", "crunchtools/x", "1.2.3"]) == 1
+    assert main(["release", "crunchtools/x", "1.2.3", "--end"]) == 1
+    assert len(desk.seen) == len((listed, every, taken, ended)), "refused before any request"
 
 
 def test_file_needs_a_task(desk: FakeDesk) -> None:
@@ -2061,6 +2098,7 @@ def test_if_version_sends_if_match(desk: FakeDesk) -> None:
     desk.on("POST", "/v1/items/a1/report", (200, item(version=6)))
     for path in ("wrap", "assign", "claim", "file"):
         desk.on("POST", f"/v1/items/a1/{path}", (200, item(version=7)))
+    desk.on("POST", "/v1/items/a1/split", (201, {"outcome": item(version=7), "children": []}))
     for argv in (
         ["update", "a1", "--note", "x"],
         ["report", "a1", "DONE", "--text", "t"],
@@ -2068,9 +2106,10 @@ def test_if_version_sends_if_match(desk: FakeDesk) -> None:
         ["assign", "a1", "--seat", "Vertex 1"],
         ["claim", "a1"],
         ["file", "a1", "--task", "t"],
+        ["split", "a1", "--child", "t"],
     ):
         assert main([*argv, "--if-version", "4"]) == 0
-    assert [s.headers.get("If-Match") for s in desk.seen] == ["4"] * 6
+    assert [s.headers.get("If-Match") for s in desk.seen] == ["4"] * 7
     assert main(["update", "a1", "--note", "x"]) == 0
     assert "If-Match" not in desk.seen[-1].headers
 
