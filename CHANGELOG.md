@@ -12,6 +12,12 @@ All notable changes to this project are documented here. The format follows
   the commit (the Desk's `Finisher`, woken by `writeback.kick` from item writes, new webhook deliveries
   and the settling `status` and `work`), not at the next hourly sweep, which stays the retry.
 
+### Fixed
+
+- An item's burn counts only the hours a seat held it (its spells in `assigned` or `working`, summed),
+  not the time it waits in review on Prime's merge or release; a fix-up after review counts again. A
+  merged item awaiting release showed four times its size.
+
 ## [7.0.0] - 2026-11-30
 
 ### Added
