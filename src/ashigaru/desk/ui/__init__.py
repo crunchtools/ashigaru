@@ -52,7 +52,6 @@ SHIPPED_READ = 200
 """How many of the newest done items the board reads to find the last day's."""
 HISTORY = 60
 """How many of an item's latest events its page shows."""
-EVENTS_READ = 1000
 TITLE_WIDTH = 140
 TEXT_WIDTH = 240
 OVER = 2.0
@@ -68,27 +67,21 @@ HOSTS = {
     "Dolza": "Host work, and Red Hat work on the Vertex seats",
 }
 """What each host's seats are for, above its seats."""
-STATIONS = (
+STAGES = (
     ("Intake", (State.PROPOSED,), "Nothing new."),
     ("Triage", (State.TRIAGE,), "Nothing waits for triage."),
     ("Queued", (State.QUEUED,), "Nothing queued."),
     ("Working", (State.ASSIGNED, State.WORKING, State.BLOCKED), "No seat is working."),
     ("Review", (State.REVIEW,), "Nothing in review."),
+    ("Shipped", (State.DONE,), "Nothing shipped today."),
 )
-"""The board's stations, left to right, by the states each holds; the last, Shipped, is the done
-items of the last day."""
+"""The pipeline, left to right: each stage's label, the states it holds, and what an empty station
+says. The board's stations and an item's step bar both come from it; the board's last station holds
+only the done items of the last day."""
+STEP_OF = {state: i for i, (_, states, _) in enumerate(STAGES) for state in states}
 HOT = ("Working", "Review")
-STEP_OF = {
-    State.PROPOSED: 0,
-    State.TRIAGE: 1,
-    State.QUEUED: 2,
-    State.ASSIGNED: 3,
-    State.WORKING: 3,
-    State.BLOCKED: 3,
-    State.REVIEW: 4,
-    State.DONE: 5,
-}
-STEPS = ("Intake", "Triage", "Queued", "Working", "Review", "Shipped")
+SHIPPED = "Shipped today"
+"""The board's last station: its done items carry the seal."""
 NEEDS_TITLE = {
     "blocked": "Blocked",
     "held": "Held for your approval",
@@ -195,19 +188,22 @@ def _render(template: str, context: dict[str, Any]) -> HTMLResponse:
 
 
 def board(conn: sqlite3.Connection) -> dict[str, Any]:
-    """NEEDS YOU, the stations, and the tally."""
-    found = dispatch.status(conn)
-    owned = _owned(conn)
-    open_items = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT))
-    stations = [
-        _station(label, [row for row in open_items if row["state"] in states], empty, owned)
-        for label, states, empty in STATIONS
-    ]
-    stations.append(_station("Shipped today", _shipped(conn), "Nothing shipped today.", owned, sealed=True))
+    """NEEDS YOU, a station per stage (the last, the done items of the last day, sealed), and the
+    tally."""
+    found, owned = dispatch.status(conn), _owned(conn)
+    held = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
     summary = found["summary"]
     return {
         "needs": [_need(need, owned) for need in found["needs_you"]],
-        "stations": stations,
+        "stations": [
+            _station(
+                SHIPPED if State.DONE in states else label,
+                [row for row in held if row["state"] in states],
+                empty,
+                owned,
+            )
+            for label, states, empty in STAGES
+        ],
         "tally": f"{summary['up']} of {summary['seats']} seats up · {summary['open']} open",
     }
 
@@ -218,9 +214,8 @@ def _shipped(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [row for row in done if row["kind"] != "outcome" and (row["closed_at"] or "") >= since]
 
 
-def _station(
-    label: str, rows: list[dict[str, Any]], empty: str, owned: set[str], *, sealed: bool = False
-) -> dict[str, Any]:
+def _station(label: str, rows: list[dict[str, Any]], empty: str, owned: set[str]) -> dict[str, Any]:
+    sealed = label == SHIPPED
     return {
         "label": label,
         "count": len(rows),
@@ -313,7 +308,7 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item")
     (found,) = catalogue.annotate(conn, [found])
     hidden = private(found, _owned(conn))
-    events = store.events(conn, found["id"], 0, EVENTS_READ)[-HISTORY:]
+    events = store.latest_events(conn, found["id"], HISTORY)
     return {
         "item": {
             "id": found["id"],
@@ -323,7 +318,7 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
             "steps": _steps(found["state"]),
             "meter": _big_meter(conn, found),
             "facts": [] if hidden else _facts(conn, found),
-            "history": [_event(event, hidden) for event in reversed(events)],
+            "history": [_event(event, hidden) for event in events],
             "private": hidden,
         }
     }
@@ -358,7 +353,7 @@ def _steps(state: str) -> list[dict[str, str]]:
             if i == now
             else "",
         }
-        for i, label in enumerate(STEPS)
+        for i, (label, _, _) in enumerate(STAGES)
     ]
 
 

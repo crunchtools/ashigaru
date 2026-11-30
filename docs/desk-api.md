@@ -145,9 +145,8 @@ back as a tool error carrying the same status and detail.
 ## Web UI
 
 `/ui` is a read-only page set for Scott's browser, his phone included (`src/ashigaru/desk/ui/`):
-Jinja2 templates and one CSS file, no build step and no framework. Only the WireGuard-only vhost,
-`ashigaru.gloval.crunchtools.com` (it admits 10.44.0.0/24 and proxies nothing but `/ui`), serves it:
-the vhost sets `X-Ashigaru-Front` to a secret the Desk holds, `ASHIGARU_UI_FRONT_SECRET`, compared in
+Jinja2 templates and one CSS file, no build step and no framework. Only a private vhost, reachable
+over the WireGuard network alone and proxying nothing but `/ui`, serves it: the vhost sets `X-Ashigaru-Front` to a secret the Desk holds, `ASHIGARU_UI_FRONT_SECRET`, compared in
 constant time. Without the setting, or with the header missing or wrong, every `/ui` path, the CSS and
 JS included, answers the same 404 as a path that does not exist, so the public vhost never shows the
 pages. The secret opens nothing under `/v1`, `/mcp` or `/webhook/`, and an API key opens nothing here.
