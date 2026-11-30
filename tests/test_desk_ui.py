@@ -16,6 +16,7 @@ from conftest import up_seat
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import auth, releases, store
+from ashigaru.desk import ui as ui_module
 from ashigaru.desk.api import create_app
 
 FRONT = "front-secret-for-the-wg-vhost"
@@ -435,6 +436,11 @@ def test_an_untagged_version_shows_the_release_button_when_signed_in(
     assert "Ask Prime to release" in page
     assert f'action="/ui/items/{untagged["id"]}/release"' in page
     assert 'name="repo" value="o/r"' in page and 'name="release" value="1.4.0"' in page
+
+
+def test_the_static_files_carry_their_hash_so_a_deploy_reaches_a_cached_browser(signed: TestClient) -> None:
+    page = body(signed, "/ui")
+    assert f'href="/ui/static/desk.css?v={ui_module.STAMP}"' in page
 
 
 def test_an_untagged_version_no_lease_named_links_to_its_release_notes(

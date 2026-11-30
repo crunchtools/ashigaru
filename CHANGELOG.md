@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows
 - Needs You lists every blocked item, a seat's included, so Scott can requeue or ask about one a seat holds.
 - Every Needs You row on the web board links somewhere: its item, the item whose release lease named the version, a version's release notes, the Seats page, or the subject's source. An untagged version reads "Version never published".
 - A Needs You card that links is tappable anywhere, with a chevron; its buttons stay their own targets.
+- The web UI's stylesheet and script URLs carry a hash of their content, so a deploy reaches a browser that cached the old ones.
 - The /ashigaru skill says a seat restart is safe and needs no go-ahead: every seat resumes its conversation (`--resume`). It no longer says a restart ends a seat's conversation.
 - The /ashigaru skill says a finding is not work: Prime never files an issue or ticket to turn a finding, a test or its own fix into a Desk item.
 - CI: a release dispatch takes optional `item` and `includes` inputs (sdlc 0.23.0), so the release PR's

@@ -21,6 +21,7 @@ the Vertex lane, shows as "Your session" with its id, state and meter, never its
 question or history text. That keeps his Red Hat work off a page a browser renders.
 """
 
+import hashlib
 import hmac
 import re
 import sqlite3
@@ -50,6 +51,9 @@ STATIC = {
     "desk.js": (HERE / "static" / "desk.js", "text/javascript"),
 }
 """The UI's static files, by name: each one's fixed path and media type, so no request picks a path."""
+STAMP = hashlib.sha256(b"".join(path.read_bytes() for path, _ in STATIC.values())).hexdigest()[:10]
+TEMPLATES.globals["stamp"] = STAMP
+"""The static files' hash, on their URLs, so a deploy that changes them reaches a browser that cached them."""
 UPDATED = "X-Desk-Updated"
 """The response header that says when a fragment's data was read, for the page's freshness line."""
 PAGES = ("board", "item", "seats")
