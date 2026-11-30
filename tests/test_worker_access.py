@@ -79,9 +79,9 @@ class DesktopKeysTest(unittest.TestCase):
     def test_a_seat_is_never_a_login_on_a_desktop(self) -> None:
         for kind in ("max", "vertex", "prime"):
             logins = seat_access.seat_key_logins(
-                self.TARGETS, kind, "dolza", {"gloval": "10.0.0.1", "dolza": "10.0.0.2"}, DESKTOPS
+                self.TARGETS, kind, "dolza", {"gloval": "203.0.113.1", "dolza": "203.0.113.2"}, DESKTOPS
             )
-            self.assertEqual(logins, [{"host": "gloval", "user": "root", "pin": "10.0.0.1"}], kind)
+            self.assertEqual(logins, [{"host": "gloval", "user": "root", "pin": "203.0.113.1"}], kind)
 
     def test_a_removed_seat_never_touches_a_desktops_keys(self) -> None:
         owners = seat_access.seat_key_owners(self.TARGETS, DESKTOPS)
@@ -89,12 +89,12 @@ class DesktopKeysTest(unittest.TestCase):
 
     def test_own_kinds_still_log_in_on_their_own_server(self) -> None:
         targets = [{"host": "exedore", "users": [], "kinds": [], "own_kinds": ["max"], "own_users": ["root"]}]
-        logins = seat_access.seat_key_logins(targets, "max", "exedore", {"exedore": "10.0.0.3"}, DESKTOPS)
-        self.assertEqual(logins, [{"host": "exedore", "user": "root", "pin": "10.0.0.3"}])
+        logins = seat_access.seat_key_logins(targets, "max", "exedore", {"exedore": "203.0.113.3"}, DESKTOPS)
+        self.assertEqual(logins, [{"host": "exedore", "user": "root", "pin": "203.0.113.3"}])
 
     def test_own_kinds_get_no_login_on_a_server_they_do_not_run_on(self) -> None:
         targets = [{"host": "exedore", "users": [], "kinds": [], "own_kinds": ["max"], "own_users": ["root"]}]
-        logins = seat_access.seat_key_logins(targets, "max", "gloval", {"exedore": "10.0.0.3"}, DESKTOPS)
+        logins = seat_access.seat_key_logins(targets, "max", "gloval", {"exedore": "203.0.113.3"}, DESKTOPS)
         self.assertEqual(logins, [])
 
     def test_the_seat_role_writes_and_removes_keys_only_through_the_filters(self) -> None:
