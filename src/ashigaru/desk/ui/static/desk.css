@@ -77,14 +77,14 @@ nav.tabs a[aria-current="page"] { background: var(--ai); color: var(--sheet); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 /* pipeline */
-.pipe { display: grid; grid-template-columns: repeat(6, minmax(170px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+.pipe { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
 .station { display: grid; align-content: start; gap: 8px; min-width: 0; }
 .station-head { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 2px; border-bottom: 2px solid var(--rule); }
 .station-head .n { font-family: var(--f-mono); color: var(--ink-2); }
 .station.hot .station-head { border-bottom-color: var(--ai); }
 .card, a.card { background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--r); padding: 10px 11px; display: grid; gap: 6px; text-align: left; color: inherit; text-decoration: none; width: 100%; }
 .card:hover { border-color: var(--ai); text-decoration: none; }
-.card .t { font-weight: 500; line-height: 1.35; }
+.card .t { font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
 .meta { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; }
 .meta .r { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
 .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--ai-wash); color: var(--ai); white-space: nowrap; }

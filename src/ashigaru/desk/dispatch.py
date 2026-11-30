@@ -112,7 +112,7 @@ NEEDS_YOU = f"""
     SELECT * FROM items
     WHERE {store.OPEN} AND seat IS NULL AND state IN ('triage', 'queued')
           AND json_extract(extra, '$.trusted') = 0
-       OR {store.OPEN} AND state = 'blocked' AND (mode = 'manual' OR seat IS NULL)
+       OR {store.OPEN} AND state = 'blocked'
        OR {store.OPEN} AND source_closed_at IS NOT NULL
        OR state IN ('done', 'wontdo', 'abandoned') AND json_extract(extra, '$.reopened_shipped') IS NOT NULL
           AND EXISTS (SELECT 1 FROM subjects s WHERE s.subject_key = items.subject_key AND s.state = 'open')
@@ -122,8 +122,8 @@ NEEDS_YOU = f"""
     ORDER BY state = 'blocked' DESC, updated_at DESC, id DESC
     LIMIT :limit
 """
-"""Scott's blocked work and blocked work no seat holds (one cleared before its wrap), then the subjects
-intake holds for a maintainer's approval and the items whose subject closed at the source while a
+"""Every blocked item, held by a seat or not (one no seat holds was cleared before its wrap), then
+the subjects intake holds for a maintainer's approval and the items whose subject closed at the source while a
 child or a release of theirs was open, the sealed items whose subject reopened while it stays open and
 no item fixes them yet, the items triage holds for Scott, and the work a seat holds past its envelope."""
 

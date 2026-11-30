@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Needs You lists every blocked item, a seat's included, so Scott can requeue or ask about one a seat holds.
 - The /ashigaru skill says a seat restart is safe and needs no go-ahead: every seat resumes its conversation (`--resume`). It no longer says a restart ends a seat's conversation.
 - The /ashigaru skill says a finding is not work: Prime never files an issue or ticket to turn a finding, a test or its own fix into a Desk item.
 - CI: a release dispatch takes optional `item` and `includes` inputs (sdlc 0.23.0), so the release PR's
@@ -25,6 +26,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The web board's pipeline wraps its stations to a second row instead of clipping the last one on a narrow screen.
 - NEEDS YOU flags an untagged CHANGELOG version only above the repo's newest tagged release: a gap
   below one is history. About 135 hand-cut versions across the fleet buried the board's real rows.
 - The web UI labels Scott's manual work "Manual" (not "Your session"), tags it manual on the Working
