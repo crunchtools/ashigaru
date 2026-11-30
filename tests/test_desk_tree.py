@@ -1,0 +1,459 @@
+"""Plan §1's work tree, one level deep, and §4's "one release in flight per repo": the split, the close
+guard every caller meets (settling included), and the release lease, which a release PR's merge or close
+ends."""
+
+import dataclasses
+import sqlite3
+from http.client import (
+    CONFLICT,
+    CREATED,
+    FORBIDDEN,
+    NOT_FOUND,
+    OK,
+    PRECONDITION_FAILED,
+    UNPROCESSABLE_ENTITY,
+)
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import Keys, record, up_seat
+from fastapi.testclient import TestClient
+
+from ashigaru.desk import outcomes, releases, store, subjects
+from ashigaru.desk.forges import IntakeItem
+from ashigaru.desk.model import Kind
+
+JOSUI, MINE = "Josui Prime", "Exedore 1 - Max"
+REPO = "crunchtools/trentina"
+OTHER_REPO = "crunchtools/rotv"
+POINTS = (3, 5)
+SIX_TWO = 15
+"""Schema 15, the last the Desk running before this migration knows."""
+
+
+def made(client: TestClient, **fields: Any) -> dict[str, Any]:
+    response = record(client, {"task": "t", "repo": REPO, "lane": "exedore-max", **fields})
+    assert response.status_code == CREATED, response.text
+    return response.json()
+
+
+def split(client: TestClient, keys: Keys, item_id: str, *tasks: str, **headers: str) -> Any:
+    body = {"children": [{"task": task, "size": size} for task, size in zip(tasks, POINTS, strict=False)]}
+    return client.post(f"/v1/items/{item_id}/split", headers={**keys[JOSUI], **headers}, json=body)
+
+
+def subject(number: int, *, state: str = "closed", title: str = "t", kind: Kind = Kind.OUTCOME) -> IntakeItem:
+    path = "issues" if kind == Kind.OUTCOME else "pull"
+    return IntakeItem(
+        subject_key=f"{REPO}#{number}",
+        title=title,
+        ref=f"https://github.com/{REPO}/{path}/{number}",
+        source="github",
+        repo=REPO,
+        kind=kind,
+        closed=state != "open",
+        merged=state == "merged",
+        updated_at="2099-01-01T00:00:00Z",
+    )
+
+
+def settle(conn: sqlite3.Connection, item: IntakeItem) -> list[str]:
+    with store.transaction(conn):
+        subjects.record(conn, item, "webhook")
+        return subjects.settle(conn, item.subject_key)
+
+
+# The split
+
+
+def test_a_split_makes_the_item_an_outcome_with_children_in_triage(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    big = made(client, subject_key=f"{REPO}#7", state="triage", size=13)
+    response = split(client, keys, big["id"], "parse the header", "parse the body")
+    assert response.status_code == CREATED, response.text
+    outcome, children = response.json()["outcome"], response.json()["children"]
+    assert (outcome["id"], outcome["kind"], outcome["state"], outcome["subject_key"]) == (
+        big["id"], "outcome", "working", f"{REPO}#7",
+    )  # fmt: skip
+    assert [(c["task"], c["size"], c["state"], c["parent"]) for c in children] == [
+        ("parse the header", POINTS[0], "triage", big["id"]),
+        ("parse the body", POINTS[1], "triage", big["id"]),
+    ]
+    assert {(c["repo"], c["lane"], c["kind"]) for c in children} == {(REPO, "exedore-max", "story")}
+    assert len({c["id"] for c in children} | {big["id"]}) == len(children) + 1, "each its own id"
+    row = next(o for o in client.get("/v1/outcomes", headers=keys[JOSUI]).json() if o["id"] == big["id"])
+    assert (row["total"], row["open"]) == (len(children), len(children))
+
+
+def test_a_split_is_refused_for_a_seat_and_for_an_item_closed_held_or_a_child(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, MINE, lane="exedore-max")
+    queued = made(client, state="queued")
+    seat_try = client.post(
+        f"/v1/items/{queued['id']}/split", headers=keys[MINE], json={"children": [{"task": "c"}]}
+    )
+    assert seat_try.status_code == FORBIDDEN
+    closed = made(client, state="done")
+    held = made(client, seat=MINE, state="working")
+    child = split(client, keys, queued["id"], "c").json()["children"][0]
+    for refused in (closed, held, child):
+        response = split(client, keys, refused["id"], "grandchild")
+        assert response.status_code == CONFLICT and response.json()["code"] == "unsplittable", refused
+    assert (
+        client.post(f"/v1/items/{queued['id']}/split", headers=keys[JOSUI], json={"children": []}).status_code
+        == UNPROCESSABLE_ENTITY
+    )
+    assert split(client, keys, "a999", "c").status_code == NOT_FOUND
+
+
+def test_a_split_names_the_version_it_read(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
+    item = made(client, state="queued")
+    read = (store.get_item(conn, item["id"]) or {})["version"]
+    client.patch(f"/v1/items/{item['id']}", headers=keys[JOSUI], json={"note": "moved"})
+    late = split(client, keys, item["id"], "c", **{"If-Match": str(read)})
+    assert late.status_code == PRECONDITION_FAILED
+    assert conn.execute("SELECT count(*) FROM items WHERE parent = ?", (item["id"],)).fetchone()[0] == 0
+
+
+# The close guard
+
+
+def test_no_caller_closes_a_parent_while_a_child_is_open_and_the_last_child_closes_it(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    parent = made(client, state="queued")
+    first, second = (c["id"] for c in split(client, keys, parent["id"], "a", "b").json()["children"])
+    for attempt in (
+        client.patch(f"/v1/items/{parent['id']}", headers=keys[JOSUI], json={"state": "done"}),
+        client.post(f"/v1/items/{parent['id']}/wrap", headers=keys[JOSUI], json={"force": True}),
+    ):
+        assert attempt.status_code == CONFLICT and attempt.json()["code"] == "children-open", attempt.text
+        assert first in attempt.json()["detail"]
+    client.patch(f"/v1/items/{first}", headers=keys[JOSUI], json={"state": "done"})
+    assert outcomes.close_finished(conn) == []
+    client.patch(f"/v1/items/{second}", headers=keys[JOSUI], json={"state": "wontdo"})
+    assert client.get("/v1/status", headers=keys[JOSUI]).status_code == OK  # a read closes what is due
+    assert (store.get_item(conn, parent["id"]) or {})["state"] == "done"
+
+
+def test_a_child_that_opens_again_opens_its_closed_parent(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    parent = made(client, state="queued")
+    (child,) = (c["id"] for c in split(client, keys, parent["id"], "a").json()["children"])
+    client.patch(f"/v1/items/{child}", headers=keys[JOSUI], json={"state": "done"})
+    assert outcomes.close_finished(conn) == [parent["id"]]
+    client.patch(f"/v1/items/{child}", headers=keys[JOSUI], json={"state": "queued", "size": 2})
+    assert (store.get_item(conn, parent["id"]) or {})["state"] == "working"
+
+
+def test_settling_keeps_a_parent_with_an_open_child_open_and_shows_it(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    key = f"{REPO}#7"
+    parent = made(client, subject_key=key, state="triage")
+    (child,) = (c["id"] for c in split(client, keys, parent["id"], "a").json()["children"])
+    assert settle(conn, subject(7)) == [parent["id"]]
+    held = store.get_item(conn, parent["id"]) or {}
+    assert held["state"] == "working" and held["source_closed_at"]
+    needs = client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]
+    assert [(n["why"], n["work"]) for n in needs] == [("closed-upstream", parent["id"])]
+    version = (store.get_item(conn, parent["id"]) or {})["version"]
+    client.get("/v1/work", headers=keys[JOSUI])
+    assert (store.get_item(conn, parent["id"]) or {})["version"] == version, "a read writes nothing more"
+    client.patch(f"/v1/items/{child}", headers=keys[JOSUI], json={"state": "done"})
+    client.get("/v1/status", headers=keys[JOSUI])
+    assert (store.get_item(conn, parent["id"]) or {})["state"] == "done"
+
+
+def test_a_reopened_subject_clears_the_mark(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
+    parent = made(client, subject_key=f"{REPO}#7", state="triage")
+    split(client, keys, parent["id"], "a")
+    settle(conn, subject(7))
+    settle(conn, subject(7, state="open"))
+    found = store.get_item(conn, parent["id"]) or {}
+    assert (found["state"], found["source_closed_at"]) == ("working", None)
+
+
+# The release lease
+
+
+def lease(client: TestClient, keys: Keys, item: str, version: str = "1.2.3", repo: str = REPO) -> Any:
+    return client.post(
+        "/v1/releases", headers=keys[JOSUI], json={"repo": repo, "version": version, "item": item}
+    )
+
+
+def test_one_release_in_flight_per_repo(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
+    item = made(client, state="queued")["id"]
+    taken = lease(client, keys, item, "v1.2.3", REPO.upper())
+    assert taken.status_code == CREATED, taken.text
+    assert (taken.json()["repo"], taken.json()["version"], taken.json()["ended_at"]) == (REPO, "1.2.3", None)
+    second = lease(client, keys, item, "1.2.4")
+    assert second.status_code == CONFLICT and second.json()["code"] == "release-in-flight"
+    assert "1.2.3" in second.json()["detail"]
+    assert lease(client, keys, item, repo="crunchtools/rotv").status_code == CREATED, "another repo is free"
+    assert [r["repo"] for r in client.get("/v1/releases", headers=keys[MINE]).json()] == [
+        "crunchtools/rotv",
+        REPO,
+    ]
+    assert lease(client, keys, "a999").status_code == NOT_FOUND
+    seat = client.post(
+        "/v1/releases", headers=keys[MINE], json={"repo": REPO, "version": "1.0.0", "item": item}
+    )
+    assert seat.status_code == FORBIDDEN
+    ended = client.delete(f"/v1/releases/{REPO}", headers=keys[JOSUI])
+    assert ended.status_code == OK and (ended.json()["ended_why"], ended.json()["ended_by"]) == (
+        "ended",
+        JOSUI,
+    )
+    assert client.delete(f"/v1/releases/{REPO}", headers=keys[JOSUI]).status_code == NOT_FOUND
+    assert lease(client, keys, item, "1.2.4").status_code == CREATED
+    every = client.get("/v1/releases", params={"all": "true"}, headers=keys[JOSUI]).json()
+    assert [(r["repo"], r["version"]) for r in every] == [
+        (REPO, "1.2.4"), ("crunchtools/rotv", "1.2.3"), (REPO, "1.2.3"),
+    ]  # fmt: skip
+
+
+def test_a_release_waits_for_every_child(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
+    parent = made(client, state="queued")["id"]
+    (child,) = (c["id"] for c in split(client, keys, parent, "a").json()["children"])
+    refused = lease(client, keys, parent)
+    assert refused.status_code == CONFLICT and refused.json()["code"] == "children-open"
+    client.patch(f"/v1/items/{child}", headers=keys[JOSUI], json={"state": "done"})
+    assert lease(client, keys, parent).status_code == CREATED
+
+
+def shipped(conn: sqlite3.Connection, parent: str, *repos: str) -> list[str]:
+    """Split `parent` into one child per repo, each done with a merged PR there; the children's ids."""
+    with store.transaction(conn):
+        found = store.get_item(conn, parent) or {}
+        children = outcomes.split(conn, found, [{"task": repo} for repo in repos], JOSUI)
+        for number, (child, repo) in enumerate(zip(children, repos, strict=True), start=100):
+            store.update_item(conn, child, {"state": "done", "pr": f"{repo}#{number}"}, JOSUI)
+    return children
+
+
+def test_a_release_records_the_children_it_ships_in_its_repo(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    parent = made(client, state="queued")["id"]
+    here, there, also_here = shipped(conn, parent, REPO, OTHER_REPO, REPO.upper())
+    taken = lease(client, keys, parent)
+    assert taken.json()["children"] == [here, also_here]
+    assert taken.json()["includes"] == f"Includes: {here}, {also_here}"
+    other = lease(client, keys, parent, repo=OTHER_REPO).json()
+    assert (other["children"], other["includes"]) == ([there], f"Includes: {there}")
+    bare = made(client, state="queued")["id"]
+    alone = lease(client, keys, bare, repo="crunchtools/acquacotta").json()
+    assert (alone["children"], alone["includes"]) == ([], None)
+    triage = made(client, state="triage")["id"]
+    refused = lease(client, keys, triage, repo="crunchtools/memory")
+    assert refused.status_code == CONFLICT and refused.json()["code"] == "unready"
+    finished = made(client, state="queued")["id"]
+    (child,) = (c["id"] for c in split(client, keys, finished, "docs only").json()["children"])
+    client.patch(f"/v1/items/{child}", headers=keys[JOSUI], json={"state": "done"})
+    assert outcomes.close_finished(conn) == [finished], "no code shipped: nothing to wait for"
+    late = lease(client, keys, finished, repo="crunchtools/memory")
+    assert late.status_code == CONFLICT and late.json()["code"] == "closed"
+
+
+def test_a_parent_spanning_repos_closes_once_every_release_has_merged(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    parent = made(client, state="queued")["id"]
+    shipped(conn, parent, REPO, OTHER_REPO)
+    assert outcomes.close_finished(conn) == [], "its children shipped code: it waits for its releases"
+    done = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "done"})
+    assert done.status_code == CONFLICT and done.json()["code"] == "unreleased"
+    assert REPO in done.json()["detail"] and OTHER_REPO in done.json()["detail"]
+    lease(client, keys, parent)
+    lease(client, keys, parent, repo=OTHER_REPO)
+    flying = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "wontdo"})
+    assert flying.status_code == CONFLICT and flying.json()["code"] == "release-in-flight"
+    for number, repo, state in ((40, REPO, "working"), (41, OTHER_REPO, "done")):
+        with store.transaction(conn):
+            store.link_subject(conn, f"{repo}#{number}", parent, "intake")
+        title = f"chore: release 1.2.3 ({parent})"
+        release_pr = subject(number, state="merged", title=title, kind=Kind.STORY)
+        settle(conn, dataclasses.replace(release_pr, repo=repo, subject_key=f"{repo}#{number}"))
+        outcomes.close_finished(conn)
+        assert (store.get_item(conn, parent) or {})["state"] == state, repo
+    assert [r["ended_why"] for r in releases.leases(conn, include_ended=True)] == ["merged", "merged"]
+
+
+def test_an_unmerged_release_keeps_the_parent_from_closing_done(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    parent = made(client, state="queued")["id"]
+    shipped(conn, parent, REPO)
+    lease(client, keys, parent)
+    client.delete(f"/v1/releases/{REPO}", headers=keys[JOSUI])
+    done = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "done"})
+    assert done.status_code == CONFLICT and done.json()["code"] == "unreleased"
+    wontdo = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "wontdo"})
+    assert wontdo.status_code == OK, "abandoning the release is still an admin's call"
+
+
+def test_settling_holds_a_parent_with_a_release_owed(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    parent = made(client, subject_key=f"{REPO}#7", state="triage")["id"]
+    shipped(conn, parent, REPO)
+    assert settle(conn, subject(7)) == [parent]
+    assert (store.get_item(conn, parent) or {})["source_closed_at"], "held for its release, not closed"
+    assert subjects.hygiene(conn) == [], "and not marked again"
+    lease(client, keys, parent)
+    link(conn, 40, parent)
+    settle(conn, subject(40, state="merged", title=f"release 1.2.3 ({parent})", kind=Kind.STORY))
+    assert (store.get_item(conn, parent) or {})["state"] == "done", "the release PR closes it"
+
+
+# Sealed once shipped
+
+
+def released(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> tuple[str, str]:
+    """A parent on issue #7 whose one child shipped in a merged release 1.2.3: (parent, child)."""
+    parent = made(client, subject_key=f"{REPO}#7", state="triage")["id"]
+    (child,) = shipped(conn, parent, REPO)
+    settle(conn, subject(7))
+    lease(client, keys, parent)
+    link(conn, 40, parent)
+    settle(conn, subject(40, state="merged", title=f"release 1.2.3 ({parent})", kind=Kind.STORY))
+    assert (store.get_item(conn, parent) or {})["state"] == "done"
+    return parent, child
+
+
+@pytest.mark.parametrize("state", ["queued", "working", "wontdo"])
+def test_an_item_shipped_in_a_merged_release_is_sealed_for_everyone(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, state: str
+) -> None:
+    for item in released(client, keys, conn):
+        moved = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": state})
+        assert moved.status_code == CONFLICT and moved.json()["code"] == "sealed", item
+        assert moved.json()["detail"] == f"shipped in {REPO} 1.2.3; file a new issue that links to it"
+        assert (store.get_item(conn, item) or {})["state"] == "done"
+
+
+def test_an_item_closed_with_no_merged_release_opens_again(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    client.delete(f"/v1/releases/{REPO}", headers=keys[JOSUI])
+    client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": "wontdo"})
+    again = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": "queued"})
+    assert again.status_code == OK, again.text
+
+
+def test_a_shipped_items_subject_reopening_is_shown_not_requeued(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    parent, _ = released(client, keys, conn)
+    assert settle(conn, subject(7, state="open")) == []
+    found = store.get_item(conn, parent) or {}
+    assert found["state"] == "done" and found["extra"]["reopened_shipped"]["release"] == f"{REPO} 1.2.3"
+    needs = client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]
+    assert [(n["why"], n["work"]) for n in needs] == [("reopened-shipped", parent)]
+    assert f"shipped in {REPO} 1.2.3" in needs[0]["text"]
+    settle(conn, subject(7))
+    needs = client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]
+    assert needs == [], "closed again at the source, it needs nobody"
+
+
+def link(conn: sqlite3.Connection, number: int, item: str) -> None:
+    with store.transaction(conn):
+        store.link_subject(conn, f"{REPO}#{number}", item, "intake")
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+def test_the_release_pr_merging_or_closing_ends_the_lease(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, state: str
+) -> None:
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    link(conn, 40, item)
+    settle(conn, subject(40, state=state, title=f"chore: release v1.2.3 ({item})", kind=Kind.STORY))
+    (ended,) = client.get("/v1/releases", params={"all": "true"}, headers=keys[JOSUI]).json()
+    assert (ended["ended_why"], ended["pr"], ended["ended_by"]) == (state, f"{REPO}#40", "desk")
+
+
+@pytest.mark.parametrize(
+    "title", ["chore: release 1.2.30 ({item})", "chore: release 11.2.3 ({item})", "chore: release 1.2.3 (a1)"]
+)
+def test_a_pr_that_is_not_the_release_leaves_the_lease(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, title: str
+) -> None:
+    made(client, state="queued")
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    link(conn, 40, item)
+    settle(conn, subject(40, state="merged", title=title.format(item=item), kind=Kind.STORY))
+    assert releases.in_flight(conn, REPO) is not None
+
+
+def test_a_strangers_pr_or_one_from_before_the_lease_leaves_it(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    settle(conn, subject(41, state="merged", title=f"release 1.2.3 ({item})", kind=Kind.STORY))
+    assert releases.in_flight(conn, REPO) is not None, "linked to nothing, by nobody trusted"
+    link(conn, 42, item)
+    old = subject(42, state="closed", title=f"release 1.2.3 ({item})", kind=Kind.STORY)
+    with store.transaction(conn):
+        subjects.record(conn, old, "webhook")
+        conn.execute(
+            "UPDATE subjects SET source_updated_at = '2000-01-01T00:00:00Z' WHERE subject_key = ?",
+            (old.subject_key,),
+        )
+    assert subjects.hygiene(conn) == [] and releases.in_flight(conn, REPO) is not None
+
+
+def test_a_failed_dispatch_ends_the_lease_it_took(conn: sqlite3.Connection) -> None:
+    with store.transaction(conn):
+        item = store.insert_item(conn, {"task": "t"}, JOSUI)
+
+    def refuse(taken: dict[str, Any]) -> None:
+        raise OSError(f"dispatch {taken['version']}: HTTP 422")
+
+    with pytest.raises(OSError):
+        releases.take(conn, {"repo": REPO, "version": "1.2.3", "item": item}, JOSUI, refuse)
+    assert releases.in_flight(conn, REPO) is None
+    assert releases.leases(conn, include_ended=True)[0]["ended_why"] == "dispatch-failed"
+    sent: list[dict[str, Any]] = []
+    releases.take(conn, {"repo": REPO, "version": "1.2.3", "item": item}, JOSUI, sent.append)
+    assert [lease["version"] for lease in sent] == ["1.2.3"] and releases.in_flight(conn, REPO)
+
+
+# The migration
+
+
+def columns(conn: sqlite3.Connection) -> dict[str, list[tuple[object, ...]]]:
+    tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    return {table: [tuple(row) for row in conn.execute(f"PRAGMA table_info({table})")] for table in tables}
+
+
+def test_the_migration_is_additive_so_the_desk_before_it_still_runs(tmp_path: Path) -> None:
+    old = store.connect(tmp_path / "old.db")
+    for number, script in enumerate(store.MIGRATIONS[:SIX_TWO], start=1):
+        for statement in filter(str.strip, script.split(";")):
+            old.execute(statement)
+        old.execute("INSERT INTO schema_version (version, applied_at) VALUES (?, 'x')", (number,))
+    before = columns(old)
+    store.migrate(old)
+    after = columns(old)
+    for table, cols in before.items():
+        assert after[table][: len(cols)] == cols, table
+    assert set(after) - set(before) == {"releases"}
+    (added,) = after["items"][len(before["items"]) :]
+    assert (added[1], added[3], added[4]) == ("source_closed_at", 0, None)  # nullable, no default
+    old.execute(  # an INSERT naming only the columns the Desk before it knows
+        "INSERT INTO items (id, task, state, created_at, updated_at, size, cost_usd) "
+        "VALUES ('a9', 't', 'queued', 'x', 'x', NULL, NULL)"
+    )
+    old.execute("UPDATE items SET state = 'done' WHERE id = 'a9'")
+    assert (store.get_item(old, "a9") or {})["source_closed_at"] is None

@@ -1,7 +1,7 @@
 ---
 name: ashigaru
-description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, claim, file, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
-argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | mcp <mint|list|revoke> ... | hook <event>]"
+description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, claim, file, split, release, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
+argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end] [--all] | mcp <mint|list|revoke> ... | hook <event>]"
 ---
 
 # /ashigaru
@@ -81,6 +81,19 @@ free (`ashigaru assign a7 --seat "Dolza 1 - Max"`), never the reverse.
   only when its PR head has a passing push from that seat (the seat's pre-push
   chain records it once sdlc's hook passes); otherwise the Desk refuses it, saying why, and it stays `working`. `wrap` is separate: `wrapping` once `/cc seat` is sent,
   `cleared` once the seat is. `after` lists the ids an item waits on.
+- **A work tree is one level deep.** An outcome (an RT ticket, an issue, a
+  one-off) has stories that name it as `parent`. `split` makes a big item an
+  outcome with children; a child is never split. A parent closes only once
+  every child has, for every caller, and then closes on its own. Settling never
+  closes it early either: a parent whose ticket or issue closes at the source
+  while a child is open stays open, under NEEDS YOU as `closed-upstream`.
+- **Shipped is sealed.** An item that shipped in a merged release never opens
+  again (409 `sealed`, admins included). Its issue or ticket reopening shows
+  under NEEDS YOU as `reopened-shipped`: file a new issue that links to it.
+- **One release in flight per repo.** `release` takes the repo's lease for a
+  version and the triaged parent it ships; a second is refused, as is a parent
+  with an open child. A parent whose work spans repos takes one release per
+  repo; it, and its RT ticket, closes only once every one has merged.
 - **Seats** are `free`, `busy-auto` (Prime's item), `busy-manual` (Scott's
   hold) or `missing` (never checked in, or its lease lapsed: no request from the
   seat for 10 minutes idle, 60 mid-turn; it keeps its work), with an item, a turn (`active` |
@@ -442,10 +455,44 @@ assigns instead.
 
 ## `file`
 
-Prime only: one proposed child per assignment of a story,
-`ashigaru file a7 --task "Split the parser" --done-when "PR open"`, under the
-story's outcome as `proposed`, which `queue` lists until Prime queues it or it
-expires. A seat is refused; what it finds comes to Prime as its Findings: line.
+Retired: the Desk refuses it (410) and records nothing. A child comes from
+`split`, the one way a work tree grows. The first line exits 1, the second is
+what replaces it:
+
+```sh
+ashigaru file a7 --task "Split the parser"
+ashigaru split a7 --child "Split the parser" --size 3
+```
+
+A seat files nothing: what it finds comes to Prime as its Findings: line.
+
+## `split`
+
+Prime, at triage, for an item too big to work as one (L, or any XL):
+`ashigaru split a7 --child "Parse the header" --child "Parse the body" --size 3 --size 5`.
+In one step `a7` becomes an outcome, keeping its id and subject, and each
+`--child` is minted under it in `triage` with its own id, in `a7`'s repo and
+lane; `--size` gives each its points, one per `--child` in order, or none.
+Refused (409 `unsplittable`) for an item closed, held by a seat, being
+released, or a child itself. Size and queue the children as any triaged item; `a7` closes once the
+last of them does, and `update`, `wrap` or settling cannot close it before
+(409 `children-open`).
+
+## `release`
+
+One release in flight per repo. `ashigaru release` lists the leases in flight
+(`--all`: the ended ones too). `ashigaru release crunchtools/trentina 6.26.0 a2100`
+takes the repo's lease for that version, carrying the parent it ships; the
+Desk refuses a second lease on the repo (409 `release-in-flight`, naming the
+one in flight) and a parent with an open child (409 `children-open`). The
+lease ends on its own when the release PR, titled with the version and
+`(a2100)`, merges or closes; `ashigaru release crunchtools/trentina --end`
+ends it by hand. The lease records the children it ships in that repo, and its
+`includes` (`--json`) is the `Includes: a2101, a2102` line to put in the release
+PR's body. A parent whose children shipped PRs in several repos takes one lease
+per repo; it does not close `done` (409 `unreleased`) until each has merged.
+Taking the lease does not dispatch the release workflow yet: run that as
+before, once the lease is held.
 
 ## `mcp`
 

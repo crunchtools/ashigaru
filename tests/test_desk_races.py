@@ -506,7 +506,7 @@ def test_r12_if_match_takes_a_version_bare_or_as_an_etag(client: TestClient, key
 
 GUARDED = [
     ("report", MINE, {"verb": "WORKING", "text": "x"}, True),
-    ("file", JOSUI, {"task": "child"}, True),
+    ("split", JOSUI, {"children": [{"task": "child"}]}, False),
     ("assign", JOSUI, {"seat": MINE}, False),
     ("claim", MINE, None, False),
 ]  # fmt: skip

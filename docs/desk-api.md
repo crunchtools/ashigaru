@@ -41,8 +41,14 @@ can return. A 409, 410 or 412 body also carries a `code`: `stale-session`,
 before CC-DONE or mid-turn), `unproven` (a seat's DONE with no passing push for
 its PR's head), `not-holder` (a push for an item the seat does not hold),
 `unready` (an assign or claim of an item in `triage` or `proposed`), `unsized`
-(a move from `triage` to `queued` with no `size`), `retired`
-(410) or `version`.
+(a move from `triage` to `queued` with no `size`), `children-open` (a close, or
+a release, of a parent with an open child), `unreleased` (a close as `done` of
+an item that owes a repo a merged release), `unsplittable` (a split of an item
+closed, held by a seat, a child itself, or being released), `release-in-flight`
+(a second release lease for a repo, or a close of an item with one in flight),
+`closed` (a release of a parent closed with its children), `sealed` (a move
+out of a closed state of an item shipped in a merged release), `retired` (410) or
+`version`.
 
 A seat's requests carry `X-Ashigaru-Session`, the Claude Code session id its
 hook was handed or its shell sees as `CLAUDE_CODE_SESSION_ID`. One that names
@@ -72,7 +78,8 @@ changes nothing. Without the header the write applies as before.
 | `POST /items/{id}/report` | the report contract: `DONE` to `review` with `text` as the result, from a seat only when the item's PR head (as the forge last reported it) has a passing push from the seat holding it in the session that took it (`POST /items/{id}/pushes`), else 409 `unproven` saying why and the item stays as it was, `BLOCKED` to `blocked` with `text` as the reason, `WORKING` to `working`, `CC-DONE` sets `memorized`; a `learned` of `none` is not recorded; takes `If-Match` |
 | `POST /items/{id}/pushes` | seats only: record one push for the item the seat holds, `{sha, result: pass\|fail}` (the full commit), at the seat's epoch: the evidence a DONE needs, which the seat's pre-push chain sends (`ashigaru hook pre-push after`, reached only once sdlc's hook passed). 409 `not-holder` unless the seat holds the item, open; 409 `stale-session` from a session the Desk ended or one other than the session that took the item. The seat's last row for a commit counts, so a later fail undoes a pass. CI's `check` run is to replace it (`dispatch.unproven` is the one place it is read) |
 | `GET /items/{id}/holder` | seats only: the pre-push check (`ashigaru hook pre-push before`), whether this session may push for the item: 200 `{item_id, seat, epoch}` when the seat holds it, open, in its current session, which took it; else the 409 a push row would get (`not-holder`, `stale-session`), so a stale seat's push stops before it leaves. Writes nothing |
-| `POST /items/{id}/file` | `desk_file`, Josui Prime only (admin; 403 for a seat, whose findings go to Prime in its report): a `proposed` child under the story's outcome; one per assignment (409 on the second); abandoned 14 days later unless Josui promotes it; takes `If-Match` |
+| `POST /items/{id}/file` | `desk_file`, retired: always 410 `retired` (admin; 403 for anyone else), and nothing is recorded. A child comes from a split. The body is still read as before (`FileChild`), so an older client sees the refusal rather than a validation error. Proposed children filed before stay, and still expire |
+| `POST /items/{id}/split` | admin, `desk_split`: `{children: [{task, size?}, ...]}` (1 to 50). In one transaction the item becomes an outcome (kind `outcome`, `working`), keeping its id and subject, and each child is minted under it, a story in `triage` with its own id, task and size, `parent` the item, in the item's `repo` and `lane`. 201 `{outcome, children}`. 409 `unsplittable` for an item closed, held by a seat, a child itself (one level deep), or with a release lease in flight; takes `If-Match` (412 `version`). See Work trees |
 | `POST /items/{id}/assign` | admin: `{seat}` names one; `{}` or `{lane}` picks the seat in the lane (default: the item's) free longest and not held by Scott. 409 when the item is closed, still in `triage` or `proposed` (`unready`), or waits on an `after` item not done, or the seat is busy (`busy`), held (`held`), missing (`missing`) or unknown; the pick skips a missing, held, busy or mid-turn seat. 409 `taken` when another seat holds the item, unless `If-Match` names the version the caller read: then the item moves, and if it was `assigned` or `working` the losing seat's session is ended (next epoch, session and lease cleared), so that seat's next request is 409 `stale-session`. No version takes Scott's item while a seat holds it (409 `held`) or an item being wrapped (409 `wrapping`). Takes `If-Match` |
 | `POST /items/{id}/wrap` | admin, `wrap` in the CLI and MCP: `{stage: wrapping}` records that `/cc seat` was sent. `{stage: cleared}` (the default) is 409 until the item is memorized (CC-DONE) or `learned` is sent, and while its seat's turn is active or its seat never reported, unless `force`; then it clears the wrap and closes an open item in `state` (`done`, `wontdo`, `abandoned`), which frees the seat. Forced or not, it is 409 `not-ready` while the item's seat is up and has started no session since it took the item (its epoch is not past the item's): the /clear never landed, so the item stays `wrapping`. `force` passes that only where the seat cannot show it: it is missing, never in a registered session, or holds an item recorded before 5.0, which names no epoch. A forced close without the clear ends the seat's session (next epoch, session and lease cleared), so its old context is fenced out (409 `stale-session`) instead of coming back to take new work; takes `If-Match` |
 | `POST /items/{id}/claim` | `desk_claim`, seats only: take a `queued` (never `triage`: 409 `unready`), seatless, `auto` item in the seat's lane whose `after` items are done. Atomic; the loser of a race gets 409. The seat must be free, unheld and have a lane: a seat with no lane claims nothing, and an item with no lane is claimed by no seat (Josui sets its lane or assigns it). Takes `If-Match` |
@@ -80,7 +87,7 @@ changes nothing. Without the header the write applies as before.
 | `GET /ci/wait` | `desk_wait`: `repo` (owner/name), full `sha` and optional `branch` (default the repo's); the commit's CI result as soon as it is not `pending`, which needs every check that branch requires to have a conclusion (see CI below), else as it stands after `timeout` seconds (default and most 90; 0 reads now). A client waits again on `pending` |
 | `GET /work` | `ashigaru work`, the whole check round: `items`, the check table (id, seat, mode, task, state, wrap, result or blocker, next, `since` the state was entered, `outcome` and its `outcome_label`, `step`: the one next step, and `needs_you`) of open items, never outcomes (an auto outcome closes once its stories all have), grouped by outcome: groups holding `needs_you` work first, then by newest, then work serving none; an item's outcome is its parent, else that of the story whose `pr` is its subject (a review), else that of the story it was filed under; with `?all=true` adding done, wontdo, abandoned and cleared ones, at most 1000 (`truncated`); `seats` as `GET /seats`; `summary` (`up`: seats not missing, `seats`, `open` items); `queue` as `GET /queue`; and `catch_up`, the issues and PRs intake recorded from the org webhook after a cursor: `new`, first seen, with title, `filed_by` (the author), lane, mode and `held`, and `reopened`, the delivery that took the source from closed to open while the item is closed, each item once. The cursor is an event seq (`after`): the `sweep` mark, or with `?since=` (or a mark that is a time) the event before the first stamped then; with neither, a day back; 422 for a time that is not one. `until` is the last event covered: the last committed when the round began, or the 1000th read when `truncated`. Events are numbered in commit order, so nothing is lost or repeated between rounds. It leaves the mark alone, though like `GET /queue` it abandons proposed children past their expiry |
 | `POST /work` | admin: the same round, then the `sweep` mark becomes its `until` (`advanced` is true), so the next round reads on from there. Only forward: when it is already there, or a concurrent round moved it further, it stays and `advanced` is false. `?since=` is 422 here, since a round read from a time could move the mark past events it never read |
-| `GET /status` | `ashigaru status` (`desk_status`), the `Board`: `busy` seats (seat, mode, item, `since`, last check-in, whole task, `outcome_label`), `free` and `missing` seat names, `summary` (`up`, `seats`, `open`), `needs_you`: manual seats idle with their `waiting_on`, Scott's holds on seats silent for a day (`stale`), Scott's blocked manual items, blocked items no seat holds (`blocked`: cleared before the wrap), a writer's PR that names no item while a seat holds an open pr-less item in its repo (`unlinked`), subjects intake holds for approval, and `outsider` subjects the sweep listed in the last day without storing them (at most 50), and `untagged` versions a repo's CHANGELOG heads with no tag for an hour (Release invariant); and `sweep`, the last run, for the board's last line; and `changes`, the caller's `GET /changes`, read without moving its mark |
+| `GET /status` | `ashigaru status` (`desk_status`), the `Board`: `busy` seats (seat, mode, item, `since`, last check-in, whole task, `outcome_label`), `free` and `missing` seat names, `summary` (`up`, `seats`, `open`), `needs_you`: manual seats idle with their `waiting_on`, Scott's holds on seats silent for a day (`stale`), Scott's blocked manual items, blocked items no seat holds (`blocked`: cleared before the wrap), a writer's PR that names no item while a seat holds an open pr-less item in its repo (`unlinked`), subjects intake holds for approval, parents whose subject closed at the source while a child is open (`closed-upstream`), items shipped in a merged release whose subject reopened at the source (`reopened-shipped`: file a new issue that links to it), and `outsider` subjects the sweep listed in the last day without storing them (at most 50), and `untagged` versions a repo's CHANGELOG heads with no tag for an hour (Release invariant); and `sweep`, the last run, for the board's last line; and `changes`, the caller's `GET /changes`, read without moving its mark |
 | `GET /changes?since=` | `ashigaru changes` (`desk_changes`), the `Changes`: each item an event touched after the caller's own `seen:<identity>` mark (else the last day, or from `since`), written by anyone but the caller (an item whose writes set only `updated_at`, `version` or `extra` is left out), once, last changed first: `new`, the `fields` its writes set, `by` (writers in order), `writes`, `at`, its outcome and `step` (NEXT); `seen_at`, `after`, `until` and `truncated` (at 1000 events) as in the catch-up. It leaves the mark alone |
 | `POST /changes` | `ashigaru changes --ack`: the same look, then the caller's seen mark moves to its `until`, only forward; `acked` is false when it was already there. Any identity, each its own mark |
 | `GET /sweep` | `ashigaru sweep` (`desk_sweep`), anyone: `configured`, `every` (seconds), `running`, and `last`, the latest run with `trigger`, `started_at`, `finished_at`, `subjects`, `new`, `closed` and `error` |
@@ -98,6 +105,9 @@ changes nothing. Without the header the write applies as before.
 | `GET /usage` | `ashigaru usage`: per seat model, context, session tokens and cost, turn and seconds in it; spend by billing source today and this month (UTC) with limits |
 | `PUT /billing/{billing}` | admin: `daily_usd`, `monthly_usd` limits |
 | `GET /outcomes` | `ashigaru outcomes`: each outcome item with its stories' total, done, blocked and open counts |
+| `GET /releases?all=` | `ashigaru release` (`desk_release`), anyone: the release leases in flight, newest first; `all=true` adds the ended ones (the newest 200 in all). Each: `id`, `repo`, `version`, `item`, `started_at`, `started_by`, `ended_at`, `ended_by`, `ended_why` (`merged`, `closed`, `ended`, `dispatch-failed`), `pr`, `children` (the ids it ships) and `includes` (`Includes: aX, aY`, null for none) |
+| `POST /releases` | admin: `{repo, version, item}` takes the repo's release lease (201), recording the children it ships. 404 for no such item; 409 `release-in-flight` while the repo has one, its detail naming it; 409 `children-open` while the item has an open child; 409 `unready` for an item in `triage` or `proposed`; 409 `closed` for a parent closed with its children. See Release leases |
+| `DELETE /releases/{owner}/{name}` | admin, `ashigaru release <repo> --end`: end the repo's lease in flight by hand (`ended_why` `ended`); 404 when it has none |
 | `GET`, `POST /identities` | admin; a POST of a retired name brings it back with no keys |
 | `DELETE /identities/{name}` | admin: retire it (keys and MCP codes revoked, its seat off the board; 409 while its seat holds open work) |
 | `GET /identities/{name}/keys` | admin or the owner; metadata only |
@@ -120,7 +130,7 @@ redact the path the same way.
 
 The tools are the shared command set: each `ashigaru` command but `mcp` and
 `hook` is the tool `desk_<command>` with the command's arguments, from
-`desk_usage` to `desk_file` (`tests/test_skill.py` fails when they drift).
+`desk_usage` to `desk_release` (`tests/test_skill.py` fails when they drift).
 `desk_wait` takes an `item_id`, polling it until it settles, or a `repo` and
 `sha` (the `GET /ci/wait` long-poll), and returns `{"result": ...}`. Each calls the REST route's own
 function with the code's identity, so authority is the API's: a refusal comes
@@ -190,11 +200,55 @@ when `/cc seat` has been sent, `cleared` once the seat is cleared. Setting a
 state stamps `assigned_at`, `queued_at` or `closed_at`; `wrap: cleared` stamps
 `cleared_at`. `version` is the seq of the item's last event, `epoch` the session that took it.
 Closing an item, clearing it, moving it to another seat, or moving it to
-`triage`, `queued` or `proposed` frees the seat that held it. Migration 16 (6.2)
+`triage`, `queued` or `proposed` frees the seat that held it. Migration 15 (6.2)
 is additive only, so a 6.1 Desk still runs on it: the `item_subjects` link table
 (each subject owned by one item, backfilled from `pr`, then `subject_key`),
-`items.size`, `items.cost_usd` and `push_evidence`.
+`items.size`, `items.cost_usd` and `push_evidence`. Migration 16 is additive too,
+so the Desk that applied 15 still runs on it: `items.source_closed_at` and the
+`releases` table.
 Times are UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+
+**Work trees.** One level deep: an outcome's stories name it as `parent`, and a
+split (`POST /items/{id}/split`) makes an item an outcome with new children in
+`triage`. A parent closes only once every child has: any write that would close
+or clear an item with an open child is 409 `children-open`, from an admin as
+from anyone, and an auto outcome no seat holds closes on its own (`all its
+stories closed`) once its last child does and it owes no release. A child that
+opens again under a closed parent opens the parent (`working`). Settling
+respects it (see Settling). A parent's releases hold it too: while one it opened
+is in flight, any close is 409 `release-in-flight`; and it closes `done` (409
+`unreleased` before) only once every repo it owes has a merged release: each
+repo whose last release it opened did not merge, and, for a parent a split made,
+each repo a `done` child's PR shipped in. A parent whose work spans repos takes
+one release per repo, all carrying its id, so it (and so its RT ticket) closes
+only when every one has merged. `wontdo` and `abandoned` stay open to an admin
+once nothing is in flight. An item shipped in a merged release (the parent it
+carries, or a child it lists) is sealed: any move out of its closed state is 409
+`sealed` ("shipped in <repo> <version>; file a new issue that links to it"),
+admins included. Its own subject reopening at the source (GitHub or RT, one path)
+never queues it again: it shows under NEEDS YOU as `reopened-shipped`, with the
+release, while the subject stays open. An item closed with no merged release
+(`wontdo`, or `done` with no PR) opens again as before.
+
+**Release leases.** One release in flight per repo: `POST /releases` records a
+lease (`repo` unique while `ended_at` is null), refused while the repo has one
+or the item has an open child, since a release ships one triaged parent with all
+its children. It records those it ships, the parent's `done` children whose work
+(their PR, else their repo) is in the lease's repo, as `children`, and
+`includes` is the line `Includes: aX, aY` the dispatcher passes into the
+release PR's body as plain text: sdlc takes it as an optional input and never
+calls the Desk. Taking a lease writes an event on the item (`release`). It ends when the release PR merges or closes: settling a PR
+subject in the lease's repo, closed or merged and changed at the source since
+the lease began, whose title carries the version (`1.2.3` or `v1.2.3`) and
+`(aN)` for the lease's item, and which is linked to that item or is its own
+trusted intake item, ends the lease (`ended_why` `merged` or `closed`, `pr` the
+subject). A PR the Desk cannot tie to the item that way (first seen already
+merged, against an item closed by then) leaves the lease for `DELETE`. Taking a
+lease does not dispatch the release: while CI is off, the `workflow_dispatch`
+stays outside the Desk, run by hand once the lease is held. The seam is
+`releases.take`'s `dispatch`, run after the lease is taken and ending it
+(`dispatch-failed`) when the forge refuses; the next step is the Desk's own
+dispatch there, after which nothing else dispatches a release.
 
 ## Webhooks
 
@@ -340,7 +394,11 @@ never closed, only given `landed_at` on merge. An item settling closed (by its e
 reopens and nothing else it names is closed or merged. A `pr` link acts only on
 merge. A re-cut moves it: an open item whose `pr` closed unmerged while another
 PR it owns is open takes the newest such as its `pr` (actor `desk`), whether the
-closing or the replacement arrives first. `GET /work` and `GET /status` run the same pass as a fallback, as they do
+closing or the replacement arrives first. Settling never closes a parent with an
+open child: it marks it `source_closed_at` instead, and it stays open under NEEDS
+YOU (`closed-upstream`) until its last child closes, when it closes; its own
+subject reopening, with nothing else it names closed or merged, clears the mark.
+Settling a PR also ends the release lease it carries (Release leases). `GET /work` and `GET /status` run the same pass as a fallback, as they do
 proposed expiry; the pass matches only items it will change, so a read with
 nothing due takes no write lock.
 

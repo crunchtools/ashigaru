@@ -328,12 +328,51 @@ class ChildLines(TypedDict, total=False):
 def file(
     desk: Desk, item: str, task: str, *, if_version: int | None = None, **lines: Unpack[ChildLines]
 ) -> dict[str, Any]:
-    """File one proposed child of this story, under its outcome; one per assignment, with its
-    done_when and note; with `if_version`, only if the story is still at that version. The MCP tool is
-    desk_file."""
+    """Retired: the Desk answers 410, and a child comes from `split`. The MCP tool is desk_file."""
     body = {"task": task, **{k: v for k, v in lines.items() if v is not None}}
     result: dict[str, Any] = desk.post(f"{_item(item)}/file", body, _match(if_version))
     return result
+
+
+def split(
+    desk: Desk,
+    item: str,
+    child: Sequence[str],
+    size: Sequence[int] | None = None,
+    if_version: int | None = None,
+) -> dict[str, Any]:
+    """Admin: the item becomes an outcome, keeping its id and subject, and each `child` is minted under
+    it in triage, with its `size` (one per child, in order, or none), in the item's repo and lane; with
+    `if_version`, only if the item is still at that version. The MCP tool is desk_split."""
+    if size is not None and len(size) != len(child):
+        raise CommandError("give one --size per --child, or none")
+    sizes: Sequence[int | None] = size if size is not None else [None] * len(child)
+    children = [
+        {"task": task, **({} if points is None else {"size": points})}
+        for task, points in zip(child, sizes, strict=True)
+    ]
+    result: dict[str, Any] = desk.post(f"{_item(item)}/split", {"children": children}, _match(if_version))
+    return result
+
+
+def release(
+    desk: Desk, repo: str | None = None, version: str | None = None, item: str | None = None, **flags: bool
+) -> Any:
+    """The release leases, one in flight per repo, with `flags` `end` and `all`. Bare: those in flight
+    (`all`: the ended ones too).
+    `repo version item` (admin): take the repo's lease for the version, carrying the item; refused while
+    the repo has one in flight or the item has an open child. `repo` with `end` (admin): end its lease
+    by hand. A lease also ends when the release PR, titled with the version and `(aN)`, merges or closes.
+    The MCP tool is desk_release."""
+    if flags.get("end"):
+        if repo is None or version or item:
+            raise CommandError("--end takes a repo alone")
+        return desk.request("DELETE", f"/v1/releases/{quote(repo, safe='/')}")
+    if repo is None and version is None and item is None:
+        return desk.get("/v1/releases", **({"all": "true"} if flags.get("all") else {}))
+    if repo is None or version is None or item is None:
+        raise CommandError("name a repo, a version and an item to take a lease, or none to list them")
+    return desk.post("/v1/releases", {"repo": repo, "version": version, "item": item})
 
 
 # Hosted MCP URLs. The CLI's alone: no MCP tool mints a credential.
@@ -401,7 +440,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     command.__name__: command
     for command in (
         *(usage, agents, status, changes, work, queue, sweep, outcomes, get, mark),
-        *(create, update, report, assign, auto, manual, wait, wrap, claim, file),
+        *(create, update, report, assign, auto, manual, wait, wrap, claim, file, split, release),
         *(mcp_mint, mcp_list, mcp_revoke),
     )
 } | {"list": items}

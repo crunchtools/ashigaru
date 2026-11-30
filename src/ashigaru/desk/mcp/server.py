@@ -50,9 +50,13 @@ from ..model import (
     NewItem,
     OutcomeRow,
     Queue,
+    Release,
+    ReleaseStart,
     Report,
     Round,
     Seat,
+    Split,
+    SplitRequest,
     Sweep,
     Usage,
     WrapUp,
@@ -366,11 +370,56 @@ def desk_file(
     note: str | None = None,
     if_version: IfVersion = None,
 ) -> Item:
-    """`ashigaru file`, Josui Prime only (admin): file one child of this story as proposed, under its
-    outcome; one per assignment."""
+    """`ashigaru file`: retired, always 410. A child comes from a split (desk_split)."""
     with desk() as (conn, who):
         body = FileChild(task=task, done_when=done_when, note=note)
         return api.file(conn, api.admin(who), item_id, body, api.Guard(version=if_version))
+
+
+@mcp.tool
+def desk_split(
+    item_id: ItemId,
+    child: Annotated[list[str], Field(description="Each child's one-line objective, in order.")],
+    size: Annotated[
+        list[int] | None, Field(description="Each child's points, one per child, in the same order.")
+    ] = None,
+    if_version: IfVersion = None,
+) -> Split:
+    """`ashigaru split`, admin only: in one transaction the item becomes an outcome, keeping its id and
+    subject, and each `child` is minted under it in triage, with its `size`, in the item's repo and
+    lane. Refused (409 unsplittable) for an item closed, held by a seat, a child itself, or being
+    released."""
+    with desk() as (conn, who):
+        try:
+            body = SplitRequest.paired(child, size)
+        except ValueError as error:
+            raise ToolError(f"422: {error}") from error
+        return api.split(conn, api.admin(who), item_id, body, api.Guard(version=if_version))
+
+
+@mcp.tool
+def desk_release(
+    repo: Annotated[str | None, Field(description="owner/name, e.g. crunchtools/ashigaru.")] = None,
+    version: Annotated[str | None, Field(description="The version it releases, e.g. 1.2.3.")] = None,
+    item_id: Annotated[str | None, Field(description="The triaged parent it ships, e.g. a204.")] = None,
+    end: Annotated[bool, Field(description="Admin: end the repo's lease in flight.")] = False,
+    all: Annotated[bool, Field(description="Listing: the ended leases too.")] = False,
+) -> Release | list[Release]:
+    """`ashigaru release`: with nothing named, the release leases in flight (`all`: ended ones too);
+    with `repo`, `version` and `item_id` (admin), take the repo's lease, refused (409) while it has one
+    in flight or the item has an open child; with `repo` and `end` (admin), end its lease by hand. A
+    lease also ends when the release PR, titled with the version and `(aN)`, merges or closes."""
+    with desk() as (conn, who):
+        if end:
+            if repo is None or version or item_id:
+                raise ToolError("422: end takes a repo alone")
+            return api.end_release(conn, api.admin(who), repo)
+        if repo is None and version is None and item_id is None:
+            return api.list_releases(conn, who, all)
+        if repo is None or version is None or item_id is None:
+            raise ToolError("422: name a repo, a version and an item_id to take a lease, or none to list")
+        body = ReleaseStart.model_validate({"repo": repo, "version": version, "item": item_id})
+        return api.start_release(conn, api.admin(who), body)
 
 
 @mcp.tool

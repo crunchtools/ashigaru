@@ -22,7 +22,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import __main__ as desk_main
-from ashigaru.desk import outcomes, store, sweep, writeback
+from ashigaru.desk import dispatch, outcomes, store, sweep, writeback
 from ashigaru.desk.api import create_app
 from ashigaru.desk.forges import FORGES, Writer, bound, github, rt
 from ashigaru.desk.model import Kind, Mode, State
@@ -373,6 +373,12 @@ def test_the_desk_resolves_a_ticket_once_its_stories_close_and_not_again_after_a
     run = sweeping(db, adapter, mark=LATE)
     assert item_for(conn, "RT#7")["state"] == State.DONE and run["error"] is None
     assert fake_rt.puts == [(7, {"Status": "resolved"})]
+    # RTs scrip fires on the Desks own resolve too, so the Desk hears it closed, as from GitHub.
+    resolved = (datetime.now(UTC) + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    post(desk, scrip(7, event="status", status="resolved", transaction=901, last_updated=resolved))
+    last = int(conn.execute("SELECT max(seq) FROM events").fetchone()[0])
+    with store.transaction(conn):
+        store.advance_mark(conn, dispatch.SWEEP, last, "test")
     # Scott reopens it in RT after the Desk closed it; the delivery records it, and the Desk leaves it.
     later = (datetime.now(UTC) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
     fake_rt.tickets[7].update(Status="open", LastUpdated=later)
@@ -380,6 +386,8 @@ def test_the_desk_resolves_a_ticket_once_its_stories_close_and_not_again_after_a
     fake_rt.puts.clear()
     sweeping(db, adapter, mark=later)
     assert fake_rt.puts == []
+    # As for a reopened GitHub issue: the round lists it under Reopened, for Prime to requeue.
+    assert [row["id"] for row in dispatch.catch_up(conn)["reopened"]] == [outcome]
 
 
 def test_a_failed_write_back_is_the_runs_error_and_is_tried_again(

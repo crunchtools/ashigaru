@@ -563,6 +563,16 @@ MARK: list[Column] = [
     ("UPDATED", lambda m: m["updated_at"]),
     ("BY", lambda m: m["updated_by"]),
 ]
+RELEASES: list[Column] = [
+    ("REPO", lambda r: r["repo"]),
+    ("VERSION", lambda r: r["version"]),
+    ("ITEM", lambda r: r["item"]),
+    ("STARTED", lambda r: r["started_at"]),
+    ("ENDED", lambda r: r.get("ended_at") or "in flight"),
+    ("WHY", lambda r: r.get("ended_why")),
+    ("PR", lambda r: r.get("pr")),
+    ("INCLUDES", lambda r: ", ".join(r.get("children") or ())),
+]
 LISTS = {"outcomes": OUTCOMES, "mcp_list": CODES}
 VIEWS: dict[str, Callable[[Any], str]] = {
     "list": lambda items: table([_row(item) for item in items], WORK),
@@ -577,4 +587,6 @@ VIEWS: dict[str, Callable[[Any], str]] = {
     "work": work,
     "mcp_mint": minted,
     "mcp_revoke": lambda code: table([code], CODES),
+    "split": lambda made: table([_row(made["outcome"]), *map(_row, made["children"])], ROW),
+    "release": lambda leases: table(leases if isinstance(leases, list) else [leases], RELEASES),
 }

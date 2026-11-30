@@ -123,3 +123,14 @@ path = "src/ashigaru/desk/sweep.py"
 item = "_forge"
 justification = "matched against five unrelated functions (relock, hooks, render, dispatch, github) on statement shape alone; no shared logic"
 classification = "gourmand_bug"
+
+# Shape, not copy: an insert and an update of an item run the same write pipeline
+# (stamp, seat, busy check, execute, record, link, occupy) by design, so a rule
+# such as the seat's one open item holds for both; update also guards a parent's
+# close. Folding them would hide which write a rule is for.
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/store.py"
+item = "insert_item"
+justification = "matched against update_item, its twin by design: one item write pipeline, insert and patch; update adds the parent's close guard, and merging them would blur which write each rule serves"
+classification = "by_design"
