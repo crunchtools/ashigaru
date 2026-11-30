@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Worker bounds seat ssh by the server a seat runs on, not by its billing (a2070, #292). The inventory names the desktops in `seat_desktops` (Dolza, breetai). `host.yml` fails when a desktop's `seat_fence_ssh` max or vertex list misses a desktop, when another host's (Exedore's, gloval's) names one, or when `seat_access_targets` names one. The seat role no longer writes or removes a seat key in a desktop's `authorized_keys`: `seat-ssh` in crunchtools/josui is the only writer there. gloval and Exedore stay the Worker's to manage. Inventories must add `seat_desktops`; the seat and seat_host roles refuse to run without it.
+
 ### Fixed
 
 - The Worker installs its root-owned seat-host tools to `/var/lib/ashigaru/libexec` instead of `/usr/local/libexec` (a2068, #290). These are the fence hook and loader, `ashigaru-seats`, `-kv`, `-grant` and `-seat-attach`, `check_seat_audit`, `seat-audit-report` and `openbao-configure`, plus `seats.tsv`. On an image-mode host `/usr/local` is read-only image content, so the copies only landed under `bootc usr-overlay` and were lost at the next boot: gloval's reboot on 2026-11-29 left `seat-audit-check.service` failing and the host degraded. A local fcontext rule labels the new directory `bin_t` so systemd and the OCI runtime can run what is there. The OCI hook file, the audit unit, the loader's pinned hook path and sha, and the seat, gateway, openbao and adopt tasks all use the new path. `host.yml` removes the old copies last.
