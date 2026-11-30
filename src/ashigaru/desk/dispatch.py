@@ -1145,15 +1145,23 @@ def _silent_seat(seat: dict[str, Any], busy: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def status(conn: sqlite3.Connection) -> dict[str, Any]:
-    """`ashigaru status`, the board a person reads: each busy seat with its work in full, the free and
-    missing seats by name, the tally, and NEEDS YOU: each manual seat idle on what it last said, then
-    each busy seat gone silent, then blocked work (Scott's, and any no seat holds), then subjects held
-    for his approval, outsiders' subjects, writers' PRs that name no item (`unlinked`), and versions a
-    CHANGELOG heads that have no tag (`untagged`, releases.py)."""
+def _settle(conn: sqlite3.Connection) -> None:
+    """Settle items whose subject moved, close finished outcomes, and send what that closed back to
+    its source."""
     subjects.hygiene(conn)
     served.close_finished(conn)
     writeback.kick()  # what settling closed reaches its source now
+
+
+def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
+    """`ashigaru status`, the board a person reads: each busy seat with its work in full, the free and
+    missing seats by name, the tally, and NEEDS YOU: each manual seat idle on what it last said, then
+    each busy seat gone silent, then every blocked item, then subjects held for his approval, outsiders'
+    subjects, writers' PRs that name no item (`unlinked`), and versions a CHANGELOG heads that have no
+    tag (`untagged`, releases.py). `settle` runs the subjects' hygiene first; the web board, which polls,
+    leaves that to the sweep and the webhooks."""
+    if settle:
+        _settle(conn)
     roster = seats(conn)
     working = [row for row in roster if row["status"] == SeatStatus.BUSY]
     items = {
@@ -1220,9 +1228,7 @@ def work(conn: sqlite3.Connection, show_all: bool = False, since: str | None = N
     many items are open, the queue, and the catch-up. The check table stops at QUEUE_LIMIT rows
     (`truncated`); GET /v1/items pages the rest. Like every view of the queue, it first settles items
     whose subject moved (subjects.hygiene)."""
-    subjects.hygiene(conn)
-    served.close_finished(conn)
-    writeback.kick()  # what settling closed reaches its source now
+    _settle(conn)
     items = store.check(conn, show_all, limit=QUEUE_LIMIT + 1)
     roster = seats(conn)
     return {

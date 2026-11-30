@@ -102,7 +102,7 @@ NEEDS_TITLE = {
     "stale": "Your seat went quiet",
     "silent": "A seat went silent",
     "unlinked": "A PR names no item",
-    "untagged": "Merged, not released",
+    "untagged": "Version never published",
     "closed-upstream": "Closed at the source",
     "reopened-shipped": "Shipped work reopened",
     "triage-approval": "Approve a size",
@@ -270,7 +270,7 @@ SAID = {
 def board(conn: sqlite3.Connection) -> dict[str, Any]:
     """NEEDS YOU, a station per stage (the last, the done items of the last day, sealed), and the
     tally."""
-    found, owned = dispatch.status(conn), _owned(conn)
+    found, owned = dispatch.status(conn, settle=False), _owned(conn)
     held = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
     summary = found["summary"]
     return {
@@ -407,10 +407,23 @@ def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) ->
         "title": NEEDS_TITLE.get(why, why),
         "ident": need.get("work") or (_seat_label(need["seat"]) if need.get("seat") else ""),
         "tone": "bad" if why in BAD else "ai" if why in AI else "",
-        "href": f"/ui/items/{need['work']}" if need.get("work") else None,
+        "href": _need_href(need, row),
         "target": {"id": row["id"], "version": row["version"]} if row is not None else None,
         "actions": sorted(asked, key=lambda a: order.index(a["verb"])),
     }
+
+
+def _need_href(need: Mapping[str, Any], row: Mapping[str, Any] | None) -> str:
+    """Where a NEEDS YOU row leads: its item, else the item whose release lease named the version,
+    else the version's release notes, a seat's row on the Seats page, or the subject at its source."""
+    if row is not None:
+        return f"/ui/items/{row['id']}"
+    if need["why"] == "untagged":
+        return f"https://github.com/{need.get('repo')}/blob/HEAD/CHANGELOG.md"
+    if need.get("seat"):
+        return "/ui/seats"
+    ref = need.get("ref") or need.get("url") or ""
+    return ref if ref.startswith("https://") else "/ui"
 
 
 def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: set[str]) -> dict[str, Any]:
@@ -423,6 +436,9 @@ def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: se
         ref = row.get("ref") or ""
         source = {"text": row.get("subject_key") or ref, "href": ref} if ref.startswith("https://") else None
         return {"text": _clip(_title(row), TEXT_WIDTH), "source": source}
+    if need["why"] == "untagged":
+        told = f"{need.get('repo')} {need.get('version')} is in its release notes but was never published."
+        return {"text": told, "source": None}
     told = _clip(" ".join(part for part in (need.get("task"), need.get("text")) if part), TEXT_WIDTH)
     return {"text": told or None, "source": None}
 
