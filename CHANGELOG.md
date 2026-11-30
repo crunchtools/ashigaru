@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- tests/rt-scrip.t runs the RT scrip and its condition under perl against stand-ins for RT's objects (events, fields,
+  signature, failure logging), as two sdlc ci checks: `perl-image` (ci/perl.Containerfile) and `rt-scrip`.
 - Triage goes live (plan Phase 6): `POST /v1/items/{id}/triage` (admin; `ashigaru triage aN ...`,
   `desk_triage`) is the one door from intake to the queue. A duplicate closes `wontdo`; otherwise
   the item needs its own task (422 while it has intake's placeholder) and a size of 1, 2, 3, 5 or 8
