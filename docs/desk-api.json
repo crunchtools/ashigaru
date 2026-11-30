@@ -1044,6 +1044,30 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "Holder": {
+        "description": "GET /v1/items/{id}/holder: the calling seat holds the item, open, in the session that took it,\nso a push of its is evidence.",
+        "properties": {
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "seat": {
+            "title": "Seat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "seat",
+          "epoch"
+        ],
+        "title": "Holder",
+        "type": "object"
+      },
       "Identity": {
         "properties": {
           "created_at": {
@@ -6671,6 +6695,148 @@
           }
         ],
         "summary": "File",
+        "tags": [
+          "items"
+        ]
+      }
+    },
+    "/v1/items/{item_id}/holder": {
+      "get": {
+        "description": "A seat's pre-push check: may this session push for the item? 200 when the seat holds it, open, in\nits current session, which took it; else the 409 a push row would get (`POST .../pushes`), so a\nstale seat's push stops before it leaves. Seats only (403 otherwise). Writes nothing.",
+        "operationId": "item_holder_v1_items__item_id__holder_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The item's `version` the write was decided on.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The item's `version` the write was decided on.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "The seat session's epoch, from a 5.0 seat.",
+            "in": "header",
+            "name": "X-Ashigaru-Epoch",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The seat session's epoch, from a 5.0 seat.",
+              "title": "X-Ashigaru-Epoch"
+            }
+          },
+          {
+            "description": "The seat's Claude Code session id, from its hooks and its CLI.",
+            "in": "header",
+            "name": "X-Ashigaru-Session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The seat's Claude Code session id, from its hooks and its CLI.",
+              "title": "X-Ashigaru-Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Holder"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing, unknown or revoked API key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's role, or its seat, may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such item, seat, identity or key."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-holder`: the seat does not hold the item, open; `stale-session`: the request comes from a session the Desk ended, or one other than the session that took the item."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Item Holder",
         "tags": [
           "items"
         ]

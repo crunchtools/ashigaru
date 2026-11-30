@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .. import __version__
-from . import commands, hooks, render
+from . import commands, hooks, prepush, render
 from .client import SESSION_ENV, Desk, DeskError, Unreachable
 from .config import ConfigError, load
 from .wait import CI_SUCCEEDED, SUCCEEDED
@@ -292,9 +292,12 @@ def parser() -> argparse.ArgumentParser:
 
     hook = sub.add_parser(
         "hook",
-        help="Claude Code hooks and status line: report this seat's turn, task and usage; exit 0, next 2",
+        help="Claude Code hooks and status line: report this seat's turn, task and usage; exit 0, next 2;"
+        " pre-push before|after: the Desk's check and push row around sdlc's git hook, exit 1 on a refusal",
     )
-    hook.add_argument("event", choices=hooks.EVENTS)
+    hook.add_argument("event", choices=(*hooks.EVENTS, "pre-push"))
+    hook.add_argument("stage", nargs="?", help="pre-push only: before or after")
+    hook.add_argument("git", nargs="*", help="pre-push only: git's remote name and URL, unused")
     return top
 
 
@@ -343,6 +346,8 @@ def succeeded(waited: dict[str, Any]) -> bool:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.command == "hook":
+        if args.event == "pre-push":
+            return prepush.run(args.stage or "", sys.stdin)
         return hooks.run(args.event, sys.stdin)
     try:
         desk = Desk(load())

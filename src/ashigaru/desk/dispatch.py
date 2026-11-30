@@ -357,28 +357,37 @@ LAST_PUSH = """
 """The holding seat's last word on a commit, in the session that took the item: a later fail undoes a pass."""
 
 
+def _holding(conn: sqlite3.Connection, item_id: str, seat: str, own: Own | None) -> int:
+    """The epoch at which the seat holds the item, open, in its current session, which took it.
+    KeyError when there is no item; Conflict `fence`'s stale-session for a session the Desk ended,
+    not-holder when another seat (or none) holds it or it is closed, stale-session when another
+    session of the seat took it."""
+    item, current = _read(conn, item_id, None), store.get_seat(conn, seat) or {}
+    fence(current, seat, own)
+    epoch = int(current.get("epoch", 0))
+    if item["seat"] != seat or item["state"] in CLOSED or item["wrap"] == Wrap.CLEARED:
+        why, code = f"{item_id} is not held by {seat}: a push is evidence only for its holder", "not-holder"
+    elif (item["epoch"] or 0) != epoch:
+        why, code = f"{item_id} was taken in session {item['epoch']}, not this one ({epoch})", "stale-session"
+    else:
+        return epoch
+    raise store.Conflict(why, code)
+
+
+def holder(conn: sqlite3.Connection, item_id: str, seat: str, own: Own | None = None) -> dict[str, Any]:
+    """Whether the seat may push for the item, asked before the push: what `record_push` would refuse,
+    refused the same way, and nothing written. Returns the item, seat and epoch."""
+    return {"item_id": item_id, "seat": seat, "epoch": _holding(conn, item_id, seat, own)}
+
+
 def record_push(
     conn: sqlite3.Connection, item_id: str, seat: str, push: dict[str, Any], own: Own | None = None
 ) -> dict[str, Any]:
     """Record a push (sha, result) the seat's hook reports, as evidence for its item. Refused
-    (Conflict) unless the seat holds the item, open, in its current session, which took the item:
-    `fence` for a session the Desk ended (stale-session), not-holder for anything else. Returns the
-    row."""
+    (Conflict) unless the seat holds the item, open, in its current session, which took the item
+    (`_holding`). Returns the row."""
     with store.transaction(conn):
-        item = store.get_item(conn, item_id)
-        if item is None:
-            raise KeyError(item_id)
-        current = store.get_seat(conn, seat)
-        fence(current, seat, own)
-        if item["seat"] != seat or item["state"] in CLOSED or item["wrap"] == Wrap.CLEARED:
-            raise store.Conflict(
-                f"{item_id} is not held by {seat}: a push is evidence only for its holder", "not-holder"
-            )
-        epoch = (current or {}).get("epoch", 0)
-        if (item["epoch"] or 0) != epoch:
-            raise store.Conflict(
-                f"{item_id} was taken in session {item['epoch']}, not this one ({epoch})", "stale-session"
-            )
+        epoch = _holding(conn, item_id, seat, own)
         row = {
             "item_id": item_id,
             "seat": seat,

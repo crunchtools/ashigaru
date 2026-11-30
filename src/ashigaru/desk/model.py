@@ -354,6 +354,15 @@ class PushEvidence(BaseModel):
     at: str
 
 
+class Holder(BaseModel):
+    """GET /v1/items/{id}/holder: the calling seat holds the item, open, in the session that took it,
+    so a push of its is evidence."""
+
+    item_id: str
+    seat: str
+    epoch: int
+
+
 class FileChild(BaseModel):
     """desk_file: one child per assignment, recorded as proposed."""
 

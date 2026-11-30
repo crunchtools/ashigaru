@@ -38,6 +38,7 @@ from .model import (
     CheckRow,
     Event,
     FileChild,
+    Holder,
     Identity,
     IdentityCreate,
     Item,
@@ -418,6 +419,33 @@ def report_push(
     except store.Conflict as error:
         raise _conflict(error) from error
     return PushEvidence.model_validate(row)
+
+
+@router.get(
+    "/v1/items/{item_id}/holder",
+    tags=["items"],
+    responses={
+        **errors(401, 403, 404),
+        409: {
+            "model": Problem,
+            "description": "`not-holder`: the seat does not hold the item, open; `stale-session`: the"
+            " request comes from a session the Desk ended, or one other than the session that took the item.",
+        },
+    },
+)
+def item_holder(conn: Conn, who: Who, item_id: str, checked: Guarded = UNGUARDED) -> Holder:
+    """A seat's pre-push check: may this session push for the item? 200 when the seat holds it, open, in
+    its current session, which took it; else the 409 a push row would get (`POST .../pushes`), so a
+    stale seat's push stops before it leaves. Seats only (403 otherwise). Writes nothing."""
+    if who.role != Role.SEAT:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only a seat holds an item to push for")
+    try:
+        found = dispatch.holder(conn, item_id, who.name, _own(who, who.name, checked))
+    except KeyError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item") from error
+    except store.Conflict as error:
+        raise _conflict(error) from error
+    return Holder.model_validate(found)
 
 
 @router.post(

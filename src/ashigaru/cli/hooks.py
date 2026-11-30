@@ -46,6 +46,9 @@ seat-state.json hooks and keep their rules.
                   STATUSLINE_EVERY per session, keeping its state on tmpfs,
                   and prints nothing, not even its failures.
 
+`pre-push before|after` is not a Claude Code hook but a git one, the Desk's step around sdlc's in a
+seat's pre-push chain: see prepush.py.
+
 Every request names the session the hook runs for as X-Ashigaru-Session, which
 is all the Desk fences on: nothing is kept on disk but tmpfs state, the status
 line's throttle and the marks of sessions registered.

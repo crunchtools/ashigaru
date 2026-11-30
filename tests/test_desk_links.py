@@ -1,7 +1,7 @@
 """6.2.0's schema: the subject link table, size and cost, push evidence; and the 6.1 Desk still runs on it."""
 
 import sqlite3
-from http.client import CONFLICT, CREATED, FORBIDDEN, GONE, OK, UNPROCESSABLE_ENTITY
+from http.client import CONFLICT, CREATED, FORBIDDEN, GONE, NOT_FOUND, OK, UNPROCESSABLE_ENTITY
 from pathlib import Path
 from typing import Any
 
@@ -225,6 +225,23 @@ def test_a_push_from_a_session_the_desk_ended_is_refused(
     session(client, keys, SEAT, "s2")  # a new session: the item leaves the seat, the old one is fenced
     refused = push(client, work, own)
     assert (refused.status_code, refused.json()["code"]) == (CONFLICT, "stale-session")
+    assert conn.execute("SELECT count(*) FROM push_evidence").fetchone()[0] == 0
+
+
+def test_the_pre_push_check_answers_as_a_push_row_would_and_writes_nothing(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work, own = held(client, keys, conn)
+    holds = client.get(f"/v1/items/{work}/holder", headers=own)
+    assert (holds.status_code, holds.json()) == (OK, {"item_id": work, "seat": SEAT, "epoch": 1})
+    up_seat(conn, OTHER, lane=LANE)
+    other = client.get(f"/v1/items/{work}/holder", headers=session(client, keys, OTHER))
+    assert (other.status_code, other.json()["code"]) == (CONFLICT, "not-holder")
+    assert client.get(f"/v1/items/{work}/holder", headers=keys["Josui Prime"]).status_code == FORBIDDEN
+    assert client.get("/v1/items/a999/holder", headers=own).status_code == NOT_FOUND
+    session(client, keys, SEAT, "s2")  # a new session ends the one that took the item
+    stale = client.get(f"/v1/items/{work}/holder", headers=own)
+    assert (stale.status_code, stale.json()["code"]) == (CONFLICT, "stale-session")
     assert conn.execute("SELECT count(*) FROM push_evidence").fetchone()[0] == 0
 
 
