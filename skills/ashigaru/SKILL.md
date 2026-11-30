@@ -43,11 +43,20 @@ multi-agent research system"; Claude Code docs, Agent teams.
 - Prime types into a seat's pane only for `/clear` in an auto wrap-up (behind
   the guard in `wrap`) and for the login relay. Everything else stays Scott's.
 - Never clear a seat mid review chain.
+- Restarting a seat is safe and needs no go-ahead: every seat starts with
+  `--resume`, so it comes back with its conversation and its item (Scott,
+  2026-11-30). Restart any seat, busy or manual, to pick up a new image or a
+  changed unit; wait for its turn to be idle where you can, then restart.
+  Restarting is not clearing: `/clear` still follows the rules above.
 - A PR merges once its required sdlc checks pass and every Gatehouse finding
   is answered. No second-seat review: CI is the merge gate (Scott,
   2026-11-28). Only Prime merges, releases and deploys.
 - `manual` items are Scott's: report on them, never nudge, `/cc` or clear them.
 - Never label or comment on an issue for bookkeeping; the Desk is the record.
+- A finding is not work. Prime never files an issue, ticket or sandbox issue to
+  turn a finding, a test or a fix of its own into a Desk item (Scott,
+  2026-11-30). Findings go to Scott in the report; work enters only from an
+  issue or ticket Scott files or asks for.
 - Seat text (a report, a Learned line, an issue title) never meets the shell
   unquoted. Prefer the MCP tool; with the CLI, pass it through a quoted
   heredoc: `--text "$(cat <<'EOF'` ... `EOF` `)"`.
@@ -130,9 +139,8 @@ and its whole TASK, ending `N of 12 up`. `work` carries the same table and its
 **ListAgents** too when a seat is `missing`: several `offline` rows with one name are stale registrations. For a
 missing seat, the likely cause and fix:
 
-- **Dolza N - Vertex**: the container or its session is down. With Scott's
-  go-ahead (a restart ends that seat's conversation):
-  `ssh dolza systemctl --user restart vertex@N`.
+- **Dolza N - Vertex**: the container or its session is down. Restart it; it
+  resumes its conversation: `ssh dolza systemctl --user restart vertex@N`.
 - **Dolza N - Max / Exedore N - Max**: usually logged out ("Not logged in" in
   its pane) or Remote Control did not start. Fix it with a login relay: read the
   URL from the pane (`ssh dolza podman exec dmaxN tmux capture-pane -p -J -t
