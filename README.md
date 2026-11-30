@@ -53,8 +53,9 @@ each ticket to `/webhook/rt`, and the hourly sweep reads the queue back. To inst
    action commit code. Apply it to the Professional queue only.
 3. Create an RT user for the Desk with SeeQueue, ShowTicket and ModifyTicket on Professional, mint
    it an auth token (RT::Authen::Token), and give the Desk `ASHIGARU_FORGE_TOKEN_RT` (or `_FILE`),
-   `ASHIGARU_FORGE_URL_RT`, `ASHIGARU_FORGE_ORG_RT=Professional` and `ASHIGARU_FORGE_AUTHORS_RT`
-   (Scott's and Josui's addresses). [docs/desk-api.md](docs/desk-api.md) has what each does.
+   `ASHIGARU_FORGE_URL_RT` (the address the Desk reaches RT's API at), `ASHIGARU_FORGE_LINK_URL_RT`
+   (the public host ticket links point at, when that differs), `ASHIGARU_FORGE_ORG_RT=Professional`
+   and `ASHIGARU_FORGE_AUTHORS_RT` (Scott's and Josui's addresses). [docs/desk-api.md](docs/desk-api.md) has what each does.
 
 A delivery that fails is a warning in RT's log and never holds up the ticket.
 

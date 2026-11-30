@@ -8,6 +8,37 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Triage goes live (plan Phase 6): `POST /v1/items/{id}/triage` (admin; `ashigaru triage aN ...`,
+  `desk_triage`) is the one door from intake to the queue. A duplicate closes `wontdo`; otherwise
+  the item needs its own task (422 while it has intake's placeholder) and a size of 1, 2, 3, 5 or 8
+  points (409 `too-big` from 13: split it), floored at 5 when it touches releases, CI, seat images,
+  the Desk or a host (`--touches`, or its repo). A hold keeps it in triage, manual, for Scott
+  (`triage-held`); an M or L waits there for his approval (`triage-approval`, then `--approve`);
+  anything else is queued in its lane. Triage prescribes the review tier: gatehouse below M,
+  gatehouse+ai from M and for a dependency bot's PR. The verdict is kept in `extra.triage`.
+  `GET /v1/triage` (`ashigaru triage`) lists what waits.
+- The Desk triages the obvious case itself: a dependency bot's PR is XS, gatehouse+ai, in its lane
+  (M, waiting for Scott, in a floor repo), on the reconcile timer.
+- The catalogue (`catalogue.py`, `GET /v1/catalogue`, `ashigaru catalogue`, `desk_catalogue`):
+  Josui's 34 reference items (`catalogue.toml`, sized by hand from the Desk's history) and every
+  sized item done since give each size an envelope, the median hours from assigned to review, and the
+  median cost once five sized actuals have one; recalibrated live. Escaped defects are counted by
+  size, repo, seat and whether Scott approved the item.
+- The stop rule, on the reconcile timer: Josui's work a seat holds past its size's envelope (floored
+  at half an hour) is flagged under NEEDS YOU (`over-envelope`) with a note telling the seat to
+  report BLOCKED or return it; past twice it, the seat's session ends and the item goes back to
+  triage, held for Scott.
+- `fixes`: an item may name the shipped item it fixes (`ashigaru triage aN --fixes aM`). Its brief
+  carries that item's PR and Learned line, its hours and cost count against that item in the
+  catalogue, and that item's `reopened-shipped` flag clears. Schema 17 adds `items.fixes`, additive.
+- SIZE (`S·3`) and BURN (`2/3`: the points an item has burned, its hours since a seat took it and its
+  seat cost at the catalogue's rate per point) on `work`, `status`, `list`, `get` and their Markdown,
+  and `size` and `burn` on the MCP views' rows (`Item.burn`, `CheckRow`, `BoardRow`, `NeedsYou`).
+- `GET /v1/items/{id}/pushes` (`ashigaru pushes aN`, `desk_pushes`): an item's push rows, a seat's
+  own or every seat's for an admin, so a seat can check its evidence before its DONE.
+- `ASHIGARU_FORGE_LINK_URL_RT`: the RT host ticket links point at, when the Desk reaches RT's API at
+  another address (behind Cloudflare Access); the API URL by default.
+
 - RT intake: RT is a forge adapter (`forges/rt.py`) on the same `/webhook/<forge>` route, intake,
   linking and sweep as GitHub. A scrip on the Professional queue (`deploy/rt-scrip.pl`) POSTs each
   ticket On Create, On Status Change and On Correspond to `/webhook/rt`, signed with
@@ -85,6 +116,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- `ashigaru hook pre-push after` says `ashigaru: recorded pass for aN at <sha7>` on stderr when the
+  Desk records the push, so a step that ran is told from one that never did.
+- Seat reconcile's timer runs triage's pass after each run (`reconcile.triage_pass`): the obvious
+  cases, then the stop rule.
 - An issue or ticket closed at the source no longer closes its item while one of its stories is
   open: the item waits and closes with its last story.
 - The sweep runs every hour, not every 10 minutes (`ASHIGARU_SWEEP_EVERY` now defaults to 3600):
@@ -124,6 +159,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- RT's trusted authors match a creator's address without case or the quotes RT keeps around an
+  address entered quoted (RT user 30 stores `"scott.mccarty@gmail.com"`), on both sides.
 - A finished outcome is closed once when several reads find it due at the same time; each used to
   close it again, one event apiece.
 - A re-cut moves the item's `pr`: when its `pr` closes unmerged while another PR the open item owns

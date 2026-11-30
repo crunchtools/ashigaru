@@ -100,6 +100,8 @@ def _ask(desk: Desk, stage: str, item: str, sha: str) -> bool:
             desk.get(f"/v1/items/{item}/holder")
         else:
             desk.post(f"/v1/items/{item}/pushes", {"sha": sha, "result": "pass"})
+            # A silent success could not be told from a step that never ran.
+            print(f"ashigaru: recorded pass for {item} at {sha[:7]}", file=sys.stderr)
     except DeskError as error:
         if error.status == HTTPStatus.CONFLICT:
             _warn(stage, f"push refused: {error.detail}")

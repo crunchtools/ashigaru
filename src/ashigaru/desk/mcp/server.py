@@ -35,6 +35,7 @@ from ..model import (
     MAX_WAIT,
     Assign,
     Board,
+    Catalogue,
     Changes,
     CIResult,
     CIWait,
@@ -49,6 +50,7 @@ from ..model import (
     Mode,
     NewItem,
     OutcomeRow,
+    PushEvidence,
     Queue,
     Release,
     ReleaseStart,
@@ -58,6 +60,7 @@ from ..model import (
     Split,
     SplitRequest,
     Sweep,
+    TriageRequest,
     Usage,
     WrapUp,
 )
@@ -420,6 +423,44 @@ def desk_release(
             raise ToolError("422: name a repo, a version and an item_id to take a lease, or none to list")
         body = ReleaseStart.model_validate({"repo": repo, "version": version, "item": item_id})
         return api.start_release(conn, api.admin(who), body)
+
+
+@mcp.tool
+def desk_triage(
+    item_id: Annotated[
+        str | None, Field(description="The item to triage; none lists what is in triage.")
+    ] = None,
+    fields: Annotated[TriageRequest | None, Field(description="The verdict, for an item_id.")] = None,
+    if_version: IfVersion = None,
+) -> Item | list[Item]:
+    """`ashigaru triage`: with no item_id, the items in triage, oldest first. With one (admin), the
+    verdict that moves it out: a duplicate closes wontdo; a hold, or an M or L Scott has not approved,
+    stays in triage for Scott; anything else is queued, sized in points, in its lane, with its review
+    tier. A size touching releases, CI, images, the Desk or a host is at least M; an XL is refused
+    (409 too-big): split it."""
+    with desk() as (conn, who):
+        if item_id is None:
+            if fields is not None:
+                raise ToolError("422: name the item_id the verdict is for")
+            return api.triage_queue(conn, who)
+        body = fields or TriageRequest.model_validate({})
+        return api.triage_item(conn, api.admin(who), item_id, body, api.Guard(version=if_version))
+
+
+@mcp.tool
+def desk_pushes(item_id: ItemId) -> list[PushEvidence]:
+    """`ashigaru pushes`: the item's push rows, oldest first, what a seat's DONE is checked against: the
+    caller's own rows, or every seat's for an admin."""
+    with desk() as (conn, who):
+        return api.list_pushes(conn, who, item_id)
+
+
+@mcp.tool
+def desk_catalogue() -> Catalogue:
+    """`ashigaru catalogue`: the size envelopes triage sizes against and the stop rule enforces, Josui's
+    reference items, and the shipped items later work had to fix, by size, repo, seat and review."""
+    with desk() as (conn, who):
+        return api.read_catalogue(conn, who)
 
 
 @mcp.tool

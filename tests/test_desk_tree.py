@@ -449,8 +449,9 @@ def test_the_migration_is_additive_so_the_desk_before_it_still_runs(tmp_path: Pa
     for table, cols in before.items():
         assert after[table][: len(cols)] == cols, table
     assert set(after) - set(before) == {"releases"}
-    (added,) = after["items"][len(before["items"]) :]
+    added, fixes = after["items"][len(before["items"]) :]
     assert (added[1], added[3], added[4]) == ("source_closed_at", 0, None)  # nullable, no default
+    assert (fixes[1], fixes[3], fixes[4]) == ("fixes", 0, None), "Phase 6's link, additive too"
     old.execute(  # an INSERT naming only the columns the Desk before it knows
         "INSERT INTO items (id, task, state, created_at, updated_at, size, cost_usd) "
         "VALUES ('a9', 't', 'queued', 'x', 'x', NULL, NULL)"

@@ -19,7 +19,7 @@ from datetime import timedelta
 from http import HTTPStatus
 
 from . import auth, importer, reconcile, store, sweep
-from .forges import APPS, DEFAULT, FORGES, HOSTED, Forge, Token, app_token, bound
+from .forges import APPS, DEFAULT, FORGES, HOSTED, Forge, Token, account, app_token, bound
 from .model import Role
 
 SETTINGS = {
@@ -59,7 +59,12 @@ for _forge in FORGES:
         )
     if _forge in HOSTED:
         SETTINGS[f"ASHIGARU_FORGE_URL_{_forge.upper()}"] = (
-            f"the {_forge} web root (serve): ticket links, and the API the sweep reads and the Desk writes"
+            f"the {_forge} web root (serve): the API the sweep reads and the Desk writes, and ticket links"
+            " unless the link URL is set"
+        )
+        SETTINGS[f"ASHIGARU_FORGE_LINK_URL_{_forge.upper()}"] = (
+            f"the {_forge} web root people open (serve), for ticket links, when the API is reached at "
+            "another address; the URL above by default"
         )
         SETTINGS[f"ASHIGARU_FORGE_ORG_{_forge.upper()}"] = (
             f"the one {_forge} queue the Desk takes (serve): deliveries from any other are dropped, and "
@@ -129,8 +134,11 @@ def forge_tokens() -> dict[str, Token]:
 
 
 def forge_authors() -> dict[str, list[str]]:
-    """Each forge's trusted authors from ASHIGARU_FORGE_AUTHORS_<FORGE>."""
-    return {forge: proxies(setting(f"ASHIGARU_FORGE_AUTHORS_{forge.upper()}")) for forge in FORGES}
+    """Each forge's trusted authors from ASHIGARU_FORGE_AUTHORS_<FORGE>, as its adapter compares them."""
+    return {
+        forge: [account(forge, name) for name in proxies(setting(f"ASHIGARU_FORGE_AUTHORS_{forge.upper()}"))]
+        for forge in FORGES
+    }
 
 
 def forge_adapters() -> dict[str, Forge]:
@@ -138,7 +146,8 @@ def forge_adapters() -> dict[str, Forge]:
     in ASHIGARU_FORGE_ORG_<FORGE> it takes (forges.bound)."""
     urls = {forge: setting(f"ASHIGARU_FORGE_URL_{forge.upper()}").strip() for forge in HOSTED}
     scopes = {forge: setting(f"ASHIGARU_FORGE_ORG_{forge.upper()}").strip() for forge in HOSTED}
-    return bound(urls, scopes)
+    links = {forge: setting(f"ASHIGARU_FORGE_LINK_URL_{forge.upper()}").strip() for forge in HOSTED}
+    return bound(urls, scopes, links)
 
 
 def sweeper(

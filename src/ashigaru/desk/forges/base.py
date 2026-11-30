@@ -198,9 +198,14 @@ class Hosted(Forge, Protocol):
     """A forge that runs at an address of the owner's choosing, not one fixed public API, and whose
     adapter takes only one scope's subjects (its ASHIGARU_FORGE_ORG_<FORGE>)."""
 
-    def at(self, url: str, scope: str) -> Forge:
-        """The adapter bound to the forge at `url` (ASHIGARU_FORGE_URL_<FORGE>) and to `scope`; one
-        with no scope takes nothing."""
+    def at(self, url: str, scope: str, link: str = "") -> Forge:
+        """The adapter bound to the forge's API at `url` (ASHIGARU_FORGE_URL_<FORGE>) and to `scope`; one
+        with no scope takes nothing. Its subjects' links point at `link`
+        (ASHIGARU_FORGE_LINK_URL_<FORGE>), the address people use, `url` when none is given."""
+        ...
+
+    def account(self, name: str) -> str:
+        """An account as the adapter compares it, for the trusted authors read from the environment."""
         ...
 
 

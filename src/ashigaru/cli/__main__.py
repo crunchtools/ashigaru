@@ -235,6 +235,45 @@ def _tree_commands(
         (split if name == "split" else release).add_argument(flag, **options)
 
 
+TRIAGE_FLAGS = (
+    ("item", {"nargs": "?", "help": "the item to triage; bare, list what is in triage"}),
+    ("--size", {"type": int, "help": "points: XS=1, S=2-3, M=5, L=8 (XL=13+ is split, not queued)"}),
+    ("--lane", {"choices": CHOICES["--lane"], "help": "the lane to queue it in (default its own)"}),
+    ("--task", {"help": "its one-line task in the Desk's words (required over intake's own)"}),
+    ("--done-when", {"dest": "done_when"}),
+    (
+        "--touches",
+        {"action": "append", "choices": ("release", "ci", "image", "desk", "host"), "help": "floors it at M"},
+    ),
+    ("--hold", {"help": "the security verdict: hold it for Scott, and why"}),
+    ("--review", {"choices": ("gatehouse", "gatehouse+ai"), "help": "default gatehouse below M"}),
+    ("--duplicate-of", {"dest": "duplicate_of", "help": "close it wontdo as a duplicate of this item"}),
+    ("--fixes", {"help": "the shipped item it fixes"}),
+    ("--approve", {"action": "store_true", "help": "Scott approved an M or L: queue it"}),
+)
+"""triage's arguments, in order: desk_triage's."""
+
+
+def _triage_commands(
+    sub: "argparse._SubParsersAction[argparse.ArgumentParser]", common: argparse.ArgumentParser
+) -> None:
+    """triage, catalogue and pushes: the door from intake to the queue, the sizes it reads, and the
+    push rows a DONE needs."""
+    triage = sub.add_parser(
+        "triage",
+        parents=[common],
+        help="admin: size, route and queue an item in triage, hold it for Scott, or close it as a duplicate",
+    )
+    for flag, options in TRIAGE_FLAGS:
+        triage.add_argument(flag, **options)
+    sub.add_parser(
+        "catalogue", parents=[common], help="the size envelopes, Josui's reference items and escaped defects"
+    )
+    sub.add_parser(
+        "pushes", parents=[common], help="an item's push rows: your own, or every seat's for an admin"
+    ).add_argument("item")
+
+
 def _wait_parser(
     sub: "argparse._SubParsersAction[argparse.ArgumentParser]", common: argparse.ArgumentParser
 ) -> None:
@@ -303,7 +342,8 @@ def parser() -> argparse.ArgumentParser:
 
     _seat_commands(sub, common)
     _tree_commands(sub, common)
-    for name in ("update", "report", "assign", "wrap", "claim", "file", "split"):
+    _triage_commands(sub, common)
+    for name in ("update", "report", "assign", "wrap", "claim", "file", "split", "triage"):
         _if_version(sub.choices[name])
 
     mcp = sub.add_parser("mcp", help="hosted MCP URLs: mint, list, revoke")

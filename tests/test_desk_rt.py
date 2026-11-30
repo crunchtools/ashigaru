@@ -493,3 +493,42 @@ def test_rt_is_bound_and_swept_from_its_settings(
     monkeypatch.setenv("ASHIGARU_FORGE_ORG_GITHUB", "crunchtools")
     made = desk_main.sweeper(str(db))
     assert made is not None and [s.forge.name for s in made.sources] == ["github", "rt"]
+
+
+def test_ticket_links_point_at_the_public_host_while_the_api_stays_on_the_url(
+    db: Path, fake_rt: FakeRT, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    public = "https://rt.example.com/"
+    linked = bound({"rt": fake_rt.url}, {"rt": QUEUE}, {"rt": public})["rt"]
+    assert isinstance(linked, rt.RT) and linked.url == fake_rt.url
+    (found,) = linked.parse({}, json.dumps(scrip(7)).encode()).intake
+    assert found.ref == "https://rt.example.com/Ticket/Display.html?id=7"
+    fake_rt.add(7)
+    assert linked.subject("", 7, TOKEN).ref == found.ref
+    for name in desk_main.SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ASHIGARU_FORGE_URL_RT", fake_rt.url)
+    monkeypatch.setenv("ASHIGARU_FORGE_ORG_RT", QUEUE)
+    assert desk_main.forge_adapters()["rt"].parse({}, json.dumps(scrip(7)).encode()).intake[0].ref == (
+        f"{fake_rt.url}/Ticket/Display.html?id=7"
+    )
+    monkeypatch.setenv("ASHIGARU_FORGE_LINK_URL_RT", public)
+    assert desk_main.forge_adapters()["rt"].parse({}, json.dumps(scrip(7)).encode()).intake[0].ref == (
+        found.ref
+    )
+    monkeypatch.setenv("ASHIGARU_FORGE_LINK_URL_RT", "rt.example.com")
+    with pytest.raises(ValueError, match="http"):
+        desk_main.forge_adapters()
+
+
+def test_a_quoted_address_in_any_case_is_the_trusted_author_it_names(
+    desk: TestClient, conn: sqlite3.Connection, fake_rt: FakeRT, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quoted = '"Scott@Example.com"'
+    assert rt.FORGE.account(quoted) == SCOTT
+    monkeypatch.setenv("ASHIGARU_FORGE_AUTHORS_RT", f"{quoted}, JOSUI@example.com")
+    assert desk_main.forge_authors()["rt"] == [SCOTT, JOSUI]
+    fake_rt.add(9, creator=quoted)
+    assert post(desk, scrip(9, creator=quoted)).status_code == OK
+    found = item_for(conn, "RT#9")
+    assert found["mode"] == Mode.AUTO and found["extra"]["trusted"] and found["extra"]["author"] == SCOTT

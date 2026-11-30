@@ -1,0 +1,210 @@
+# Josui's reference catalogue (Phase 6): past Desk items he sized by hand on Cohn's scale, with the
+# hours each took from its last assign to its first review, read from the Desk's events on 2026-11-30.
+# Triage sizes new work against these; the envelopes are the medians of these and every sized item done
+# since (triage.catalogue), so they recalibrate as actuals accrue. No item before 6.2 has a booked cost,
+# so these carry hours only. Reviews, re-reviews and triage passes are left out: a review is no longer
+# an item of its own. Add or resize a reference when an actual shows the scale has drifted.
+
+[[reference]]
+id = "a1022"
+points = 1
+hours = 0.01
+why = "Land a Dependabot bump in mcp-slack: CI already green"
+
+[[reference]]
+id = "a1016"
+points = 1
+hours = 0.02
+why = "Land a Dependabot bump in rotv: CI already green"
+
+[[reference]]
+id = "a1114"
+points = 1
+hours = 0.03
+why = "Land or close a Dependabot bump in trentina"
+
+[[reference]]
+id = "a347"
+points = 1
+hours = 0.05
+why = "Land a Dependabot bump in memory"
+
+[[reference]]
+id = "a988"
+points = 1
+hours = 0.17
+why = "Land a Dependabot bump in mcp-trove after a rerun"
+
+[[reference]]
+id = "a458"
+points = 1
+hours = 0.21
+why = "Land a Dependabot bump in rotv after a rerun"
+
+[[reference]]
+id = "a1021"
+points = 1
+hours = 0.29
+why = "Land a Dependabot bump in mcp-slack, one fix-up to go green"
+
+[[reference]]
+id = "a1113"
+points = 1
+hours = 0.67
+why = "Land or close a Dependabot bump in trentina, its CI slow"
+
+[[reference]]
+id = "a510"
+points = 2
+hours = 0.06
+why = "Fix Prime's fetch of the shared josui-skills checkout"
+
+[[reference]]
+id = "a1401"
+points = 2
+hours = 0.30
+why = "Rename two services in nagios-agent's and grype's image lists"
+
+[[reference]]
+id = "a2037"
+points = 2
+hours = 0.32
+why = "Cut a routine claude release carrying a supervisor bump"
+
+[[reference]]
+id = "a940"
+points = 2
+hours = 2.38
+why = "Let the release workflow tag rhel10-bootc-workstation releases"
+
+[[reference]]
+id = "a1072"
+points = 3
+hours = 0.24
+why = "Ashigaru's publish patch filter: deny the findings and exceptions files"
+
+[[reference]]
+id = "a1570"
+points = 3
+hours = 0.30
+why = "Clear two Gourmand copy-paste findings failing every sdlc commit"
+
+[[reference]]
+id = "a1385"
+points = 3
+hours = 0.75
+why = "ashigaru wrap must actually clear the seat on the right tmux socket"
+
+[[reference]]
+id = "a1493"
+points = 3
+hours = 1.76
+why = "sdlc tmux tests: a child process the test cannot signal"
+
+[[reference]]
+id = "a1108"
+points = 5
+hours = 0.37
+why = "sdlc's image job enforces the boot gate the repo declares"
+
+[[reference]]
+id = "a1221"
+points = 5
+hours = 0.50
+why = "Move rotv onto the standard fleet CI, its tests and images declared"
+
+[[reference]]
+id = "a507"
+points = 5
+hours = 0.57
+why = "Trentina: a Vertex L3 provider with service-account token refresh"
+
+[[reference]]
+id = "a934"
+points = 5
+hours = 0.64
+why = "Trentina's OAuth grant store survives a key rotation (MultiFernet)"
+
+[[reference]]
+id = "a1706"
+points = 5
+hours = 0.76
+why = "Trentina: seal the gateway chunk key at rest, in rotation"
+
+[[reference]]
+id = "a1000"
+points = 5
+hours = 1.31
+why = "Trentina image tests: size pytest workers from the memory ceiling"
+
+[[reference]]
+id = "a1382"
+points = 5
+hours = 1.74
+why = "sdlc's release writer bumps the right uv.lock entry"
+
+[[reference]]
+id = "a1494"
+points = 5
+hours = 1.87
+why = "mcp-trove image: trace and drop the ffmpeg with critical CVEs"
+
+[[reference]]
+id = "a497"
+points = 5
+hours = 2.44
+why = "rotv: rotate credentials committed to the public repo and remove them"
+
+[[reference]]
+id = "a860"
+points = 5
+hours = 2.89
+why = "Fix zizmor dangerous-trigger findings in two caller templates"
+
+[[reference]]
+id = "a1396"
+points = 5
+hours = 3.15
+why = "sdlc write: relock in a sibling with no socket, refuse risky files"
+
+[[reference]]
+id = "a1013"
+points = 5
+hours = 3.17
+why = "Tune Trentina's L3 judge to cut false critical flags"
+
+[[reference]]
+id = "a1007"
+points = 8
+hours = 1.74
+why = "Self-hosted Renovate for the org, from the constitution preset"
+
+[[reference]]
+id = "a804"
+points = 8
+hours = 1.90
+why = "Fix every Desk race in one PR: linking, dead seats, one owner per seat"
+
+[[reference]]
+id = "a1088"
+points = 8
+hours = 2.16
+why = "sdlc build B: the image tools, the boot image and sdlc's own image"
+
+[[reference]]
+id = "a674"
+points = 8
+hours = 3.28
+why = "Move Trentina's image pipeline onto the shared release workflow"
+
+[[reference]]
+id = "a1551"
+points = 8
+hours = 4.30
+why = "A local release loop: check, build, sign and push any repo on Exedore"
+
+[[reference]]
+id = "a686"
+points = 8
+hours = 5.30
+why = "The Desk does the round server-side: org sweep, PR and CI state on items"

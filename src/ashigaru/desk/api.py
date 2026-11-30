@@ -20,7 +20,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.concurrency import run_in_threadpool
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from . import auth, changes, dispatch, releases, store, subjects, sweep
+from . import auth, catalogue, changes, dispatch, releases, store, subjects, sweep, triage
 from . import outcomes as served
 from .forges import Token
 from .model import (
@@ -34,6 +34,7 @@ from .model import (
     Billing,
     BillingLimits,
     Board,
+    Catalogue,
     Changes,
     ChangesAck,
     CheckRow,
@@ -72,6 +73,7 @@ from .model import (
     Subject,
     Sweep,
     SweepRun,
+    TriageRequest,
     Usage,
     UsageReport,
     Verb,
@@ -350,7 +352,8 @@ def me(who: Who) -> dict[str, str]:
 @router.get("/v1/items", tags=["items"], responses=errors(401))
 def list_items(conn: Conn, who: Who, filters: Annotated[ItemFilter, Query()]) -> list[Item]:
     store.expire_proposed(conn)
-    return [Item.model_validate(row) for row in store.list_items(conn, **filters.model_dump())]
+    rows = catalogue.annotate(conn, store.list_items(conn, **filters.model_dump()))
+    return [Item.model_validate(row) for row in rows]
 
 
 def with_outcome(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -386,7 +389,8 @@ def create_item(conn: Conn, who: Admin, body: ItemCreate) -> Item:
 
 @router.get("/v1/items/{item_id}", tags=["items"], responses=errors(401, 404))
 def get_item(conn: Conn, who: Who, item_id: str) -> Item:
-    return Item.model_validate(_found(store.get_item(conn, item_id), "item"))
+    (found,) = catalogue.annotate(conn, [_found(store.get_item(conn, item_id), "item")])
+    return Item.model_validate(found)
 
 
 @router.patch("/v1/items/{item_id}", tags=["items"], responses=errors(401, 403, 404, 409, 412))
@@ -434,6 +438,17 @@ def report_push(
     except store.Conflict as error:
         raise _conflict(error) from error
     return PushEvidence.model_validate(row)
+
+
+@router.get("/v1/items/{item_id}/pushes", tags=["items"], responses=errors(401, 404))
+def list_pushes(conn: Conn, who: Who, item_id: str) -> list[PushEvidence]:
+    """The push rows recorded for the item, oldest first: an admin's view has every seat's, anyone
+    else's only the rows it pushed itself, so a seat can check its own evidence before its DONE."""
+    try:
+        rows = dispatch.pushes(conn, item_id, None if who.admin else who.name)
+    except KeyError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item") from error
+    return [PushEvidence.model_validate(row) for row in rows]
 
 
 @router.get(
@@ -507,6 +522,42 @@ def split(conn: Conn, who: Admin, item_id: str, body: SplitRequest, checked: Gua
     )
 
 
+@router.get("/v1/triage", tags=["items"], responses=errors(401))
+def triage_queue(conn: Conn, who: Who) -> list[Item]:
+    """The items in triage, oldest first: what waits for Prime's verdict, and what waits for Scott's."""
+    rows = store.list_items(conn, state=[State.TRIAGE], limit=1000, offset=0)
+    return [Item.model_validate(row) for row in sorted(rows, key=lambda row: (row["created_at"], row["id"]))]
+
+
+@router.post("/v1/items/{item_id}/triage", tags=["items"], responses=errors(401, 403, 404, 409, 412, 422))
+def triage_item(
+    conn: Conn, who: Admin, item_id: str, body: TriageRequest, checked: Guarded = UNGUARDED
+) -> Item:
+    """Admin, the verdict that moves an item out of triage (triage.ruling): a duplicate closes wontdo;
+    a hold, or an M or L Scott has not approved, stays in triage for Scott (NEEDS YOU); anything else is
+    queued, sized, in its lane, with its review tier. Intake's own task must be replaced. 409 `not-triage`
+    for an item elsewhere and `too-big` for an XL (split it); 422 for a missing task, size or lane, a size
+    off the scale, or a duplicate or fix that is not an item. Takes `If-Match`."""
+    with store.transaction(conn):
+        item = writable_item(conn, item_id, who, checked)
+        try:
+            fields = triage.ruling(conn, item, body, who.name)
+            store.update_item(conn, item_id, fields, who.name, source="triage")
+        except triage.Unfit as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+        except store.Conflict as error:
+            raise _conflict(error) from error
+    return Item.model_validate(store.get_item(conn, item_id))
+
+
+@router.get("/v1/catalogue", tags=["views"], responses=errors(401))
+def read_catalogue(conn: Conn, who: Who) -> Catalogue:
+    """The sizes' envelopes (median hours, and cost once enough actuals have one) that triage sizes
+    against and the stop rule enforces, Josui's reference items, and the shipped items later work fixed,
+    by size, repo, seat and whether Scott approved them."""
+    return catalogue.catalogue(conn)
+
+
 @router.get("/v1/items/{item_id}/events", tags=["items"], responses=errors(401, 404))
 def item_events(
     conn: Conn,
@@ -525,7 +576,7 @@ def check(conn: Conn, who: Who, show_all: Annotated[bool, Query(alias="all")] = 
     """The check table alone, as `items` in /v1/work: open items, blocked first, then newest. `all`
     includes closed and cleared items."""
     store.expire_proposed(conn)
-    return [CheckRow.model_validate(row) for row in store.check(conn, show_all)]
+    return [CheckRow.model_validate(row) for row in catalogue.annotate(conn, store.check(conn, show_all))]
 
 
 Since = Annotated[str | None, Query(description="Start the catch-up at this time instead of the sweep mark.")]
@@ -799,7 +850,8 @@ async def next_item(
             await run_in_threadpool(dispatch.unclaim, conn, item["id"], name)
             return Response(status_code=status.HTTP_204_NO_CONTENT)
         if item is not None:
-            return NextItem(item=Item.model_validate(item), brief=dispatch.brief(item))
+            fixed = store.get_item(conn, item["fixes"]) if item.get("fixes") else None
+            return NextItem(item=Item.model_validate(item), brief=dispatch.brief(item, fixed))
         if loop.time() + NEXT_TICK > until:
             return Response(status_code=status.HTTP_204_NO_CONTENT)
         await asyncio.sleep(NEXT_TICK)

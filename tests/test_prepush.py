@@ -79,13 +79,16 @@ def test_before_refuses_the_push_of_a_seat_that_no_longer_holds_the_item(
     assert "push refused: a7 is not held by Max 1" in err and "no longer holds a7" in err
 
 
-def test_after_records_a_pass_at_the_pushed_commit(repo: Path, desk: FakeDesk) -> None:
+def test_after_records_a_pass_at_the_pushed_commit(
+    repo: Path, desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
     desk.on("POST", PUSHES, (201, {}))
     sha = commit(repo)
     assert run("after", line(sha, "fix/a7-thing"), env(desk)) == 0
     (call,) = desk.calls("POST", PUSHES)
     assert call.body == {"sha": sha, "result": "pass"}
     assert call.headers["X-Ashigaru-Session"] == SESSION
+    assert capsys.readouterr().err == f"ashigaru: recorded pass for a7 at {sha[:7]}\n"
 
 
 def test_after_refuses_when_the_seat_lost_the_item_while_sdlc_ran(repo: Path, desk: FakeDesk) -> None:

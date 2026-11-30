@@ -79,10 +79,12 @@ def _optional(value: Any) -> str | None:
 
 
 def _who(value: Any) -> str | None:
-    """A user as REST2 or the scrip names one: the address, else the name, lowercased."""
+    """A user as REST2 or the scrip names one: the address, else the name, lowercased and without the
+    quotes RT keeps when an address was entered quoted (`"scott@example.com"`)."""
     if isinstance(value, Mapping):
         value = _optional(value.get("EmailAddress")) or _optional(value.get("Name")) or value.get("id")
-    return value.strip().lower() if isinstance(value, str) and value.strip() else None
+    bare = value.strip().strip("\"'").strip().lower() if isinstance(value, str) else ""
+    return bare or None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -104,17 +106,25 @@ REST = Names("id", "Subject", "Status", "Creator", "Created", "LastUpdated")
 class RT:
     name = "rt"
 
-    def __init__(self, url: str = "", queue: str = "") -> None:
+    def __init__(self, url: str = "", queue: str = "", link: str = "") -> None:
         self.url = url.rstrip("/")
         self.queue = queue.strip()
+        self.link = (link or url).rstrip("/")
 
-    def at(self, url: str, scope: str) -> Forge:
-        """Bound to RT's web root and one queue. Raises ValueError for a URL that is not http(s),
-        so a bad setting stops `serve` instead of every read."""
-        url = url.strip()
-        if url and urllib.parse.urlsplit(url).scheme not in {"http", "https"}:
-            raise ValueError("RT's URL must be http(s)")
-        return RT(url, scope)
+    def at(self, url: str, scope: str, link: str = "") -> Forge:
+        """Bound to RT's web root for the API and one queue, its tickets linked at `link` (the public
+        host people open, where the API may sit behind an access gate; `url` when none). Raises
+        ValueError for a URL that is not http(s), so a bad setting stops `serve` instead of every
+        read."""
+        url, link = url.strip(), link.strip()
+        for given in (url, link):
+            if given and urllib.parse.urlsplit(given).scheme not in {"http", "https"}:
+                raise ValueError("RT's URLs must be http(s)")
+        return RT(url, scope, link)
+
+    def account(self, name: str) -> str:
+        """An address as RT may store it, in quotes and any case: bare and lowercased (`_who`)."""
+        return _who(name) or ""
 
     # The delivery
 
@@ -146,7 +156,7 @@ class RT:
         return IntakeItem(
             subject_key=f"RT#{number}",
             title=_text(ticket.get(names.subject), names.subject),
-            ref=f"{self.url}/Ticket/Display.html?id={number}",
+            ref=f"{self.link}/Ticket/Display.html?id={number}",
             source=self.name,
             repo=None,
             kind=Kind.OUTCOME,

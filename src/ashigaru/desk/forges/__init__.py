@@ -47,6 +47,7 @@ __all__ = [
     "Search",
     "Token",
     "Writer",
+    "account",
     "app_token",
     "bound",
 ]
@@ -63,12 +64,24 @@ HOSTED: dict[str, Hosted] = {forge.name: forge for forge in (rt.FORGE,)}
 """The forges bound to an address (ASHIGARU_FORGE_URL_<FORGE>) and a scope (ASHIGARU_FORGE_ORG_<FORGE>)."""
 
 
-def bound(urls: Mapping[str, str], scopes: Mapping[str, str]) -> dict[str, Forge]:
-    """Every adapter, each one in HOSTED bound to its URL and scope (unbound, it takes nothing)."""
+def bound(
+    urls: Mapping[str, str], scopes: Mapping[str, str], links: Mapping[str, str] | None = None
+) -> dict[str, Forge]:
+    """Every adapter, each one in HOSTED bound to its URL, scope and link URL (unbound, it takes
+    nothing)."""
+    links = links or {}
     return {
-        name: HOSTED[name].at(urls.get(name, ""), scopes.get(name, "")) if name in HOSTED else forge
+        name: HOSTED[name].at(urls.get(name, ""), scopes.get(name, ""), links.get(name, ""))
+        if name in HOSTED
+        else forge
         for name, forge in FORGES.items()
     }
+
+
+def account(forge: str, name: str) -> str:
+    """A trusted author as `forge` compares accounts: a hosted forge's adapter says how (RT's addresses
+    are bare and lowercased), any other's is kept as written."""
+    return HOSTED[forge].account(name) if forge in HOSTED else name
 
 
 def app_token(forge: str, app_id: str, key_pem: str, org: str) -> Callable[[], str]:

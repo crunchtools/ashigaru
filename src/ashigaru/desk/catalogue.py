@@ -1,0 +1,168 @@
+"""The catalogue: what a size means, in hours and cost, and how much of its size an item has burned.
+
+Josui's references (catalogue.toml) are past items he sized by hand on Cohn's scale, with the hours each
+took from assigned to review. Every sized item done since joins them, the hours and seat cost of the
+items that fixed it (`fixes`) added to its own, so a defect that escaped counts against the work that
+shipped it. Read live, so it recalibrates as actuals accrue:
+
+- an envelope per size: the median hours, and once USD_SAMPLES sized actuals have a cost, the median
+  cost. Triage sizes against them, and the stop rule enforces them (triage.stop_rule);
+- the rate per point: the median hours per point, and cost per point once USD_SAMPLES actuals have one.
+  An item's burn is the points its hours and its cost come to at that rate, the larger of the two;
+- the escaped defects: each item a later one fixed, counted by size, repo, seat and Scott's review.
+"""
+
+import json
+import sqlite3
+import statistics
+import tomllib
+from datetime import UTC, datetime
+from importlib.resources import files
+from typing import Any
+
+from .model import CLOSED, Catalogue, Envelope, Escaped, Reference, size_label
+
+BUCKETS = (("XS", (1,)), ("S", (2, 3)), ("M", (5,)), ("L", (8,)))
+USD_SAMPLES = 5
+"""Sized actuals with a cost a size (or the rate) needs before it has a cost too."""
+
+
+ACTUALS = """
+    SELECT i.id, i.size, i.repo, i.fixes, coalesce(i.cost_usd, 0) AS usd, i.extra,
+        (SELECT max(e.at) FROM events e
+         WHERE e.item_id = i.id AND json_extract(e.patch, '$.state') = 'assigned') AS assigned,
+        (SELECT min(e.at) FROM events e
+         WHERE e.item_id = i.id AND json_extract(e.patch, '$.state') = 'review') AS reviewed,
+        (SELECT json_extract(e.patch, '$.seat') FROM events e
+         WHERE e.item_id = i.id AND json_extract(e.patch, '$.seat') IS NOT NULL
+         ORDER BY e.seq DESC LIMIT 1) AS seat
+    FROM items i
+    WHERE i.state = 'done' AND (i.size IS NOT NULL OR i.fixes IS NOT NULL)
+"""
+"""Every item done that was sized, or that fixed another: what it took, and the seat that last held it."""
+
+
+def references() -> list[Reference]:
+    """Josui's reference items: past work he sized by hand, with what it took."""
+    text = files("ashigaru.desk").joinpath("catalogue.toml").read_text(encoding="utf-8")
+    return [Reference.model_validate(row) for row in tomllib.loads(text)["reference"]]
+
+
+def _median(values: list[float]) -> float | None:
+    return round(statistics.median(values), 2) if values else None
+
+
+def catalogue(conn: sqlite3.Connection) -> Catalogue:
+    """The envelopes, their references, and the defects that escaped: each sized actual carries the
+    hours and cost of the items that fixed it, and each fix counts once against the item it fixed."""
+    rows = [dict(row) for row in conn.execute(ACTUALS).fetchall()]
+    took = {row["id"]: (hours_between(row["assigned"], row["reviewed"]) or 0.0, row["usd"]) for row in rows}
+    burden: dict[str, tuple[float, float]] = {}
+    for row in rows:
+        if row["fixes"]:
+            hours, usd = burden.get(row["fixes"], (0.0, 0.0))
+            burden[row["fixes"]] = (hours + took[row["id"]][0], usd + took[row["id"]][1])
+    refs = references()
+    envelopes = []
+    for label, points in BUCKETS:
+        sized = [row for row in rows if row["size"] in points and row["assigned"] and row["reviewed"]]
+        spans = [ref.hours for ref in refs if ref.points in points]
+        spans += [took[row["id"]][0] + burden.get(row["id"], (0.0, 0.0))[0] for row in sized]
+        costs = [row["usd"] + burden.get(row["id"], (0.0, 0.0))[1] for row in sized if row["usd"] > 0]
+        envelopes.append(
+            Envelope(
+                size=label,
+                points=list(points),
+                hours=_median(spans),
+                usd=_median(costs) if len(costs) >= USD_SAMPLES else None,
+                references=sum(ref.points in points for ref in refs),
+                actuals=len(sized),
+            )
+        )
+    return Catalogue(envelopes=envelopes, references=refs, escaped=_escaped(rows, burden))
+
+
+def _escaped(rows: list[dict[str, Any]], burden: dict[str, tuple[float, float]]) -> list[Escaped]:
+    """Each item a later one fixed, counted by its size, its repo, its seat, and whether Scott approved
+    it at triage."""
+    counts: dict[tuple[str, str], int] = {}
+    for row in rows:
+        if row["id"] not in burden or row["size"] is None:
+            continue
+        reviewed = "scott" if json.loads(row["extra"]).get("triage", {}).get("approved_by") else "triage"
+        for by, key in (
+            ("size", size_label(row["size"])),
+            ("repo", row["repo"] or "-"),
+            ("seat", row["seat"] or "-"),
+            ("reviewed", reviewed),
+        ):
+            counts[by, key] = counts.get((by, key), 0) + 1
+    return [
+        Escaped.model_validate({"by": by, "key": key, "count": n}) for (by, key), n in sorted(counts.items())
+    ]
+
+
+def envelopes(conn: sqlite3.Connection) -> dict[str, Envelope]:
+    """The envelope of each size, by its label."""
+    return {found.size: found for found in catalogue(conn).envelopes}
+
+
+def parse(stamp: str) -> datetime:
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def hours_between(start: str | None, end: str | None) -> float | None:
+    if not start or not end or end <= start:
+        return None
+    return (parse(end) - parse(start)).total_seconds() / 3600
+
+
+# Burn
+
+RATE_ACTUALS = """
+    SELECT i.size, coalesce(i.cost_usd, 0) AS usd,
+        (SELECT max(e.at) FROM events e
+         WHERE e.item_id = i.id AND json_extract(e.patch, '$.state') = 'assigned') AS assigned,
+        (SELECT min(e.at) FROM events e
+         WHERE e.item_id = i.id AND json_extract(e.patch, '$.state') = 'review') AS reviewed
+    FROM items i
+    WHERE i.state = 'done' AND i.size > 0
+"""
+
+
+def rate(conn: sqlite3.Connection) -> tuple[float | None, float | None]:
+    """Hours per point and cost per point: the medians over the references and the sized actuals (the
+    cost once USD_SAMPLES have one). None for one with nothing to calibrate it."""
+    per_hour = [ref.hours / ref.points for ref in references()]
+    per_usd = []
+    for row in conn.execute(RATE_ACTUALS).fetchall():
+        spent = hours_between(row["assigned"], row["reviewed"])
+        if spent is not None:
+            per_hour.append(spent / row["size"])
+        if row["usd"] > 0:
+            per_usd.append(row["usd"] / row["size"])
+    hours = statistics.median(per_hour) if per_hour else None
+    usd = statistics.median(per_usd) if len(per_usd) >= USD_SAMPLES else None
+    return (hours or None), (usd or None)
+
+
+def burned(item: dict[str, Any], rates: tuple[float | None, float | None], now: datetime) -> float | None:
+    """The points the item has burned: its hours since a seat took it (to its close, once closed) and
+    its seat cost, each at the rate per point, the larger. None before a seat took it, or uncalibrated."""
+    per_hour, per_usd = rates
+    if not item.get("size") or not item.get("assigned_at") or per_hour is None:
+        return None
+    end = item.get("closed_at") if item.get("state") in CLOSED else None
+    spent = (parse(end) if end else now) - parse(item["assigned_at"])
+    points = max(spent.total_seconds() / 3600 / per_hour, 0.0)
+    if per_usd and item.get("cost_usd"):
+        points = max(points, item["cost_usd"] / per_usd)
+    return round(points, 1)
+
+
+def annotate(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The items, each with its `burn`, at one reading of the rate."""
+    rates, now = rate(conn), datetime.now(UTC)
+    for item in items:
+        item["burn"] = burned(item, rates, now)
+    return items

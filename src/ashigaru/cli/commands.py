@@ -375,6 +375,51 @@ def release(
     return desk.post("/v1/releases", {"repo": repo, "version": version, "item": item})
 
 
+class Verdict(TypedDict, total=False):
+    """What a triage verdict says beside the item: everything but `approve` may be left out."""
+
+    size: int | None
+    lane: str | None
+    task: str | None
+    done_when: str | None
+    touches: Sequence[str] | None
+    hold: str | None
+    review: str | None
+    duplicate_of: str | None
+    fixes: str | None
+
+
+def triage(
+    desk: Desk,
+    item: str | None = None,
+    approve: bool = False,
+    if_version: int | None = None,
+    **verdict: Unpack[Verdict],
+) -> Any:
+    """Bare: the items in triage, oldest first. With `item` (admin): the verdict that moves it out, a
+    duplicate closed, a hold or an unapproved M or L kept for Scott, anything else queued sized in its
+    lane; with `if_version`, only if the item is still at that version. The MCP tool is desk_triage."""
+    said = {key: value for key, value in verdict.items() if value is not None}
+    if item is None:
+        if said or approve:
+            raise CommandError("name the item the verdict is for")
+        return desk.get("/v1/triage")
+    body = {**said, "touches": list(verdict.get("touches") or ()), "approve": approve}
+    return desk.post(f"{_item(item)}/triage", body, _match(if_version))
+
+
+def catalogue(desk: Desk) -> Any:
+    """The size envelopes triage sizes against and the stop rule enforces, Josui's reference items, and
+    the shipped items later work had to fix. The MCP tool is desk_catalogue."""
+    return desk.get("/v1/catalogue")
+
+
+def pushes(desk: Desk, item: str) -> Any:
+    """The item's push rows, oldest first: the caller's own, or every seat's for an admin; what a
+    seat's DONE is checked against. The MCP tool is desk_pushes."""
+    return desk.get(f"{_item(item)}/pushes")
+
+
 # Hosted MCP URLs. The CLI's alone: no MCP tool mints a credential.
 
 
@@ -441,6 +486,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     for command in (
         *(usage, agents, status, changes, work, queue, sweep, outcomes, get, mark),
         *(create, update, report, assign, auto, manual, wait, wrap, claim, file, split, release),
+        *(triage, catalogue, pushes),
         *(mcp_mint, mcp_list, mcp_revoke),
     )
 } | {"list": items}

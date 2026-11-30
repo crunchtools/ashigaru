@@ -93,7 +93,7 @@ def test_initialize_and_list_tools(client: TestClient, urls: dict[str, str]) -> 
         "desk_outcomes",
         "desk_list", "desk_get", "desk_create", "desk_update", "desk_mark", "desk_report", "desk_assign",
         "desk_auto", "desk_manual", "desk_wait", "desk_wrap", "desk_claim", "desk_file", "desk_split",
-        "desk_release",
+        "desk_release", "desk_triage", "desk_catalogue", "desk_pushes",
     }  # fmt: skip
     for tool in listed.json()["result"]["tools"]:
         assert not {"who", "identity", "caller"} & set(tool["inputSchema"].get("properties", {}))

@@ -302,7 +302,9 @@ def test_the_round_shows_the_id_first_and_the_mode_in_its_own_column(
     desk.on("GET", "/v1/work", (200, round_(items=[served, loose])))
     assert main(["work", "--all"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].split() == ["WORK", "TIME", "SEAT", "MODE", "STATE", "OUTCOME", "TASK", "NEXT"]
+    assert lines[0].split() == [
+        "WORK", "TIME", "SEAT", "MODE", "STATE", "SIZE", "BURN", "OUTCOME", "TASK", "NEXT"
+    ]  # fmt: skip
     assert "manual  blocked" in lines[1] and "RT#1652" in lines[1] and "blocked: needs a key" in lines[1]
     assert lines[2].split()[3:6] == ["auto", "review", "-"], "no outcome shows -"
 
@@ -1856,7 +1858,7 @@ def test_status_renders_the_board(
     desk.on("GET", "/v1/status", (200, board))
     assert main(["status"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].split() == ["OUTCOME", "MODE", "SEAT", "WORK", "TIME", "ACTIVE", "TASK"]
+    assert lines[0].split() == ["OUTCOME", "MODE", "SEAT", "WORK", "SIZE", "BURN", "TIME", "ACTIVE", "TASK"]
     assert lines[1].endswith(task)
     assert "4 free: Dolza 1/2/4 - Max, Dolza 1 - Vertex" in lines[3]
     assert "1 missing: Exedore 4 - Max" in lines[3] and "11 of 12 up, 9 open" in lines[3]
@@ -1986,7 +1988,9 @@ def test_bare_work_is_the_seat_board_in_one_call_and_marks_what_changed_seen(
     desk.on("POST", "/v1/changes", (200, {}))
     assert main(["work"]) == 0
     out = capsys.readouterr().out
-    assert out.splitlines()[1].split() == ["SEAT", "MODE", "STATE", "OUTCOME", "WORK", "TASK", "NEXT"]
+    assert out.splitlines()[1].split() == [
+        "SEAT", "MODE", "STATE", "SIZE", "BURN", "OUTCOME", "WORK", "TASK", "NEXT"
+    ]  # fmt: skip
     assert "python-sdlc#66" in out and "crunchtools/python-sdlc#66" not in out, "the owner is dropped"
     assert "NEEDS YOU" in out and "Scott files it" in out
     assert "1 PRs and issues wait for a lane label" in out, "held subjects fold into one line"
@@ -2081,6 +2085,7 @@ def test_a_board_with_nothing_changed_acks_nothing(
     ],
 )  # fmt: skip
 def test_a_markdown_cell_escapes_clips_and_marks(value: Any, header: str, cell: str) -> None:
+    render.MD_CLIP.clear()  # a board an earlier test drew leaves its clip widths behind
     assert render._md_cell(value, header) == cell
 
 
@@ -2143,3 +2148,19 @@ def test_a_desk_error_carries_its_code(desk: FakeDesk) -> None:
         client.get("/v1/items/a2")
     client.close()
     assert (busy.value.code, old.value.code) == ("busy", None)
+
+
+@pytest.mark.parametrize(
+    ("row", "size", "burn"),
+    [
+        ({"size": 3, "burn": 1.6}, "S·3", "2/3"),
+        ({"size": 1, "burn": 0.2}, "XS·1", "0/1"),
+        ({"size": 8, "burn": None}, "L·8", "-"),
+        ({"size": 13, "burn": 20.0}, "XL·13", "20/13"),
+        ({"size": None, "burn": None}, "-", "-"),
+    ],
+)  # fmt: skip
+def test_size_shows_its_label_and_points_and_burn_what_it_has_burned(
+    row: dict[str, Any], size: str, burn: str
+) -> None:
+    assert (render.size(row), render.burn(row)) == (size, burn)

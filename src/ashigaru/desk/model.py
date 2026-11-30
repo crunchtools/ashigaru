@@ -165,6 +165,14 @@ class Item(BaseModel):
         description="When its subject closed at the source while a child was open: it stays open, under "
         "NEEDS YOU (`closed-upstream`), and closes when its children do.",
     )
+    fixes: str | None = Field(
+        None, description="The shipped item this one fixes, set at triage: its cost counts against that one."
+    )
+    burn: float | None = Field(
+        None,
+        description="Points burned so far: its hours since a seat took it and its seat cost, at the "
+        "catalogue's rate per point. Null before a seat took it.",
+    )
     version: int = Field(
         0, description="Its last event's seq. Sent back as If-Match, a write answers 412 once the item moved."
     )
@@ -416,6 +424,89 @@ class Split(BaseModel):
     children: list[Item]
 
 
+SIZES = ((1, "XS"), (3, "S"), (5, "M"), (8, "L"))
+"""Cohn's scale: the largest points each label covers; anything larger is XL."""
+
+
+def size_label(points: int) -> str:
+    """XS, S, M, L or XL for a size in points."""
+    return next((label for most, label in SIZES if points <= most), "XL")
+
+
+class Touch(StrEnum):
+    """What a change touches that puts a floor of M (5 points) under its size, whatever it looks like."""
+
+    RELEASE = "release"
+    CI = "ci"
+    IMAGE = "image"
+    DESK = "desk"
+    HOST = "host"
+
+
+class ReviewTier(StrEnum):
+    """The review triage prescribes for the item's PR: Gatehouse alone, or Gatehouse and sdlc's ai job."""
+
+    GATEHOUSE = "gatehouse"
+    GATEHOUSE_AI = "gatehouse+ai"
+
+
+class TriageRequest(BaseModel):
+    """POST /v1/items/{id}/triage: Prime's verdict on an item in triage. A duplicate closes; a hold, or a
+    size of M or L without Scott's approval, keeps it in triage for Scott; anything else is queued."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    size: int | None = Field(None, ge=1, description="Points on Cohn's scale: XS=1, S=2-3, M=5, L=8, XL=13+.")
+    lane: Lane | None = Field(None, description="The lane it is queued in; default the item's own.")
+    task: str | None = Field(
+        None, min_length=1, description="Its one-line task in the Desk's words: required over intake's own."
+    )
+    done_when: str | None = None
+    touches: list[Touch] | None = Field(None, description="What it touches that floors its size at M.")
+    hold: str | None = Field(None, min_length=1, description="The security verdict: hold it for Scott, why.")
+    review: ReviewTier | None = Field(None, description="Default gatehouse below M, gatehouse+ai from M.")
+    duplicate_of: str | None = Field(None, description="The item it duplicates: it closes wontdo.")
+    fixes: str | None = Field(None, description="The shipped item it fixes.")
+    approve: bool = Field(False, description="Scott approved an M or L: queue it.")
+
+
+class Envelope(BaseModel):
+    """What a size's item usually costs: the medians of its references and sized actuals."""
+
+    size: str = Field(description="XS, S, M or L.")
+    points: list[int]
+    hours: float | None = Field(description="Median hours from assigned to review, fixes included.")
+    usd: float | None = Field(description="Median seat cost, fixes included, once enough actuals exist.")
+    references: int
+    actuals: int
+
+
+class Reference(BaseModel):
+    """One past item Josui sized for the catalogue, with what it took."""
+
+    id: str
+    points: int
+    hours: float
+    why: str
+
+
+class Escaped(BaseModel):
+    """Shipped items a later item had to fix, counted one way: by size, repo, seat or Scott's review."""
+
+    by: Literal["size", "repo", "seat", "reviewed"]
+    key: str
+    count: int
+
+
+class Catalogue(BaseModel):
+    """GET /v1/catalogue: the envelopes triage and the stop rule read, what they come from, and the
+    defects that escaped."""
+
+    envelopes: list[Envelope]
+    references: list[Reference]
+    escaped: list[Escaped]
+
+
 RELEASE_VERSION = r"^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$"
 """A release's version, as a CHANGELOG heading names it (releases.HEADING); a leading v is dropped."""
 
@@ -478,7 +569,8 @@ class Problem(BaseModel):
         "repo a merged release), unsplittable (a split of an item closed, held by a seat, a child itself, "
         "or being released), release-in-flight (a second release lease for a repo, or a close of an item "
         "with one in flight), closed (a release of a parent closed with its children), sealed (a move out "
-        "of a closed state of an item shipped in a merged release), version (412: the item moved since "
+        "of a closed state of an item shipped in a merged release), not-triage (a triage verdict on an item "
+        "not in triage), too-big (an XL, 13 points or more: split it), version (412: the item moved since "
         "If-Match).",
     )
     session: str | None = Field(
@@ -517,6 +609,8 @@ class CheckRow(BaseModel):
     needs_you: bool = Field(
         False, description="Scott's to move: his blocked work, or a subject held for him."
     )
+    size: int | None = Field(None, description="Points, set at triage.")
+    burn: float | None = Field(None, description="Points burned so far, at the catalogue's rate.")
 
 
 class CatchUpRow(BaseModel):
@@ -762,6 +856,8 @@ class BoardRow(BaseModel):
     done_when: str | None = Field(None, description="The work's done-when.")
     check_after: str | None = Field(None, description="When Prime looks at the work next.")
     step: str | None = Field(None, description="NEXT: the one next step.")
+    size: int | None = Field(None, description="Points, set at triage.")
+    burn: float | None = Field(None, description="Points burned so far, at the catalogue's rate.")
 
 
 class NeedsYou(BaseModel):
@@ -772,7 +868,9 @@ class NeedsYou(BaseModel):
     version a repo's CHANGELOG heads that has had no tag for an hour (`untagged`: merged, not released),
     or a parent whose subject closed at the source while a child is open (`closed-upstream`: finish or
     close its children), or an item shipped in a merged release whose subject reopened at the source
-    (`reopened-shipped`: it stays closed; file a new issue that links to it)."""
+    (`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M
+    or L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's
+    envelope (`over-envelope`: past 200% it is back in triage)."""
 
     why: Literal[
         "blocked",
@@ -785,6 +883,9 @@ class NeedsYou(BaseModel):
         "untagged",
         "closed-upstream",
         "reopened-shipped",
+        "triage-approval",
+        "triage-held",
+        "over-envelope",
     ]
     work: str | None
     seat: str | None = None
@@ -798,6 +899,8 @@ class NeedsYou(BaseModel):
     done_when: str | None = Field(None, description="The work's done-when.")
     check_after: str | None = Field(None, description="When Prime looks at the work next.")
     step: str | None = Field(None, description="NEXT: the one next step.")
+    size: int | None = Field(None, description="Points, set at triage.")
+    burn: float | None = Field(None, description="Points burned so far, at the catalogue's rate.")
 
 
 class Outsider(BaseModel):

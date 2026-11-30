@@ -12,7 +12,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import intake, releases, store, subjects, sweep
+from . import catalogue, intake, releases, store, subjects, sweep
 from . import outcomes as served
 from .model import (
     CLOSED,
@@ -116,12 +116,16 @@ NEEDS_YOU = f"""
        OR {store.OPEN} AND source_closed_at IS NOT NULL
        OR state IN ('done', 'wontdo', 'abandoned') AND json_extract(extra, '$.reopened_shipped') IS NOT NULL
           AND EXISTS (SELECT 1 FROM subjects s WHERE s.subject_key = items.subject_key AND s.state = 'open')
+          AND NOT EXISTS (SELECT 1 FROM items f WHERE f.fixes = items.id)
+       OR state = 'triage' AND json_extract(extra, '$.triage.awaiting') IS NOT NULL
+       OR state IN ('assigned', 'working') AND json_extract(extra, '$.stop.level') IS NOT NULL
     ORDER BY state = 'blocked' DESC, updated_at DESC, id DESC
     LIMIT :limit
 """
 """Scott's blocked work and blocked work no seat holds (one cleared before its wrap), then the subjects
 intake holds for a maintainer's approval and the items whose subject closed at the source while a
-child or a release of theirs was open, and the sealed items whose subject reopened while it stays open."""
+child or a release of theirs was open, the sealed items whose subject reopened while it stays open and
+no item fixes them yet, the items triage holds for Scott, and the work a seat holds past its envelope."""
 
 UNSEEN_SEATS = """
     SELECT name FROM identities
@@ -353,6 +357,12 @@ RECORD_PUSH = """
     INSERT INTO push_evidence (item_id, seat, epoch, sha, result, at)
     VALUES (:item_id, :seat, :epoch, :sha, :result, :at)
 """
+PUSHES = """
+    SELECT seq, item_id, seat, epoch, sha, result, at FROM push_evidence
+    WHERE item_id = :item_id AND (:seat IS NULL OR seat = :seat)
+    ORDER BY seq
+"""
+"""An item's push rows, oldest first: every seat's, or one seat's own."""
 LAST_PUSH = """
     SELECT result FROM push_evidence
     WHERE item_id = :item_id AND seat = :seat AND epoch = coalesce(:epoch, 0) AND sha = :sha
@@ -402,6 +412,13 @@ def record_push(
         }
         seq = conn.execute(RECORD_PUSH, row).lastrowid
         return {"seq": seq, **row}
+
+
+def pushes(conn: sqlite3.Connection, item_id: str, seat: str | None) -> list[dict[str, Any]]:
+    """The item's push rows, oldest first: `seat`'s own, or with None every seat's. KeyError when
+    there is no item."""
+    _read(conn, item_id, None)
+    return [dict(row) for row in conn.execute(PUSHES, {"item_id": item_id, "seat": seat})]
 
 
 def unproven(conn: sqlite3.Connection, item: dict[str, Any]) -> str | None:
@@ -517,10 +534,14 @@ else leaves triage red, and a reply posted just before a push waits for the next
 """The standing limits every brief ends with, as Josui Prime's hand briefs do; {id} is the item's id."""
 
 
-def brief(item: dict[str, Any]) -> str:
-    """What a woken seat reads: the item, its task, what else it says (BRIEF_FIELDS), and the limits
-    and report contract every brief carries (BRIEF_LIMITS)."""
+def brief(item: dict[str, Any], fixed: dict[str, Any] | None = None) -> str:
+    """What a woken seat reads: the item, its task, what else it says (BRIEF_FIELDS), the shipped item
+    it fixes with that item's PR and Learned line when it fixes one, and the limits and report contract
+    every brief carries (BRIEF_LIMITS)."""
     said = "".join(f"{label}: {item[key]}\n" for key, label in BRIEF_FIELDS if item.get(key))
+    if fixed is not None:
+        learned = f"; its seat learned: {fixed['learned']}" if fixed.get("learned") else ""
+        said += f"Fixes: {fixed['id']}, shipped in {fixed.get('pr') or 'no PR on record'}{learned}\n"
     said = f"{said}\n" if said else ""
     return (
         f"Desk assignment {item['id']} (lane {item['lane']}): the Ashigaru Desk claimed it for this seat "
@@ -1005,26 +1026,52 @@ def summary(conn: sqlite3.Connection, roster: list[dict[str, Any]]) -> dict[str,
     }
 
 
+def _triaged(item: dict[str, Any]) -> tuple[str, str] | None:
+    """Triage's NEEDS YOU: an item it keeps for Scott, held or waiting for his approval, or work a
+    seat holds past its envelope (triage.stop_rule)."""
+    asked, stop = item["extra"].get("triage", {}), item["extra"].get("stop")
+    if item["state"] == State.TRIAGE and asked.get("awaiting"):
+        size = f"{asked.get('size')} points"
+        if asked["awaiting"] == "held":
+            return "triage-held", f"held at triage ({size}): {asked.get('reason')}"
+        return "triage-approval", f"triage sized it {size}: approve it, or resize it"
+    if item["state"] in (State.ASSIGNED, State.WORKING) and stop:
+        hours, bound = stop.get("hours"), stop.get("envelope_hours")
+        return (
+            "over-envelope",
+            f"{hours} h against a {bound} h envelope: report BLOCKED, or return it to triage",
+        )
+    return None
+
+
+def _shipped(item: dict[str, Any]) -> tuple[str, str] | None:
+    shipped = item["extra"].get("reopened_shipped") if item["state"] in CLOSED else None
+    if not shipped:
+        return None
+    return (
+        "reopened-shipped",
+        f"{item['subject_key']} reopened at the source; it shipped in {shipped['release']}: file a new"
+        " issue that links to it",
+    )
+
+
+def _upstream(item: dict[str, Any]) -> tuple[str, str] | None:
+    if not item["source_closed_at"]:
+        return None
+    subject = item["subject_key"] or item["ref"] or item["id"]
+    return "closed-upstream", f"{subject} closed at the source; it waits on open children or releases"
+
+
+def _held(item: dict[str, Any]) -> tuple[str, str]:
+    subject = item["subject_key"] or item["ref"] or item["task"]
+    author = item["extra"].get("author")
+    by = f" by {author}" if author else ""
+    return "held", f"{subject}{by}: approve with a lane label or close"
+
+
 def _needs(item: dict[str, Any]) -> dict[str, Any]:
-    if item["state"] == State.BLOCKED:
-        why, text = "blocked", item["blocked_reason"]
-    elif item["state"] in CLOSED and (shipped := item["extra"].get("reopened_shipped")):
-        why, text = (
-            "reopened-shipped",
-            f"{item['subject_key']} reopened at the source; it shipped in {shipped['release']}: file a new"
-            " issue that links to it",
-        )
-    elif item["source_closed_at"]:
-        subject = item["subject_key"] or item["ref"] or item["id"]
-        why, text = (
-            "closed-upstream",
-            f"{subject} closed at the source; it waits on open children or releases",
-        )
-    else:
-        subject = item["subject_key"] or item["ref"] or item["task"]
-        author = item["extra"].get("author")
-        by = f" by {author}" if author else ""
-        why, text = "held", f"{subject}{by}: approve with a lane label or close"
+    blocked = ("blocked", item["blocked_reason"]) if item["state"] == State.BLOCKED else None
+    why, text = blocked or _shipped(item) or _triaged(item) or _upstream(item) or _held(item)
     return {
         "why": why,
         "work": item["id"],
@@ -1064,6 +1111,8 @@ def _detail(work: dict[str, Any]) -> dict[str, Any]:
         "done_when": work.get("done_when"),
         "check_after": work.get("check_after"),
         "step": served.step(work, store.now()) if work else None,
+        "size": work.get("size"),
+        "burn": work.get("burn"),
     }
 
 
@@ -1109,7 +1158,7 @@ def status(conn: sqlite3.Connection) -> dict[str, Any]:
     items = {
         row["item"]: found for row in working if row["item"] and (found := store.get_item(conn, row["item"]))
     }
-    served.attach(conn, list(items.values()))
+    served.attach(conn, catalogue.annotate(conn, list(items.values())))
     busy = [_busy(row, items.get(row["item"], {})) for row in working]
     idle = [row for row in roster if row["status"] != SeatStatus.BUSY]
     held = {row["work"]: row for row in busy}
@@ -1130,7 +1179,7 @@ def status(conn: sqlite3.Connection) -> dict[str, Any]:
         if row["silent_since"] and row["name"] not in listed
     ]
     blocked = [store.decode(item) for item in conn.execute(NEEDS_YOU, {"limit": QUEUE_LIMIT})]
-    served.attach(conn, blocked)
+    served.attach(conn, catalogue.annotate(conn, blocked))
     needs += [_needs(item) for item in blocked]
     needs += [
         {
@@ -1175,7 +1224,7 @@ def work(conn: sqlite3.Connection, show_all: bool = False, since: str | None = N
     items = store.check(conn, show_all, limit=QUEUE_LIMIT + 1)
     roster = seats(conn)
     return {
-        "items": served.arrange(conn, items[:QUEUE_LIMIT]),
+        "items": served.arrange(conn, catalogue.annotate(conn, items[:QUEUE_LIMIT])),
         "truncated": len(items) > QUEUE_LIMIT,
         "seats": roster,
         "summary": summary(conn, roster),

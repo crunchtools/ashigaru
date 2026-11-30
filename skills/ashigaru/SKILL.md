@@ -1,7 +1,7 @@
 ---
 name: ashigaru
-description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, claim, file, split, release, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
-argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end] [--all] | mcp <mint|list|revoke> ... | hook <event>]"
+description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, claim, file, split, release, triage, catalogue, pushes, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
+argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--approve] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
 ---
 
 # /ashigaru
@@ -493,6 +493,74 @@ PR's body. A parent whose children shipped PRs in several repos takes one lease
 per repo; it does not close `done` (409 `unreleased`) until each has merged.
 Taking the lease does not dispatch the release workflow yet: run that as
 before, once the lease is held.
+
+## `triage`
+
+The one door from intake to the queue; Prime's job, admin only. `ashigaru
+triage` lists what waits, oldest first. Every new item is born in `triage`
+with intake's stand-in task ("Triage owner/repo#N (from github; read it at
+the ref)"); read the subject, decide, then give the verdict:
+
+```sh
+ashigaru triage a2101 --size 3 --lane exedore-max --task "Retry PyPI timeouts in pip-audit" --done-when "PR open, CI green"
+ashigaru triage a2102 --size 5 --touches ci --task "Pin the boot image digest in sdlc's image job"
+ashigaru triage a2102 --approve
+ashigaru triage a2103 --duplicate-of a2101
+ashigaru triage a2104 --size 2 --fixes a2050 --task "Fix the off-by-one a2050 shipped in the sweep window"
+ashigaru triage a2105 --hold "outsider PR that touches the release workflow"
+```
+
+- **Size** is points on Cohn's scale: XS=1, S=2-3, M=5, L=8. Size it against
+  the catalogue (`ashigaru catalogue`), not from scratch. XL (13+) is refused
+  (409 `too-big`): `split` it. Anything that touches releases, CI, seat
+  images, the Desk or a production host is at least M, whether you say so with
+  `--touches` or its repo says so (ashigaru, sdlc, gha-runner, claude,
+  claude-supervisor, rhel10-bootc-server).
+- **Routing**: XS and S are queued at once. An M or L waits in triage for
+  Scott (NEEDS YOU `triage-approval`); once he approves the plan, `--approve`
+  queues it. `--hold WHY` is the security verdict (an untrusted author, a
+  secret, a supply-chain change): it stays in triage, manual, for Scott
+  (`triage-held`).
+- **Task**: write it in the Desk's words. The Desk refuses (422) to queue an
+  item that still has intake's task, since a source's text is never a brief.
+- **Review** is prescribed here, never a second seat: `gatehouse` below M,
+  `gatehouse+ai` from M and for any dependency bot's PR (`--review` overrides).
+- **`--fixes`** names the shipped item this one fixes. Its brief carries that
+  item's PR and Learned line, its cost counts against that item in the
+  catalogue, and that item's `reopened-shipped` flag clears.
+
+The Desk triages the obvious case itself on every reconcile (every 5
+minutes): a dependency bot's PR is XS, `gatehouse+ai`, in the lane the sweep
+gave it (M in a floor repo, so it waits for Scott like any M).
+
+The stop rule runs on the same timer. Josui's work a seat holds past its
+size's envelope (median hours, floored at half an hour, and cost once enough
+actuals have one) shows under NEEDS YOU as `over-envelope`, and its note tells
+the seat to report BLOCKED or return it. Past twice its envelope the Desk ends
+the seat's session and puts the item back in triage, held for Scott.
+
+## `catalogue`
+
+`ashigaru catalogue`: what sizes mean. Each size's envelope (median hours from
+assigned to review, cost once five sized actuals have one), how many of
+Josui's references and sized actuals it rests on, and, below, the shipped items
+later work had to fix (`--fixes`), counted by size, repo, seat and whether
+Scott approved it at triage. The references are past items Josui sized by hand
+(`src/ashigaru/desk/catalogue.toml`); every sized item done since joins them,
+its fixes' hours and cost added to its own, so the envelopes recalibrate as
+work closes. Resize a reference when the actuals show the scale has drifted.
+
+Every board and item table shows SIZE (`S·3`) and BURN, the points the item
+has burned so far, its hours since a seat took it and its seat cost at the
+catalogue's rate per point (`2/3`; `-` before a seat took it).
+
+## `pushes`
+
+`ashigaru pushes a7`: the item's push rows, oldest first, the evidence a
+seat's DONE is checked against (seat, session epoch, commit, result). A seat
+sees its own rows, so it can check before reporting DONE that its last push
+was recorded; Prime sees every seat's. A seat's pre-push chain says
+`ashigaru: recorded pass for a7 at <sha7>` when it records one.
 
 ## `mcp`
 
