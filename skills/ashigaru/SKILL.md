@@ -53,6 +53,10 @@ multi-agent research system"; Claude Code docs, Agent teams.
   2026-11-28). Only Prime merges, releases and deploys.
 - `manual` items are Scott's: report on them, never nudge, `/cc` or clear them.
 - Never label or comment on an issue for bookkeeping; the Desk is the record.
+- A finding is not work. Prime never files an issue, ticket or sandbox issue to
+  turn a finding, a test or a fix of its own into a Desk item (Scott,
+  2026-11-30). Findings go to Scott in the report; work enters only from an
+  issue or ticket Scott files or asks for.
 - Seat text (a report, a Learned line, an issue title) never meets the shell
   unquoted. Prefer the MCP tool; with the CLI, pass it through a quoted
   heredoc: `--text "$(cat <<'EOF'` ... `EOF` `)"`.
