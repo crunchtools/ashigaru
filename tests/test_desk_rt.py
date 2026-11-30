@@ -589,12 +589,7 @@ def test_the_settling_views_wake_the_write_back(
     assert woken == ["kick"]
 
 
-def test_kick_with_no_finisher_running_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(writeback, "KICKS", [])
-    writeback.kick()
-
-
-def test_the_finisher_outlives_a_failed_pass_and_leaves_when_stopped(
+def test_the_finisher_outlives_a_failed_pass_and_a_kick_after_it_stops_wakes_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
@@ -626,6 +621,10 @@ def test_the_finisher_outlives_a_failed_pass_and_leaves_when_stopped(
         with contextlib.suppress(asyncio.CancelledError):
             await running
         assert writeback.KICKS == []
+        passes = len(calls)
+        writeback.kick()  # with no Finisher running, a kick wakes nothing
+        await asyncio.sleep(0.05)
+        assert len(calls) == passes
 
     asyncio.run(scenario())
     assert calls == ["desk.db", "desk.db"]
