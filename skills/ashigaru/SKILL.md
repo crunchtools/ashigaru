@@ -76,8 +76,8 @@ free (`ashigaru assign a7 --seat "Dolza 1 - Max"`), never the reverse.
   `abandoned`. Every new item comes from intake (an issue, a PR, an RT ticket)
   and starts in `triage`; nothing assigns or claims it until Prime sizes it
   (`--size`, points) and moves it to `queued`. A seat's DONE reaches `review`
-  only when its PR head has a passing push from that seat (the sdlc push hook
-  records it); otherwise the Desk refuses it, saying why, and it stays `working`. `wrap` is separate: `wrapping` once `/cc seat` is sent,
+  only when its PR head has a passing push from that seat (the seat's pre-push
+  chain records it once sdlc's hook passes); otherwise the Desk refuses it, saying why, and it stays `working`. `wrap` is separate: `wrapping` once `/cc seat` is sent,
   `cleared` once the seat is. `after` lists the ids an item waits on.
 - **Seats** are `free`, `busy-auto` (Prime's item), `busy-manual` (Scott's
   hold) or `missing` (never checked in, or its lease lapsed: no request from the
@@ -136,7 +136,9 @@ Scott's blocked manual work, blocked items no seat holds (a seat was cleared
 before its wrap: its context is gone, so requeue or reassign the item), writers'
 PRs no item names (`unlinked`: link it with `ashigaru update a7 --pr owner/repo#N`),
 his holds on seats silent for a day (`stale`: the
-Desk never closes them; tell Scott), and subjects intake holds for approval. A
+Desk never closes them; tell Scott), versions a repo's CHANGELOG heads with no
+tag for an hour (`untagged`: merged but not released; find why the release job
+did not tag it), and subjects intake holds for approval. A
 turn whose `stop` hook never arrived is ended by the Desk after three hours of
 silence (`turn_reconciled_at`); a seat silent past its lease (60 minutes
 mid-turn, 10 idle) is `missing`, never picked, but keeps its session and work;
@@ -460,6 +462,10 @@ status line, reports its model, context, session tokens and cost for `usage`.
 `ashigaru hook next` runs on SessionStart, async with asyncRewake: it waits for
 the Desk to hand this free seat its next queued item and wakes it with the
 brief. Nothing flows until `ashigaru mark autodispatch --set on`.
+`ashigaru hook pre-push before|after` is a git hook, the seat image's step
+around sdlc's pre-push: `before` refuses the push of a seat that no longer
+holds the branch's item at its session (`not-holder`, `stale-session`), and
+`after` records the pass a DONE needs. A Desk it cannot reach never blocks a push.
 When `agents` shows a seat's turn or task wrong, or `usage` shows it blank,
 check that its settings and status line carry them.
 

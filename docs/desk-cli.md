@@ -33,7 +33,7 @@ Every view and action prints a table, or the Desk's JSON with `--json`.
 |---|---|
 | `usage` | per seat: model, context, session tokens and cost, turn and time in it; spend by billing source today and this month against limits |
 | `agents` | per seat: `free`, `busy-auto` or `busy-manual` (Scott's hold), `WORK` (the item), `TIME` held, turn, last check-in (`SEEN`) and the task, last, clipped to the terminal; ends `N of M up`. A seat identity that never checked in, or whose lease is not live (10 minutes idle, 60 mid-turn), shows as `missing` |
-| `status` | the board, from `GET /v1/status` (`desk_status`): each busy seat with its `OUTCOME`, mode, seat, `WORK`, `TIME`, `ACTIVE` and its whole task; one line of free and missing seats with `X of Y up, Z open`; then NEEDS YOU: manual seats idle with the question they last asked (`waiting_on`), Scott's holds on seats silent for a day (`stale`: `/clear` the seat or wrap the item), busy seats with no write for an hour (`silent`: check the seat or wrap the item), Scott's blocked manual work, blocked items no seat holds (cleared before the wrap), writers' PRs no item names (`unlinked`: `update aN --pr <url>`), and subjects intake holds for approval; a last line says when the sweep ran and what it found (`swept 4m ago (31 subjects, 2 new, 2 closed)`) or its error; then CHANGED SINCE YOU LOOKED, as `changes` shows it, without moving the mark |
+| `status` | the board, from `GET /v1/status` (`desk_status`): each busy seat with its `OUTCOME`, mode, seat, `WORK`, `TIME`, `ACTIVE` and its whole task; one line of free and missing seats with `X of Y up, Z open`; then NEEDS YOU: manual seats idle with the question they last asked (`waiting_on`), Scott's holds on seats silent for a day (`stale`: `/clear` the seat or wrap the item), busy seats with no write for an hour (`silent`: check the seat or wrap the item), Scott's blocked manual work, blocked items no seat holds (cleared before the wrap), writers' PRs no item names (`unlinked`: `update aN --pr <url>`), CHANGELOG versions with no tag for an hour (`untagged`: merged, not released), and subjects intake holds for approval; a last line says when the sweep ran and what it found (`swept 4m ago (31 subjects, 2 new, 2 closed)`) or its error; then CHANGED SINCE YOU LOOKED, as `changes` shows it, without moving the mark |
 | `changes [--since T] [--ack]` | what others changed since you last acked, from `GET /v1/changes` (`desk_changes`): each item once, last changed first, with when, its state, who wrote it, `new` or the fields that moved, its whole task and NEXT, then the event window; your own writes are left out. `--ack` (`POST /v1/changes`) then moves your `seen:<identity>` mark to the window's end; `--since T` looks from a time instead and cannot go with `--ack`; a first look covers the last day |
 | `work [--wide] [--markdown] [--all] [--since T] [--advance]` | bare, the seat board in one call (`GET /v1/status`): each busy seat as `SEAT MODE STATE OUTCOME WORK TASK NEXT`, one line each; a line of free and missing seats with `N of M up, K open`; NEEDS YOU in the same columns, the subjects held for a lane label folded into one line; CHANGED SINCE YOU LOOKED, at most 10 rows, after which your seen mark moves. OUTCOME and PR show `repo#N` or `RT#N`. `--wide` adds TIME, PR, DONE WHEN and CHECK. `--markdown` prints Markdown tables for a chat: links, a mark before each state, every table padded to the same column widths and fitted to the reader's terminal (`ASHIGARU_MD_COLUMNS`, else the Claude Code tmux pane), TASK and NEXT clipped to one line. `--all`, `--since` or `--advance` run Prime's round instead, from `GET /v1/work`: every open item (`--all` adds closed and cleared) as `WORK TIME SEAT MODE STATE OUTCOME TASK NEXT`, every seat, the queue with `waits_on`, and the catch-up after the `sweep` mark (or from `--since`), as `new` and `reopened`; `--advance` (admin, `POST /v1/work`) then moves the mark to the last event the round covered |
 | `queue` | queued items and the state of each item they wait on; `proposed` children and their expiry |
@@ -44,7 +44,7 @@ Every view and action prints a table, or the Desk's JSON with `--json`.
 | `create --task T [--id] [--subject-key K] [--kind] [--parent] [--done-when] [--ref] [--pr] [--repo] [--lane] [--mode] [--state] [--after A]... [--priority] [--size N] [--note] [--filed-by] [--outcome O] [--outcome-text T]` | retired in 6.2: the Desk answers 410 and records nothing, and the command exits 1 with its reason. An item's id comes from intake: file the work where it lives (an issue, a PR, an RT ticket), and triage moves the intake item from `triage` to `queued` |
 | `update <item> [--state] [--result] [--next] [--note] [--learned] [--blocked-reason] [--check-after] [--[no-]memorized] [--outcome O] [--outcome-text T] [--if-version N] [...] [--clear FIELD]...` | set an item's fields (`create`'s too, admin only; `--outcome`/`--outcome-text` set the outcome it serves as on `create`; `--pr owner/repo#N` links the PR carrying the work, which a seat may set on its own item, `--clear pr` drops it; `--seat S` moves the item to that seat and frees the old, `--state triage`, `queued` or `proposed` frees the seat; `--size N` sets its points at triage, and `--state queued` makes it ready); `--clear` sets one to null. A seat's `--state review` needs the evidence a DONE does. A seat sets only its own open item's `state` (working, review, blocked), `result`, `next`, `learned`, `note`, `blocked_reason`, `memorized`, `check_after`, `pr` |
 | `mark <name> [--set VALUE]` | a named watermark, such as `sweep`, the event `work`'s catch-up starts after; `--set` (admin) moves it, to an event or a time |
-| `report <item> DONE\|BLOCKED\|WORKING\|CC-DONE [--text T] [--next N] [--learned L] [--if-version N]` | the report contract: DONE to review with the text as result, from a seat only once the item's PR head has a passing push from that seat in its session (the sdlc push hook records it); an item with no PR ships no code and goes to review on the seat's word; else the Desk refuses (409 `unproven`, saying why), the command exits 1 and the item stays `working`; BLOCKED to blocked with it as reason, WORKING to working; CC-DONE marks the learnings memorized; a Learned of `none` records nothing |
+| `report <item> DONE\|BLOCKED\|WORKING\|CC-DONE [--text T] [--next N] [--learned L] [--if-version N]` | the report contract: DONE to review with the text as result, from a seat only once the item's PR head has a passing push from that seat in its session (the seat's pre-push chain records it: `hook pre-push after`); an item with no PR ships no code and goes to review on the seat's word; else the Desk refuses (409 `unproven`, saying why), the command exits 1 and the item stays `working`; BLOCKED to blocked with it as reason, WORKING to working; CC-DONE marks the learnings memorized; a Learned of `none` records nothing |
 | `assign <item> [--seat S \| --lane L] [--if-version N]` | assign; with no seat, the Desk picks the lane's seat free longest. `--if-version N` takes an item another seat holds (without it that is 409 `taken`) and ends the losing seat's session when it was `assigned` or `working`. An item still in `triage` (or `proposed`) is refused (409 `unready`) until it is `queued`. `--task`, which recorded a new item and assigned it (`POST /items` with `assign`), is retired with `create`: the Desk answers 410 and nothing is recorded. `--outcome`/`--outcome-text` set what an existing item serves before it is assigned. Sending the brief stays with Josui |
 | `auto <item>`, `manual <item>` | hand an item to Josui or to Scott |
 | `wait <item> [--timeout S]` | block until the item reaches review or closes; exit 1 unless review or done |
@@ -145,6 +145,29 @@ asked again with backoff up to 5 minutes. Nothing flows until an admin sets the 
 The Desk lets a seat set only its `turn` and `task`, and infers Scott's hold
 from them ([desk-api.md](desk-api.md#scotts-hold)): the session's first typed
 prompt on a seat with no item opens a manual item, and `/clear` releases it.
+
+## The git pre-push step
+
+`ashigaru hook pre-push before|after [remote url]` is a git hook, not a Claude
+Code one: the Desk's step around sdlc's in a seat's pre-push chain. The seat
+image's pre-push hook runs `before`, then the repo's own pre-push (sdlc), then
+`after`, and stops at the first that fails; sdlc itself never calls the Desk.
+The item a pushed ref names is the `Ashigaru-Item: aN` trailer of the newest
+pushed commit carrying one, else its branch (`fix/aN-...`, intake's rule); git
+gives the refs on stdin, and a deletion names nothing.
+
+- `before`: `GET /v1/items/{id}/holder`. A 409 (`not-holder`,
+  `stale-session`) exits 1 and refuses the push: a seat the Desk took the item
+  from must not push for it.
+- `after`: reached only once sdlc's hook passed, so it records a pass:
+  `POST /v1/items/{id}/pushes` `{sha, result: pass}` at each pushed ref's
+  commit, the evidence a DONE needs. A 409 there exits 1 too.
+
+It does nothing (exit 0) without `ASHIGARU_URL` in the environment, without a
+key, without the Claude Code session the push runs in
+(`CLAUDE_CODE_SESSION_ID`), or when no ref names an item. A Desk it cannot
+reach, or that answers anything but a 2xx or a 409, never blocks a push: it
+warns on stderr and exits 0. Each request is bounded at 5 seconds.
 
 `ashigaru hook statusline` feeds `ashigaru usage`. Run it from the status line
 command, which gets Claude Code's status JSON on stdin: it posts the model,

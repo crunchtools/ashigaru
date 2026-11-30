@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `ashigaru hook pre-push before|after`: the Desk's step around sdlc's hook in a seat's git pre-push
+  chain, so sdlc never calls the Desk. `before` asks `GET /v1/items/{id}/holder` and exits 1 on a
+  409 (`not-holder`, `stale-session`): a seat that no longer holds the item at its session cannot
+  push for it. `after`, reached only once sdlc passed, posts the pass row to
+  `POST /v1/items/{id}/pushes`. The item is the newest pushed `Ashigaru-Item:` trailer, else the
+  branch (`fix/aN-...`). No `ASHIGARU_URL`, key, Claude Code session or item: a no-op; a Desk that
+  cannot answer warns and never blocks a push.
+- `GET /v1/items/{id}/holder` (seats only): whether this session may push for the item, refused as
+  a push row would be, writing nothing.
+- The sweep's release invariant: once an hour it reads each active repo's CHANGELOG and tags, and a
+  version heading with no tag for an hour shows under NEEDS YOU as `untagged`. Read-only.
 - `POST /v1/items/{id}/pushes` (seats only) records a push, `{sha, result}`, for the item the seat
   holds, at its session's epoch: the evidence a DONE needs. 409 `not-holder` unless the seat holds
   the item, open; 409 `stale-session` from a session the Desk ended or one that did not take it.
