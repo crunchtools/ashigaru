@@ -3,7 +3,13 @@ seat runs on, not its billing, and seat-ssh alone writes a desktop's keys.
 The filters are pure Python; the roles are read as text to prove they use them."""
 
 import importlib.util
+import json
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -97,6 +103,52 @@ class DesktopKeysTest(unittest.TestCase):
                     self.assertRegex(
                         block, r"loop: \"\{\{ (seat_logins|seat_access_targets \| seat_key_owners)", path.name
                     )
+
+
+# ansible-core is a dev dependency: the project venv carries ansible-playbook.
+ANSIBLE_PLAYBOOK = Path(sys.executable).parent / "ansible-playbook"
+
+
+class BoundaryThroughAnsibleTest(unittest.TestCase):
+    """seat_host's boundary.yml, run by Ansible with the Worker's ansible.cfg: the
+    filter plugin loads and the assert passes or fails with its message."""
+
+    def play(self, host: str, fence: dict) -> subprocess.CompletedProcess:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        hostvars = {
+            "ansible_connection": "local",
+            "ansible_python_interpreter": sys.executable,
+            "seat_fence_ssh": fence,
+            "seat_desktops": DESKTOPS,
+            "seat_access_targets": SERVERS,
+        }
+        (tmp / "inventory.json").write_text(json.dumps({"all": {"hosts": {host: hostvars}}}))
+        task = WORKER / "roles" / "seat_host" / "tasks" / "boundary.yml"
+        play = [
+            {"hosts": "all", "gather_facts": False, "tasks": [{"ansible.builtin.include_tasks": str(task)}]}
+        ]
+        (tmp / "play.yml").write_text(json.dumps(play))
+        env = {
+            **os.environ,
+            "ANSIBLE_CONFIG": str(WORKER / "ansible.cfg"),
+            "ANSIBLE_HOME": str(tmp / "home"),
+            "ANSIBLE_LOCAL_TEMP": str(tmp / "tmp"),
+            "ANSIBLE_NOCOLOR": "1",
+        }
+        argv = [str(ANSIBLE_PLAYBOOK), "-i", str(tmp / "inventory.json"), str(tmp / "play.yml")]
+        return subprocess.run(argv, env=env, capture_output=True, text=True, timeout=300)
+
+    def test_a_desktop_reaching_both_desktops_passes(self) -> None:
+        r = self.play("dolza", {"max": BOTH_DESKTOPS, "vertex": BOTH_DESKTOPS})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_an_exedore_inventory_that_names_dolza_fails_with_the_message(self) -> None:
+        r = self.play("exedore", {"max": [GLOVAL, "192.0.2.20 . 22"], "vertex": [GLOVAL]})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(
+            "exedore is not a desktop: seat_fence_ssh.max must not reach dolza", r.stdout + r.stderr
+        )
 
 
 if __name__ == "__main__":
