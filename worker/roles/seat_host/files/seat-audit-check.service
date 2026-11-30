@@ -10,4 +10,4 @@ Description=Seat audit health (auditd recording, exec rule, backlog, heartbeat)
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/libexec/check_seat_audit
+ExecStart=/var/lib/ashigaru/libexec/check_seat_audit

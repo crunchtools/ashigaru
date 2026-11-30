@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "hook": {
-    "path": "/usr/local/libexec/seat-fence-hook",
+    "path": "/var/lib/ashigaru/libexec/seat-fence-hook",
     "env": ["PATH=/usr/bin:/usr/sbin"],
     "timeout": 150
   },

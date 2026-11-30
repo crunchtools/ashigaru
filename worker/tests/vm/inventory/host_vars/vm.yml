@@ -11,7 +11,7 @@ seat_agents_dir: /home/alice/services/agents
 seat_identity_dir: /home/alice/services/agents/identity
 seat_skills_dir: /home/alice/services/skills
 seat_ssh_config_dir: /home/alice/services/agents-ssh
-seat_shortcut_script: /usr/local/libexec/ashigaru-seat-attach
+seat_shortcut_script: /var/lib/ashigaru/libexec/ashigaru-seat-attach
 seat_registry_owns_tsv: true
 seat_pools:
   prime: 10.77.0.20-10.77.0.29

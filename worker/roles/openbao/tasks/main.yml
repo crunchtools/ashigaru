@@ -134,10 +134,15 @@
     - "{{ openbao_creddir }}/tls/server.pem"
     - "{{ openbao_creddir }}/tls/server.key"
 
+- name: The tools' directory, persistent and bin_t
+  ansible.builtin.include_role:
+    name: seat_host
+    tasks_from: libexec
+
 - name: The helper that configures a new store
   ansible.builtin.copy:
     src: openbao-configure
-    dest: /usr/local/libexec/openbao-configure
+    dest: /var/lib/ashigaru/libexec/openbao-configure
     owner: root
     group: root
     mode: "0755"
@@ -209,7 +214,7 @@
 
 - name: kv, AppRole, the policies and the four AppRoles
   ansible.builtin.command:
-    argv: [/usr/local/libexec/openbao-configure, "{{ openbao_prefix }}"]
+    argv: [/var/lib/ashigaru/libexec/openbao-configure, "{{ openbao_prefix }}"]
   become_user: "{{ seat_user }}"
   environment: "{{ openbao_user_env }}"
   register: openbao_configured

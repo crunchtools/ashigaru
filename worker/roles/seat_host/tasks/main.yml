@@ -61,10 +61,13 @@
 
 # --- root-owned scripts: the fence hook and loader, the registry, helpers ---
 
+- name: Their directory, persistent and bin_t
+  ansible.builtin.include_tasks: libexec.yml
+
 - name: The scripts, root-owned and writable by root only
   ansible.builtin.copy:
     src: "{{ item }}"
-    dest: "/usr/local/libexec/{{ item }}"
+    dest: "/var/lib/ashigaru/libexec/{{ item }}"
     owner: root
     group: root
     mode: "0755"
@@ -116,7 +119,7 @@
 - name: The audit check and report
   ansible.builtin.copy:
     src: "{{ item }}"
-    dest: "/usr/local/libexec/{{ item }}"
+    dest: "/var/lib/ashigaru/libexec/{{ item }}"
     owner: root
     group: root
     mode: "0755"
@@ -301,3 +304,13 @@
       - seat_bao_env.stat.exists
       - seat_gw_profiles.stat.exists
     fail_msg: "{{ inventory_hostname }} needs its OpenBao and its local Trentina gateway first: run playbooks/bootstrap.yml"
+
+# Last, once the hook file names the new path: a seat started mid-run never
+# meets a hook file pointing at a script already gone. On an image-mode host
+# these were usr-overlay copies and vanish at the next boot anyway.
+- name: No copies left in /usr/local/libexec (before a2068 the tools lived there)
+  ansible.builtin.file:
+    path: "/usr/local/libexec/{{ item }}"
+    state: absent
+  loop: [seat-fence-hook, seat-fence-load, ashigaru-seats, ashigaru-kv, ashigaru-grant, ashigaru-seat-attach,
+         check_seat_audit, seat-audit-report, openbao-configure, seats.tsv]

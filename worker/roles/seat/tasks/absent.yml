@@ -5,7 +5,7 @@
 
 - name: Its record, if it has one
   ansible.builtin.command:
-    argv: [/usr/local/libexec/ashigaru-seats, show, --name, "{{ seat_name }}"]
+    argv: [/var/lib/ashigaru/libexec/ashigaru-seats, show, --name, "{{ seat_name }}"]
   register: seat_show
   changed_when: false
   failed_when: seat_show.rc not in [0, 3]
@@ -69,7 +69,7 @@
 
 - name: Its address leaves its kind's egress grant
   ansible.builtin.command:
-    argv: [/usr/local/libexec/ashigaru-grant, remove, --file, "{{ seat_gateway_profiles }}",
+    argv: [/var/lib/ashigaru/libexec/ashigaru-grant, remove, --file, "{{ seat_gateway_profiles }}",
            --profile, "{{ seat_kc.profile }}", --source, "{{ seat.address }}/32"]
   become_user: "{{ seat_user }}"
   register: seat_grant
@@ -146,7 +146,7 @@
 
 - name: Its secrets leave the vault
   ansible.builtin.command:
-    argv: [/usr/local/libexec/ashigaru-kv, delete, "{{ item }}"]
+    argv: [/var/lib/ashigaru/libexec/ashigaru-kv, delete, "{{ item }}"]
   become_user: "{{ seat_user }}"
   environment: "{{ seat_user_env }}"
   loop: ["ssh-{{ seat_name }}", "ashigaru-{{ seat_name }}"]
@@ -168,7 +168,7 @@
 
 - name: The fence check's seat list follows the registry
   ansible.builtin.shell: >-
-    /usr/local/libexec/ashigaru-seats tsv --host {{ inventory_hostname }} > /usr/local/libexec/seats.tsv.new
-    && mv /usr/local/libexec/seats.tsv.new /usr/local/libexec/seats.tsv
+    /var/lib/ashigaru/libexec/ashigaru-seats tsv --host {{ inventory_hostname }} > /var/lib/ashigaru/libexec/seats.tsv.new
+    && mv /var/lib/ashigaru/libexec/seats.tsv.new /var/lib/ashigaru/libexec/seats.tsv
   when: seat_registry_owns_tsv | default(false)
   changed_when: true
