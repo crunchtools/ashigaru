@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - The /ashigaru skill says a seat restart is safe and needs no go-ahead: every seat resumes its conversation (`--resume`). It no longer says a restart ends a seat's conversation.
 - The /ashigaru skill says a finding is not work: Prime never files an issue or ticket to turn a finding, a test or its own fix into a Desk item.
+- CI: a release dispatch takes optional `item` and `includes` inputs (sdlc 0.23.0), so the release PR's
+  title names its item and the Desk settles the lease when it merges; 7.1.0's lease had to be retaken.
 
 ## [7.1.0] - 2026-11-30
 
