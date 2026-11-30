@@ -2029,6 +2029,31 @@ def test_a_markdown_entry_names_size_and_burn_and_drops_what_is_empty() -> None:
     assert "next" not in entry, "an empty next step is left out"
 
 
+@pytest.mark.parametrize(
+    ("row", "columns", "entry"),
+    [
+        ({"id": "a5", "lane": "exedore-max", "mode": "auto", "task": "Ship it",
+          "waits_on": [{"id": "a4", "state": "working"}]}, render.QUEUED,
+         "- **a5** · exedore-max · auto · waits on: a4 working — Ship it"),
+        ({"id": "a6", "parent": "a1", "filed_by": "Exedore 2 - Max", "task": "Split it",
+          "expires_at": "2026-12-01T00:00:00Z"}, render.PROPOSED,
+         "- **a6** · under: a1 · filed by: Exedore 2 - Max · expires: 2026-12-01T00:00:00Z — Split it"),
+        ({"name": "Exedore 4 - Max", "status": "free", "item": None, "since": None, "turn": "idle",
+          "updated_at": None, "task": ""}, render.AGENTS,
+         "- **Exedore 4 - Max** · free · idle · never"),
+    ],
+    ids=["queued", "proposed", "no-lead-falls-back-to-the-first-column"],
+)  # fmt: skip
+def test_a_markdown_entry_is_led_by_its_id_else_its_first_column(
+    row: dict[str, Any], columns: list[render.Column], entry: str
+) -> None:
+    render.MARKDOWN = True
+    try:
+        assert render.table([row], columns) == entry
+    finally:
+        render.MARKDOWN = False
+
+
 def test_a_markdown_table_without_a_task_stays_a_table() -> None:
     render.MARKDOWN = True
     try:
