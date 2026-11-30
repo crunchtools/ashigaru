@@ -258,7 +258,8 @@ forge", and only for a forge whose adapter writes (RT; never GitHub), through on
 call in the adapter (`PUT /REST/2.0/ticket/N`). An open item whose own ticket is
 open and that is trusted (its author writes, or Josui set it `auto`) gets
 ` (aN)` appended to the ticket's subject, unless the Desk's copy or RT's own has it:
-as soon as the delivery that brought it is applied, else on the next sweep run.
+right after the Desk answers the delivery that brought it (never before: the
+scrip waits inside RT's own update), else on the next sweep run.
 An item the Desk closed `done` (its stories all closed, or its PR merged) whose
 ticket is still open is resolved by the next sweep run, once: the item records
 `finished_at_source`, so a ticket someone reopens after that is left alone. Both read the

@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping, Sequence
 from http import HTTPStatus
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from fastapi import Query as Param
 from starlette.concurrency import run_in_threadpool
 
@@ -229,7 +229,9 @@ def _apply(
 
 def _name(db_path: str, adapter: Forge, token: Token, keys: list[str]) -> None:
     """Write the item's id into each subject the delivery brought, where it is due (writeback.py),
-    once the delivery is applied; a write that fails is logged, and the next sweep run tries again."""
+    after the answer is sent: the forge may be waiting on it (RT's scrip runs inside the ticket's
+    own update), so the Desk never calls it back first. A write that fails is logged, and the next
+    sweep run tries again."""
     conn = store.connect(db_path)
     try:
         writeback.name(conn, adapter, token, keys)
@@ -246,7 +248,7 @@ def _name(db_path: str, adapter: Forge, token: Token, keys: list[str]) -> None:
         413: {"model": Problem, "description": "Larger than any delivery the Desk takes."},
     },
 )
-async def webhook(request: Request, forge: str) -> WebhookAck:
+async def webhook(request: Request, forge: str, after: BackgroundTasks) -> WebhookAck:
     """A forge's webhook delivery, authenticated by its signature rather than an API key. CI events
     update the commit's result and wake its waiters; issue, PR, review and ticket events upsert queue
     items, record the subject's state, and settle the items it moves (subjects.py). For a forge the
@@ -277,7 +279,7 @@ async def webhook(request: Request, forge: str) -> WebhookAck:
     request.app.state.waiters.notify(commits)
     if new and delivery.intake and isinstance(adapter, Writer):
         keys = [item.subject_key for item in delivery.intake]
-        await run_in_threadpool(_name, state.db_path, adapter, access.token, keys)
+        after.add_task(_name, state.db_path, adapter, access.token, keys)
     return WebhookAck(duplicate=not new, handled=bool(delivery.ci or delivery.intake))
 
 
