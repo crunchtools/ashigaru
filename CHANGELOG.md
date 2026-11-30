@@ -116,6 +116,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The Worker bounds seat ssh by the server a seat runs on, not by its billing (a2070, #292). The inventory names the desktops in `seat_desktops` (Dolza, breetai). `host.yml` fails when a desktop's `seat_fence_ssh` max or vertex list misses a desktop, when another host's (Exedore's, gloval's) names one, or when `seat_access_targets` names one. The seat role no longer writes or removes a seat key in a desktop's `authorized_keys`: `seat-ssh` in crunchtools/josui is the only writer there. gloval and Exedore stay the Worker's to manage. Inventories must add `seat_desktops`; the seat and seat_host roles refuse to run without it.
 - `ashigaru hook pre-push after` says `ashigaru: recorded pass for aN at <sha7>` on stderr when the
   Desk records the push, so a step that ran is told from one that never did.
 - Seat reconcile's timer runs triage's pass after each run (`reconcile.triage_pass`): the obvious

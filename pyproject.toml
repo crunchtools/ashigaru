@@ -41,7 +41,13 @@ packages = ["src/ashigaru"]
 cache-keys = [{ file = "pyproject.toml" }, { file = "VERSION" }]
 
 [dependency-groups]
-dev = ["ashigaru[desk,mcp]", "mypy>=1.14", "pytest>=8.3", "pyyaml>=6.0.3"]
+dev = [
+    "ansible-core>=2.21.6",
+    "ashigaru[desk,mcp]",
+    "mypy>=1.14",
+    "pytest>=8.3",
+    "pyyaml>=6.0.3",
+]
 
 [tool.ruff]
 line-length = 110

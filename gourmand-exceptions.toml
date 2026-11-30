@@ -134,3 +134,13 @@ path = "src/ashigaru/desk/store.py"
 item = "insert_item"
 justification = "matched against update_item, its twin by design: one item write pipeline, insert and patch; update adds the parent's close guard, and merging them would blur which write each rule serves"
 classification = "by_design"
+
+# Ansible's plugin loader imports filter_plugins/*.py and instantiates
+# FilterModule itself; nothing in the repo constructs it, by design.
+[[exceptions]]
+check = "dead_structs"
+path = "worker/filter_plugins/seat_access.py"
+pattern = "FilterModule"
+justification = "Ansible's filter plugin loader instantiates FilterModule from filter_plugins/ (ansible.cfg filter_plugins); no repo code constructs it, by contract"
+classification = "by_design"
+

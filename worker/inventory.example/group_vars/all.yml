@@ -2,11 +2,19 @@
 ashigaru_url: https://ashigaru.example.com
 seat_image: quay.io/crunchtools/claude:latest
 
-# Where a seat's key is a login, by kind. `kinds` get `users` on the host;
-# `own_kinds` get `own_users` only on the host the seat runs on.
+# Seat ssh is bounded by the server a seat runs on, not by its billing: seats
+# on a desktop may ssh into every desktop, and seats anywhere else never may.
+# The desktops, each with the addresses its sshd is reached at. host.yml fails
+# when a desktop's fence lists miss one, or another host's lists name one.
+seat_desktops:
+  desk1: [192.0.2.20]
+
+# Where a seat's key is a login, by kind: servers only. A desktop's
+# authorized_keys belong to seat-ssh (crunchtools/josui), and host.yml fails
+# when a desktop is named here. `kinds` get `users` on the host; `own_kinds`
+# get `own_users` only on the host the seat runs on.
 seat_access_targets:
   - {host: server1, users: [root], kinds: [max, vertex, prime]}
-  - {host: desk1, users: [root, alice], kinds: [vertex, prime], own_kinds: [max], own_users: [root]}
 
 # sshd lets root in by key from these addresses only.
 seat_root_from: [192.0.2.20]

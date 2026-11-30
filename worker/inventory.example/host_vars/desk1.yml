@@ -24,7 +24,9 @@ seat_ssh_from:
   server1: 192.0.2.20
   desk1: 192.0.2.20
 
-# The fence: "address . port" pairs a seat of each billing may ssh to.
+# The fence: "address . port" pairs this host's seats may ssh to, a list per
+# class. They encode the server boundary, not billing: desk1 is a desktop, so
+# both lists reach every desktop in seat_desktops; a server's never reach one.
 seat_fence_ssh:
   max: ["192.0.2.1 . 22", "192.0.2.20 . 22"]
   vertex: ["192.0.2.1 . 22", "192.0.2.20 . 22"]
