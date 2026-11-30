@@ -105,3 +105,21 @@ path = "pyproject.toml"
 pattern = "/tmp"
 justification = "the py315 command's venv lives on the sdlc command container's /tmp tmpfs because /repo is mounted read-only; a container path, never a host one"
 classification = "by_design"
+
+# hooks._report and RT.parse both read a JSON object, guard its type and
+# dispatch on a field: the same statement shapes, nothing shared.
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/cli/hooks.py"
+item = "_report"
+justification = "matched against RT.parse (desk/forges/rt.py) on statement shape alone: a JSON load, a type guard, a dispatch on one field; no shared logic"
+classification = "gourmand_bug"
+
+# sweep._forge is one forge's steps of a run: set comprehensions, a guard and
+# calls, shapes Gourmand finds in five unrelated functions.
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/sweep.py"
+item = "_forge"
+justification = "matched against five unrelated functions (relock, hooks, render, dispatch, github) on statement shape alone; no shared logic"
+classification = "gourmand_bug"

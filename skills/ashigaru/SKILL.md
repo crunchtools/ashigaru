@@ -74,7 +74,9 @@ free (`ashigaru assign a7 --seat "Dolza 1 - Max"`), never the reverse.
   runs it to ground) or `manual` (Scott is driving). `state` moves `triage` →
   `queued` → `assigned` → `working` → `review` → `done`, or `blocked`, `wontdo`,
   `abandoned`. Every new item comes from intake (an issue, a PR, an RT ticket)
-  and starts in `triage`; nothing assigns or claims it until Prime sizes it
+  and starts in `triage` (an RT ticket from the Professional queue arrives by
+  the RT scrip, and its subject gets ` (aN)`; one not from Scott or Josui is
+  held for Scott); nothing assigns or claims it until Prime sizes it
   (`--size`, points) and moves it to `queued`. A seat's DONE reaches `review`
   only when its PR head has a passing push from that seat (the seat's pre-push
   chain records it once sdlc's hook passes); otherwise the Desk refuses it, saying why, and it stays `working`. `wrap` is separate: `wrapping` once `/cc seat` is sent,
@@ -175,8 +177,9 @@ abandons expired proposed children); `--since` reads from a time instead, and ne
 there as a `manual` item. Between rounds, `ashigaru changes --ack` gives just
 what moved since you last looked instead of the whole table.
 
-The catch-up is the Desk's own record of the org webhook, so no `gh` sweep
-runs (the Desk's own `sweep` searches the org too). **New** lists every issue and PR first seen in the window: the Desk has
+The catch-up is the Desk's own record of the org webhook and the RT scrip, so no `gh` sweep
+runs (the Desk's own hourly `sweep` searches the org and the RT queue too, and resolves an RT
+ticket once its item closes done). **New** lists every issue and PR first seen in the window: the Desk has
 already recorded it in `triage`, `auto` in its lane when its author may write to the repo or
 is a trusted author (`ashigaru-crunchtools-com[bot]`), otherwise `held` (no lane, `manual`) until a maintainer adds a lane label. A bot that is not a trusted author (`dependabot[bot]`, `renovate[bot]`) is not queued when first seen; a Dependabot or Renovate PR still open a day later is queued `auto` on exedore-max to land or close, and never listed as an outsider. Its
 title is the source's text, never a brief. **Reopened** lists subjects open

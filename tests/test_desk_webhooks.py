@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import json
+import re
 import sqlite3
 import urllib.error
 import urllib.request
@@ -154,7 +155,7 @@ def test_secrets_come_from_the_variable_and_the_file(tmp_path: Path, monkeypatch
     monkeypatch.setenv("ASHIGARU_WEBHOOK_SECRET_GITHUB", "env")
     monkeypatch.setenv("ASHIGARU_WEBHOOK_SECRET_GITHUB_FILE", str(rotated))
     monkeypatch.setenv("ASHIGARU_WEBHOOK_SECRET", "bare")
-    assert desk_main.webhook_secrets() == {"github": [b"env", b"new", b"old", b"bare"]}
+    assert desk_main.webhook_secrets()["github"] == [b"env", b"new", b"old", b"bare"]
     assert set(desk_main.SETTINGS) >= {
         "ASHIGARU_WEBHOOK_SECRET",
         "ASHIGARU_WEBHOOK_SECRET_GITHUB",
@@ -167,20 +168,20 @@ def test_a_forge_token_comes_from_its_variable_else_its_file(
 ) -> None:
     for name in ("ASHIGARU_FORGE_TOKEN_GITHUB", "ASHIGARU_FORGE_TOKEN_GITHUB_FILE"):
         monkeypatch.delenv(name, raising=False)
-    assert desk_main.forge_tokens() == {"github": ""}
+    assert desk_main.forge_tokens()["github"] == ""
     held = tmp_path / "token"
     held.write_text("\n  from-file  \nsecond\n")
     monkeypatch.setenv("ASHIGARU_FORGE_TOKEN_GITHUB_FILE", str(held))
-    assert desk_main.forge_tokens() == {"github": "from-file"}
+    assert desk_main.forge_tokens()["github"] == "from-file"
     monkeypatch.setenv("ASHIGARU_FORGE_TOKEN_GITHUB", "from-env")
-    assert desk_main.forge_tokens() == {"github": "from-env"}
+    assert desk_main.forge_tokens()["github"] == "from-env"
 
 
 def test_the_bare_secret_alone_is_the_default_forges(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("ASHIGARU_WEBHOOK_SECRET_GITHUB", "ASHIGARU_WEBHOOK_SECRET_GITHUB_FILE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ASHIGARU_WEBHOOK_SECRET", "bare")
-    assert desk_main.webhook_secrets() == {"github": [b"bare"]}
+    assert desk_main.webhook_secrets()["github"] == [b"bare"]
 
 
 def test_only_the_adapters_name_a_forge() -> None:
@@ -188,12 +189,16 @@ def test_only_the_adapters_name_a_forge() -> None:
     # model.subject_key is the exception (#194): it reads a ref from any writer, URL or key, so it
     # knows the forms of every source's refs. Nothing in the webhook path does.
     checked = [path for path in core.glob("*.py") if path.name != "model.py"]
-    for path in [*checked, core / "forges" / "__init__.py", core / "forges" / "base.py"]:
+    registry = core / "forges" / "__init__.py"
+    for path in [*checked, registry, core / "forges" / "base.py"]:
         text = path.read_text().lower()
-        assert "github" not in text.replace("from . import github", "").replace(
-            "github.forge.name", ""
-        ).replace("(github.forge,)", "").replace("from . import github", ""), path
-    assert set(FORGES) == {"github"}
+        if path == registry:  # the registry imports each adapter, and only names them there
+            for line in ("from . import github, rt", "github.forge", "rt.forge"):
+                text = text.replace(line, "")
+        assert "github" not in text, path
+        # RT is named as a key's form (RT#N) in docstrings; never as an adapter, a module or a name.
+        assert not re.search(r"""\brt\.|import rt\b|["']rt["']|forge_[a-z_]*_rt\b""", text), path
+    assert set(FORGES) == {"github", "rt"}
 
 
 # CI
@@ -1207,7 +1212,7 @@ def test_a_record_issue_queued_before_is_held_on_its_next_delivery(
 
 def test_trusted_authors_come_from_their_variable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ASHIGARU_FORGE_AUTHORS_GITHUB", f" {BOT}, ,other ")
-    assert desk_main.forge_authors() == {"github": [BOT, "other"]}
+    assert desk_main.forge_authors()["github"] == [BOT, "other"]
 
 
 def bot_pr(action: str = "opened", by: str = BOT, head: str = FORK_HEAD) -> dict[str, Any]:

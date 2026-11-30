@@ -974,6 +974,8 @@ def create_app(
     checks; with none, all
     intake is held and no commit's CI is success.
     `forge_authors` maps it to accounts whose own subjects are trusted as a writer's: the app's bot.
+    `app.state.forges` maps it to its adapter, unbound (forges.FORGES), so a hosted forge takes
+    nothing until serve sets it to the bound ones (forges.bound: its URL and scope).
     A `sweep.Sweeper` set as `app.state.sweeper` before startup runs while the app does (serve sets
     one when the forge has a token and an org); with none, nothing is swept. A `reconcile.Reconciler`
     set as `app.state.reconciler` runs the same way (serve always sets one).
@@ -1020,6 +1022,7 @@ def create_app(
     app.state.webhook_secrets = webhooks.secrets(webhook_secrets or {})
     app.state.forge_tokens = dict(forge_tokens or {})
     app.state.forge_authors = {forge: frozenset(names) for forge, names in (forge_authors or {}).items()}
+    app.state.forges = dict(FORGES)
     app.state.waiters = ci.Waiters(ci.from_forge(FORGES[DEFAULT], app.state.forge_tokens.get(DEFAULT, "")))
     app.add_exception_handler(ProblemError, _problem)
     app.include_router(router)

@@ -8,37 +8,67 @@ serves several forges, and nothing outside this package names one.
 
 A forge posts to /webhook/<name>. A new forge is a new module here and a line
 in FORGES. A forge whose API can be read as an App, not a person's token, is
-also in APPS.
+also in APPS; one that runs at an address of the owner's choosing, bound to one
+scope, is in HOSTED. An adapter that is a Writer is written back to (writeback.py).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
-from . import github
-from .base import AppForge, CIUpdate, Delivery, Forge, Found, IntakeItem, Releases, Search, Token
+from . import github, rt
+from .base import (
+    AppForge,
+    CIUpdate,
+    Delivery,
+    Forge,
+    Found,
+    Hosted,
+    IntakeItem,
+    Releases,
+    Releasing,
+    Search,
+    Token,
+    Writer,
+)
 
 __all__ = [
     "APPS",
     "AppForge",
     "DEFAULT",
     "FORGES",
+    "HOSTED",
     "CIUpdate",
     "Delivery",
     "Forge",
     "Found",
+    "Hosted",
     "IntakeItem",
     "Releases",
+    "Releasing",
     "Search",
     "Token",
+    "Writer",
     "app_token",
+    "bound",
 ]
 
-FORGES: dict[str, Forge] = {forge.name: forge for forge in (github.FORGE,)}
+FORGES: dict[str, Forge] = {forge.name: forge for forge in (github.FORGE, rt.FORGE)}
 
 DEFAULT = github.FORGE.name
 """The forge the bare ASHIGARU_WEBHOOK_SECRET belongs to, the name the first deploy used."""
 
 APPS: dict[str, AppForge] = {forge.name: forge for forge in (github.FORGE,)}
 """The forges whose reads can go as an App: ASHIGARU_FORGE_APP_ID_<FORGE> and its key file."""
+
+HOSTED: dict[str, Hosted] = {forge.name: forge for forge in (rt.FORGE,)}
+"""The forges bound to an address (ASHIGARU_FORGE_URL_<FORGE>) and a scope (ASHIGARU_FORGE_ORG_<FORGE>)."""
+
+
+def bound(urls: Mapping[str, str], scopes: Mapping[str, str]) -> dict[str, Forge]:
+    """Every adapter, each one in HOSTED bound to its URL and scope (unbound, it takes nothing)."""
+    return {
+        name: HOSTED[name].at(urls.get(name, ""), scopes.get(name, "")) if name in HOSTED else forge
+        for name, forge in FORGES.items()
+    }
 
 
 def app_token(forge: str, app_id: str, key_pem: str, org: str) -> Callable[[], str]:

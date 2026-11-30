@@ -1,0 +1,487 @@
+"""RT as a forge: the scrip's signed delivery, the REST2 sweep, and the Desk's two writes back.
+
+A fake RT (a REST2 server on a local port) stands in for RT 6, and the sweep's clock is its marks:
+each test sets the mark it reads from.
+"""
+
+import dataclasses
+import hashlib
+import hmac
+import inspect
+import json
+import sqlite3
+import threading
+import urllib.parse
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ashigaru.desk import __main__ as desk_main
+from ashigaru.desk import outcomes, store, sweep, writeback
+from ashigaru.desk.api import create_app
+from ashigaru.desk.forges import FORGES, Writer, bound, github, rt
+from ashigaru.desk.model import Kind, Mode, State
+
+SECRET = b"rt secret"
+TOKEN = "rt-token"
+QUEUE = "Professional"
+SCOTT, JOSUI, STRANGER = "scott@example.com", "josui@example.com", "someone@example.net"
+WRITERS = (SCOTT, JOSUI)
+EARLY, LATE = "2026-11-29T01:00:00Z", "2026-11-29T03:00:00Z"
+OK, UNAUTHORIZED, NOT_FOUND = 200, 401, 404
+PAGES = 2
+
+
+@dataclasses.dataclass
+class FakeRT:
+    """RT 6's REST2, as much of it as the adapter calls: search, read, and update a ticket."""
+
+    tickets: dict[int, dict[str, Any]] = dataclasses.field(default_factory=dict)
+    puts: list[tuple[int, dict[str, Any]]] = dataclasses.field(default_factory=list)
+    queries: list[dict[str, list[str]]] = dataclasses.field(default_factory=list)
+    clock: str = LATE
+    url: str = ""
+
+    def add(self, number: int, *, creator: str = SCOTT, status: str = "new", **fields: Any) -> None:
+        self.tickets[number] = {
+            "id": str(number),
+            "Subject": f"ticket {number}",
+            "Status": status,
+            "Queue": {"id": "3", "Name": QUEUE},
+            "Creator": {"id": creator, "Name": creator, "EmailAddress": creator},
+            "Created": EARLY,
+            "LastUpdated": EARLY,
+            **fields,
+        }
+
+    def search(self, query: str) -> dict[str, Any]:
+        params = urllib.parse.parse_qs(query)
+        self.queries.append(params)
+        since = params["query"][0].rsplit("'", 2)[1]
+        found = sorted(
+            (ticket for ticket in self.tickets.values() if ticket["LastUpdated"] >= since),
+            key=lambda ticket: ticket["LastUpdated"],
+        )
+        return {"items": found, "count": len(found), "page": 1}
+
+    def put(self, number: int, body: dict[str, Any]) -> list[str]:
+        self.puts.append((number, body))
+        self.tickets[number].update(body, LastUpdated=self.clock)
+        return [f"Ticket {number}: updated"]
+
+
+class Handler(BaseHTTPRequestHandler):
+    """REST2 over HTTP, answering from the server's FakeRT."""
+
+    fake: FakeRT
+
+    def log_message(self, *args: Any) -> None:
+        pass
+
+    def _answer(self, code: int, body: Any) -> None:
+        raw = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _ticket(self) -> int | None:
+        """The ticket the path names, once the token checks out and RT has it; else answered."""
+        if self.headers.get("Authorization") != f"token {TOKEN}":
+            self._answer(UNAUTHORIZED, {"message": "Unauthorized"})
+            return None
+        number = int(self.path.partition("?")[0].rsplit("/", 1)[1])
+        if number not in self.fake.tickets:
+            self._answer(NOT_FOUND, {"message": "Not Found"})
+            return None
+        return number
+
+    def do_GET(self) -> None:
+        path, _, query = self.path.partition("?")
+        if path == "/REST/2.0/tickets" and self.headers.get("Authorization") == f"token {TOKEN}":
+            self._answer(OK, self.fake.search(query))
+        elif (number := self._ticket()) is not None:
+            self._answer(OK, self.fake.tickets[number])
+
+    def do_PUT(self) -> None:
+        if (number := self._ticket()) is not None:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self._answer(OK, self.fake.put(number, body))
+
+
+@pytest.fixture
+def fake_rt() -> Iterator[FakeRT]:
+    fake = FakeRT()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), type("Bound", (Handler,), {"fake": fake}))
+    fake.url = f"http://127.0.0.1:{server.server_address[1]}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield fake
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def adapter(fake_rt: FakeRT) -> rt.RT:
+    found = bound({"rt": fake_rt.url}, {"rt": QUEUE})["rt"]
+    assert isinstance(found, rt.RT)
+    return found
+
+
+@pytest.fixture
+def desk(db: Path, conn: sqlite3.Connection, adapter: rt.RT) -> Iterator[TestClient]:
+    app = create_app(
+        db,
+        webhook_secrets={"rt": [SECRET]},
+        forge_tokens={"rt": TOKEN},
+        forge_authors={"rt": list(WRITERS)},
+    )
+    app.state.forges = {**FORGES, "rt": adapter}
+    with TestClient(app) as client:
+        yield client
+
+
+def scrip(number: int, *, event: str = "create", creator: str = SCOTT, **fields: Any) -> dict[str, Any]:
+    """What deploy/rt-scrip.pl sends for a ticket."""
+    return {
+        "event": event,
+        "transaction": 100 + number,
+        "id": number,
+        "queue": QUEUE,
+        "subject": f"ticket {number}",
+        "status": "new",
+        "creator": creator,
+        "requestors": [creator],
+        "created": EARLY,
+        "last_updated": EARLY,
+        **fields,
+    }
+
+
+def signed(raw: bytes, secret: bytes = SECRET) -> dict[str, str]:
+    digest = hmac.new(secret, raw, hashlib.sha256).hexdigest()
+    return {"X-RT-Signature-256": f"sha256={digest}", "Content-Type": "application/json"}
+
+
+def post(client: TestClient, body: dict[str, Any], secret: bytes = SECRET) -> Any:
+    raw = json.dumps(body).encode()
+    response = client.post("/webhook/rt", content=raw, headers=signed(raw, secret))
+    return response
+
+
+def item_for(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
+    found = store.item_by_subject(conn, key)
+    assert found, key
+    return found
+
+
+def story(conn: sqlite3.Connection, parent: str, state: State = State.QUEUED) -> str:
+    return store.insert_item(
+        conn,
+        {"kind": Kind.STORY, "task": "a story", "parent": parent, "mode": Mode.AUTO, "state": state},
+        "test",
+    )
+
+
+def sweeping(db: Path, adapter: rt.RT, mark: str = EARLY) -> dict[str, Any]:
+    conn = store.connect(db)
+    store.set_mark(conn, f"{sweep.MARK}:rt", mark, "test")
+    conn.close()
+    settings = sweep.Settings(adapter, TOKEN, QUEUE, frozenset(WRITERS))
+    run = sweep.run(str(db), settings, "request")
+    assert run["skipped"] is None
+    return run
+
+
+# The adapter
+
+
+def test_rt_is_a_forge_the_desk_writes_back_to_and_github_is_not() -> None:
+    assert set(FORGES) == {"github", "rt"}
+    assert isinstance(rt.FORGE, Writer)
+    assert not isinstance(github.FORGE, Writer)
+
+
+def test_the_signature_is_an_hmac_of_the_body_as_githubs_is() -> None:
+    raw = json.dumps(scrip(7)).encode()
+    assert rt.FORGE.verify({"x-rt-signature-256": signed(raw)["X-RT-Signature-256"]}, raw, SECRET)
+    assert not rt.FORGE.verify(
+        {"x-rt-signature-256": signed(raw, b"other")["X-RT-Signature-256"]}, raw, SECRET
+    )
+    assert not rt.FORGE.verify({}, raw, SECRET)
+
+
+def test_a_ticket_is_an_outcome_keyed_rt_n(adapter: rt.RT, fake_rt: FakeRT) -> None:
+    (found,) = adapter.parse({}, json.dumps(scrip(7, creator="Scott@Example.com")).encode()).intake
+    assert found.subject_key == "RT#7" and found.kind == Kind.OUTCOME and found.repo is None
+    assert found.author == SCOTT and found.source == "rt" and not found.closed
+    assert found.ref == f"{fake_rt.url}/Ticket/Display.html?id=7"
+    assert found.updated_at == EARLY and found.body == ""
+
+
+@pytest.mark.parametrize(
+    ("status", "closed"),
+    [("resolved", True), ("rejected", True), ("deleted", True), ("stalled", False), ("open", False)],
+)
+def test_resolved_rejected_and_deleted_are_closed(adapter: rt.RT, status: str, closed: bool) -> None:
+    (found,) = adapter.parse({}, json.dumps(scrip(7, status=status)).encode()).intake
+    assert found.closed is closed
+
+
+def test_only_the_bound_queue_is_taken(adapter: rt.RT) -> None:
+    other = json.dumps(scrip(7, queue="General")).encode()
+    assert adapter.parse({}, other).intake == ()
+    assert adapter.parse({}, json.dumps(scrip(7, queue="professional")).encode()).intake
+    assert rt.FORGE.parse({}, json.dumps(scrip(7)).encode()).intake == (), "unbound takes nothing"
+
+
+def test_an_unreadable_delivery_is_a_value_error(adapter: rt.RT) -> None:
+    for body in (b"not json", b"[]", json.dumps({**scrip(7), "id": "x"}).encode()):
+        with pytest.raises(ValueError):
+            adapter.parse({}, body)
+
+
+def test_every_write_goes_through_put() -> None:
+    source = inspect.getsource(rt)
+    assert source.count('method="PUT"') == 1
+    assert "def _put" in source and inspect.getsource(rt.RT._put).count('method="PUT"') == 1
+
+
+# The webhook
+
+
+def test_a_writers_ticket_is_queued_trusted_and_its_subject_gets_the_id(
+    desk: TestClient, conn: sqlite3.Connection, fake_rt: FakeRT
+) -> None:
+    fake_rt.add(7)
+    response = post(desk, scrip(7))
+    assert response.status_code == OK and response.json() == {"duplicate": False, "handled": True}
+    found = item_for(conn, "RT#7")
+    assert found["state"] == State.TRIAGE and found["mode"] == Mode.AUTO and found["extra"]["trusted"]
+    assert fake_rt.puts == [(7, {"Subject": f"ticket 7 ({found['id']})"})]
+    # The next event finds the id there, in RT's copy, and writes nothing.
+    assert post(desk, scrip(7, event="correspond", transaction=900)).status_code == OK
+    assert len(fake_rt.puts) == 1
+
+
+def test_a_strangers_ticket_is_held_for_scott_and_left_alone(
+    desk: TestClient, conn: sqlite3.Connection, fake_rt: FakeRT
+) -> None:
+    fake_rt.add(8, creator=STRANGER)
+    assert post(desk, scrip(8, creator=STRANGER)).status_code == OK
+    found = item_for(conn, "RT#8")
+    assert found["mode"] == Mode.MANUAL and found["extra"]["trusted"] is False and found["lane"] is None
+    assert fake_rt.puts == []
+
+
+def test_another_queues_ticket_is_answered_and_dropped(
+    desk: TestClient, conn: sqlite3.Connection, fake_rt: FakeRT
+) -> None:
+    response = post(desk, scrip(9, queue="General"))
+    assert response.status_code == OK and response.json()["handled"] is False
+    assert store.item_by_subject(conn, "RT#9") is None and fake_rt.puts == []
+
+
+def test_an_unsigned_delivery_is_refused(desk: TestClient, conn: sqlite3.Connection) -> None:
+    assert post(desk, scrip(7), secret=b"wrong").status_code == UNAUTHORIZED
+    assert store.item_by_subject(conn, "RT#7") is None
+
+
+def test_rt_down_never_fails_the_delivery(
+    desk: TestClient, conn: sqlite3.Connection, fake_rt: FakeRT
+) -> None:
+    # Ticket 7 is unknown to the fake, so reading it before the write is a 404.
+    assert post(desk, scrip(7)).status_code == OK
+    assert item_for(conn, "RT#7")["mode"] == Mode.AUTO and fake_rt.puts == []
+
+
+def test_a_resolved_ticket_settles_its_item_like_a_closed_issue(
+    desk: TestClient, conn: sqlite3.Connection, fake_rt: FakeRT
+) -> None:
+    fake_rt.add(7)
+    post(desk, scrip(7))
+    post(desk, scrip(7, event="status", status="resolved", transaction=901, last_updated=LATE))
+    found = item_for(conn, "RT#7")
+    assert found["state"] == State.DONE and found["result"] == "closed at the source"
+
+
+def test_a_resolved_ticket_with_an_open_story_waits_for_it(
+    desk: TestClient, conn: sqlite3.Connection, fake_rt: FakeRT
+) -> None:
+    fake_rt.add(7)
+    post(desk, scrip(7))
+    outcome = item_for(conn, "RT#7")["id"]
+    child = story(conn, outcome)
+    post(desk, scrip(7, event="status", status="resolved", transaction=901, last_updated=LATE))
+    assert item_for(conn, "RT#7")["state"] == State.TRIAGE
+    with store.transaction(conn):
+        store.update_item(conn, child, {"state": State.DONE}, "test")
+    assert outcomes.close_finished(conn) == [outcome]
+    # RT has it resolved already: nothing to write back.
+    assert writeback.finish(conn, FORGES["rt"], TOKEN) == ([], [])
+
+
+# The sweep
+
+
+def test_the_sweep_searches_the_queue_from_its_own_mark(
+    db: Path, conn: sqlite3.Connection, adapter: rt.RT, fake_rt: FakeRT
+) -> None:
+    store.set_mark(conn, sweep.MARK, "2020-01-01T00:00:00Z", "test")
+    fake_rt.add(7, LastUpdated=LATE)
+    fake_rt.add(8, creator=STRANGER, LastUpdated=LATE)
+    run = sweeping(db, adapter, mark=EARLY)
+    (query,) = fake_rt.queries
+    assert query["query"] == [f"Queue = '{QUEUE}' AND LastUpdated >= '2026-11-29T00:50:00Z'"]
+    assert query["orderby"] == ["LastUpdated"] and query["fields[Creator]"] == ["Name,EmailAddress"]
+    assert run["new"] == 1 and run["error"] is None
+    assert [found["subject_key"] for found in run["outsiders"]] == ["RT#8"]
+    mine = item_for(conn, "RT#7")
+    assert mine["mode"] == Mode.AUTO and fake_rt.tickets[7]["Subject"] == f"ticket 7 ({mine['id']})"
+    github_mark, rt_mark = store.get_mark(conn, sweep.MARK), store.get_mark(conn, f"{sweep.MARK}:rt")
+    assert github_mark and github_mark["value"] == "2020-01-01T00:00:00Z", "GitHub's mark stays"
+    assert rt_mark and rt_mark["value"] > EARLY
+
+
+def test_the_sweep_reads_open_tickets_back_and_settles_them(
+    db: Path, conn: sqlite3.Connection, desk: TestClient, adapter: rt.RT, fake_rt: FakeRT
+) -> None:
+    fake_rt.add(7)
+    post(desk, scrip(7))
+    # The resolve's delivery was lost; the sweep reads the ticket by id.
+    fake_rt.tickets[7].update(Status="resolved", LastUpdated=LATE)
+    sweeping(db, adapter, mark=LATE)
+    assert item_for(conn, "RT#7")["state"] == State.DONE
+
+
+def test_the_desk_resolves_a_ticket_once_its_stories_close_and_not_again_after_a_reopen(
+    db: Path, conn: sqlite3.Connection, desk: TestClient, adapter: rt.RT, fake_rt: FakeRT
+) -> None:
+    fake_rt.add(7)
+    post(desk, scrip(7))
+    outcome = item_for(conn, "RT#7")["id"]
+    child = story(conn, outcome)
+    with store.transaction(conn):
+        store.update_item(conn, child, {"state": State.DONE}, "test")
+    fake_rt.puts.clear()
+    run = sweeping(db, adapter, mark=LATE)
+    assert item_for(conn, "RT#7")["state"] == State.DONE and run["error"] is None
+    assert fake_rt.puts == [(7, {"Status": "resolved"})]
+    # Scott reopens it in RT after the Desk closed it; the delivery records it, and the Desk leaves it.
+    later = (datetime.now(UTC) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fake_rt.tickets[7].update(Status="open", LastUpdated=later)
+    post(desk, scrip(7, event="status", status="open", transaction=902, last_updated=later))
+    fake_rt.puts.clear()
+    sweeping(db, adapter, mark=later)
+    assert fake_rt.puts == []
+
+
+def test_a_failed_write_back_is_the_runs_error_and_is_tried_again(
+    db: Path, conn: sqlite3.Connection, desk: TestClient, adapter: rt.RT, fake_rt: FakeRT
+) -> None:
+    fake_rt.add(7)
+    post(desk, scrip(7))
+    fake_rt.tickets[7]["Subject"] = "ticket 7"
+    with store.transaction(conn):
+        conn.execute("UPDATE subjects SET title = 'ticket 7' WHERE subject_key = 'RT#7'")
+    gone = fake_rt.tickets.pop(7)
+    run = sweeping(db, adapter, mark=LATE)
+    assert "name RT#7: HTTP 404" in (run["error"] or "") or "RT#7: HTTP 404" in (run["error"] or "")
+    fake_rt.tickets[7] = gone
+    fake_rt.puts.clear()
+    sweeping(db, adapter, mark=LATE)
+    assert fake_rt.puts == [(7, {"Subject": f"ticket 7 ({item_for(conn, 'RT#7')['id']})"})]
+
+
+def test_one_run_sweeps_every_forge_each_reading_its_own_subjects(
+    db: Path, conn: sqlite3.Connection, desk: TestClient, adapter: rt.RT, fake_rt: FakeRT
+) -> None:
+    fake_rt.add(7)
+    post(desk, scrip(7))
+    store.insert_item(conn, {"task": "t", "subject_key": "crunchtools/x#1", "mode": Mode.AUTO}, "test")
+    asked: list[str] = []
+
+    @dataclasses.dataclass
+    class Other:
+        name: str = "github"
+
+        def locate(self, key: str) -> tuple[str, int] | None:
+            return github.FORGE.locate(key)
+
+        def subject(self, repo: str, number: int, token: Any) -> Any:
+            asked.append(f"{repo}#{number}")
+            raise OSError("offline")
+
+        def updated(self, org: str, since: str, token: Any) -> Any:
+            return sweep.Search([], True)
+
+        def may_write(self, repo: str, account: str, token: Any) -> bool:
+            return False
+
+    run = sweep.run(
+        str(db),
+        [
+            sweep.Settings(Other(), "t", "crunchtools"),
+            sweep.Settings(adapter, TOKEN, QUEUE, frozenset(WRITERS)),
+        ],
+        "request",
+    )
+    assert asked == ["crunchtools/x#1"]
+    assert run["subjects"] >= 1 and fake_rt.queries
+
+
+def test_a_search_cut_at_the_cap_is_not_complete(
+    adapter: rt.RT, fake_rt: FakeRT, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "PAGE", 1)
+    monkeypatch.setattr(rt, "SEARCH_PAGES", PAGES)
+    calls: list[str] = []
+
+    def listed(path: str, token: Any, method: str = "GET", body: Any = None) -> Any:
+        calls.append(path)
+        stamp = f"2026-11-30T0{len(calls)}:00:00Z"
+        ticket = {"id": str(len(calls)), "Subject": "s", "Status": "new", "LastUpdated": stamp}
+        return {"items": [ticket], "next_page": "more"}
+
+    monkeypatch.setattr(adapter, "_request", listed)
+    found = adapter.updated(QUEUE, EARLY, TOKEN)
+    assert not found.complete and found.reached == "2026-11-30T02:00:00Z" and len(calls) == PAGES
+
+
+def test_a_queue_name_that_would_break_the_query_is_refused(adapter: rt.RT) -> None:
+    with pytest.raises(ValueError):
+        adapter.updated("Pro' OR 1=1", EARLY, TOKEN)
+
+
+# Settings
+
+
+def test_rt_is_bound_and_swept_from_its_settings(
+    db: Path, fake_rt: FakeRT, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in desk_main.SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    assert desk_main.sweeper(str(db)) is None
+    monkeypatch.setenv("ASHIGARU_FORGE_URL_RT", fake_rt.url + "/")
+    monkeypatch.setenv("ASHIGARU_FORGE_ORG_RT", QUEUE)
+    monkeypatch.setenv("ASHIGARU_FORGE_TOKEN_RT", TOKEN)
+    monkeypatch.setenv("ASHIGARU_FORGE_AUTHORS_RT", f"{SCOTT}, {JOSUI}")
+    bound_rt = desk_main.forge_adapters()["rt"]
+    assert isinstance(bound_rt, rt.RT) and bound_rt.url == fake_rt.url and bound_rt.queue == QUEUE
+    made = desk_main.sweeper(str(db))
+    assert made is not None and [s.forge.name for s in made.sources] == ["rt"]
+    assert made.settings.authors == frozenset(WRITERS)
+    monkeypatch.setenv("ASHIGARU_FORGE_URL_RT", "rt.example.com")
+    with pytest.raises(ValueError, match="http"):
+        desk_main.forge_adapters()
+    monkeypatch.setenv("ASHIGARU_FORGE_URL_RT", fake_rt.url)
+    monkeypatch.setenv("ASHIGARU_FORGE_TOKEN_GITHUB", "pat")
+    monkeypatch.setenv("ASHIGARU_FORGE_ORG_GITHUB", "crunchtools")
+    made = desk_main.sweeper(str(db))
+    assert made is not None and [s.forge.name for s in made.sources] == ["github", "rt"]

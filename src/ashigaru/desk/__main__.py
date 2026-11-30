@@ -19,7 +19,7 @@ from datetime import timedelta
 from http import HTTPStatus
 
 from . import auth, importer, reconcile, store, sweep
-from .forges import APPS, DEFAULT, FORGES, Token, app_token
+from .forges import APPS, DEFAULT, FORGES, HOSTED, Forge, Token, app_token, bound
 from .model import Role
 
 SETTINGS = {
@@ -57,9 +57,18 @@ for _forge in FORGES:
         SETTINGS[f"ASHIGARU_FORGE_APP_KEY_{_forge.upper()}_FILE"] = (
             f"a file holding that {_forge} App's private key, PEM (serve)"
         )
-    SETTINGS[f"ASHIGARU_FORGE_ORG_{_forge.upper()}"] = (
-        f"the {_forge} org the sweep searches (serve); with the token, the Desk reads it back on a timer"
-    )
+    if _forge in HOSTED:
+        SETTINGS[f"ASHIGARU_FORGE_URL_{_forge.upper()}"] = (
+            f"the {_forge} web root (serve): ticket links, and the API the sweep reads and the Desk writes"
+        )
+        SETTINGS[f"ASHIGARU_FORGE_ORG_{_forge.upper()}"] = (
+            f"the one {_forge} queue the Desk takes (serve): deliveries from any other are dropped, and "
+            "with the URL and token the sweep reads it back on a timer"
+        )
+    else:
+        SETTINGS[f"ASHIGARU_FORGE_ORG_{_forge.upper()}"] = (
+            f"the {_forge} org the sweep searches (serve); with the token, the Desk reads it back on a timer"
+        )
     SETTINGS[f"ASHIGARU_WEBHOOK_SECRET_{_forge.upper()}"] = f"the {_forge} webhook secret (serve)"
     SETTINGS[f"ASHIGARU_WEBHOOK_SECRET_{_forge.upper()}_FILE"] = (
         f"a file of {_forge} webhook secrets, one per line, for rotation (serve)"
@@ -124,23 +133,41 @@ def forge_authors() -> dict[str, list[str]]:
     return {forge: proxies(setting(f"ASHIGARU_FORGE_AUTHORS_{forge.upper()}")) for forge in FORGES}
 
 
-def sweeper(db: str, tokens: Mapping[str, Token] | None = None) -> sweep.Sweeper | None:
-    """The default forge's sweep, every ASHIGARU_SWEEP_EVERY seconds, when it has both a token (or an
-    App) and an org (ASHIGARU_FORGE_ORG_<FORGE>); else None, and nothing is swept. `tokens` is
-    forge_tokens(), passed by serve so the sweep and the app share one App token."""
-    token, org = (
-        (forge_tokens() if tokens is None else tokens)[DEFAULT],
-        setting(f"ASHIGARU_FORGE_ORG_{DEFAULT.upper()}").strip(),
-    )
-    if not (token and org):
-        return None
+def forge_adapters() -> dict[str, Forge]:
+    """Every forge's adapter, each hosted one bound to ASHIGARU_FORGE_URL_<FORGE> and the one scope
+    in ASHIGARU_FORGE_ORG_<FORGE> it takes (forges.bound)."""
+    urls = {forge: setting(f"ASHIGARU_FORGE_URL_{forge.upper()}").strip() for forge in HOSTED}
+    scopes = {forge: setting(f"ASHIGARU_FORGE_ORG_{forge.upper()}").strip() for forge in HOSTED}
+    return bound(urls, scopes)
+
+
+def sweeper(
+    db: str, tokens: Mapping[str, Token] | None = None, adapters: Mapping[str, Forge] | None = None
+) -> sweep.Sweeper | None:
+    """One sweep over every forge with both a token (or an App) and an org or queue
+    (ASHIGARU_FORGE_ORG_<FORGE>), the default forge first, every ASHIGARU_SWEEP_EVERY seconds; None,
+    and nothing is swept, when no forge has both. `tokens` is forge_tokens() and `adapters`
+    forge_adapters(), passed by serve so the sweep and the app share one App token and one binding."""
+    tokens = forge_tokens() if tokens is None else tokens
+    adapters = forge_adapters() if adapters is None else adapters
     every = float(setting("ASHIGARU_SWEEP_EVERY", str(sweep.EVERY)))
     after = float(setting("ASHIGARU_DEPENDABOT_AFTER", str(sweep.BOT_AFTER.total_seconds())))
-    authors = frozenset(forge_authors()[DEFAULT])
-    return sweep.Sweeper(
-        db,
-        sweep.Settings(FORGES[DEFAULT], token, org, authors, every, bot_after=timedelta(seconds=after)),
-    )
+    authors = forge_authors()
+    sources = []
+    for forge in sorted(FORGES, key=lambda name: name != DEFAULT):
+        token, org = tokens.get(forge, ""), setting(f"ASHIGARU_FORGE_ORG_{forge.upper()}").strip()
+        if token and org:
+            sources.append(
+                sweep.Settings(
+                    adapters[forge],
+                    token,
+                    org,
+                    frozenset(authors[forge]),
+                    every,
+                    bot_after=timedelta(seconds=after),
+                )
+            )
+    return sweep.Sweeper(db, sources) if sources else None
 
 
 def reconciler(db: str) -> reconcile.Reconciler:
@@ -165,7 +192,7 @@ def serve(args: argparse.Namespace) -> int:
 
     from .api import create_app
 
-    tokens = forge_tokens()
+    tokens, adapters = forge_tokens(), forge_adapters()
     app = create_app(
         args.db,
         trusted_proxies=proxies(args.trusted_proxies),
@@ -173,7 +200,8 @@ def serve(args: argparse.Namespace) -> int:
         forge_tokens=tokens,
         forge_authors=forge_authors(),
     )
-    app.state.sweeper = sweeper(args.db, tokens)
+    app.state.forges = adapters
+    app.state.sweeper = sweeper(args.db, tokens, adapters)
     app.state.reconciler = reconciler(args.db)
     # The app applies the proxy headers itself, and only from trusted_proxies; uvicorn's own
     # handling would trust 127.0.0.1 by default.

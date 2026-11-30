@@ -12,7 +12,8 @@ A subject intake did not queue because a seat may have opened it carries `unlink
 Settling never touches what a person holds. A seat's item whose subject or PR
 merged is marked `landed_at` and waits for its wrap. A seatless item nobody has
 started (auto, or manual still queued or proposed) is closed: done when its
-subject merged (or, for an issue, closed), wontdo when its PR closed unmerged.
+subject merged (or, for an issue or ticket, closed while none of its stories is open), wontdo when
+its PR closed unmerged.
 One settling closed (by the event history, not by `verified_by`, which others
 may write) is queued again when its own subject reopens and nothing else it
 names is closed or merged. A manual item Scott has started is his and is only
@@ -60,6 +61,12 @@ CLOSED_HERE = """(
     ORDER BY e.seq DESC LIMIT 1
 ) = :actor || ' ' || :source"""
 """The item's state was last set by settling, not by anyone who can also write `verified_by`."""
+CHILDLESS = """NOT EXISTS (
+    SELECT 1 FROM items c WHERE c.parent = i.id
+    AND coalesce(c.wrap, '') != 'cleared' AND c.state NOT IN ('done', 'wontdo', 'abandoned')
+)"""
+"""No story of the item's is open: its own subject closing closes it only then (an outcome whose
+ticket or issue closed with work still open waits for that work, and closes with its last story)."""
 DUE = f"""
     SELECT i.*, s.subject_key AS due_subject, s.kind AS due_kind, s.state AS due_state,
            s.head_sha AS due_head
@@ -69,7 +76,7 @@ DUE = f"""
       AND (
           {OPEN} AND s.state = 'merged' AND NOT ({PARKED}) AND i.landed_at IS NULL
           OR {OPEN} AND {PARKED}
-              AND (s.state = 'merged' OR s.state = 'closed' AND s.subject_key = i.subject_key)
+              AND (s.state = 'merged' OR s.state = 'closed' AND s.subject_key = i.subject_key AND {CHILDLESS})
           OR i.state IN ('done', 'wontdo') AND coalesce(i.wrap, '') != 'cleared'
               AND s.state = 'open' AND s.subject_key = i.subject_key AND {CLOSED_HERE}
               AND NOT EXISTS (
@@ -83,7 +90,8 @@ DUE = f"""
 """
 """Exactly the items a subject's state moves, so a read that finds none writes nothing: a seat's or
 Scott's open item whose subject or PR merged and is not yet marked landed; a PARKED item whose
-subject or PR merged, or whose own subject closed; and one settling closed whose own subject is open
+subject or PR merged, or whose own subject closed while none of its stories is open (CHILDLESS);
+and one settling closed whose own subject is open
 again while nothing else it names is closed or merged. An item with two subjects due comes once per
 subject, its merged one first, and settles by that one."""
 RECUT = f"""

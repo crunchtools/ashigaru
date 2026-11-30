@@ -247,12 +247,12 @@ def test_the_app_replaces_the_token_only_when_fully_configured(
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ASHIGARU_FORGE_APP_ID_GITHUB", APP_ID)
     monkeypatch.setenv("ASHIGARU_FORGE_APP_KEY_GITHUB_FILE", str(held))
-    assert desk_main.forge_tokens() == {"github": "pat"}  # no org: the PAT, exactly as before
+    assert desk_main.forge_tokens()["github"] == "pat"  # no org: the PAT, exactly as before
     monkeypatch.setenv("ASHIGARU_FORGE_ORG_GITHUB", ORG)
     found = desk_main.forge_tokens()["github"]
     assert isinstance(found, github_app.InstallationToken)
     monkeypatch.delenv("ASHIGARU_FORGE_APP_ID_GITHUB")
-    assert desk_main.forge_tokens() == {"github": "pat"}
+    assert desk_main.forge_tokens()["github"] == "pat"
     monkeypatch.setenv("ASHIGARU_FORGE_APP_ID_GITHUB", APP_ID)
     held.write_text("garbage")
     with pytest.raises(ValueError):

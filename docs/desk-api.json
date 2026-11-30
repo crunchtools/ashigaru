@@ -8558,7 +8558,7 @@
     },
     "/webhook/{forge}": {
       "post": {
-        "description": "A forge's webhook delivery, authenticated by its signature rather than an API key. CI events\nupdate the commit's result and wake its waiters; issue, PR and review events upsert queue items,\nrecord the subject's state, and settle the items it moves (subjects.py).",
+        "description": "A forge's webhook delivery, authenticated by its signature rather than an API key. CI events\nupdate the commit's result and wake its waiters; issue, PR, review and ticket events upsert queue\nitems, record the subject's state, and settle the items it moves (subjects.py). For a forge the\nDesk writes back to, a trusted item's id is then written into its subject (writeback.py).",
         "operationId": "webhook_webhook__forge__post",
         "parameters": [
           {

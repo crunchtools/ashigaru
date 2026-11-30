@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from ..model import Kind, Verdict
 
@@ -145,7 +145,8 @@ def bearer(token: Token) -> str:
 class Forge(Protocol):
     name: str
     """The adapter's settings name: its secret is ASHIGARU_WEBHOOK_SECRET_<NAME>, its API token
-    ASHIGARU_FORGE_TOKEN_<NAME> (or, for a forge in forges.APPS, an App's installation token)."""
+    ASHIGARU_FORGE_TOKEN_<NAME> (or, for a forge in forges.APPS, an App's installation token), and
+    deliveries come to /webhook/<name>."""
 
     def verify(self, headers: Mapping[str, str], body: bytes, secret: bytes) -> bool:
         """Timing-safe: True only when `body` was signed with `secret`."""
@@ -178,9 +179,44 @@ class Forge(Protocol):
         oldest change first. Raises OSError or ValueError when the forge cannot say."""
         ...
 
+    def locate(self, key: str) -> tuple[str, int] | None:
+        """The (repo, number) `subject` reads for a subject key of this forge's; None for any other
+        forge's key, so each forge reads back only its own subjects."""
+        ...
+
+
+class Releasing(Forge, Protocol):
+    """A forge whose repos have a CHANGELOG and tags, for the sweep's release invariant."""
+
     def releases(self, repo: str, token: Token) -> Releases:
         """The repo's CHANGELOG.md on its default branch and its tags. Raises OSError or ValueError
         when the forge cannot say."""
+        ...
+
+
+class Hosted(Forge, Protocol):
+    """A forge that runs at an address of the owner's choosing, not one fixed public API, and whose
+    adapter takes only one scope's subjects (its ASHIGARU_FORGE_ORG_<FORGE>)."""
+
+    def at(self, url: str, scope: str) -> Forge:
+        """The adapter bound to the forge at `url` (ASHIGARU_FORGE_URL_<FORGE>) and to `scope`; one
+        with no scope takes nothing."""
+        ...
+
+
+@runtime_checkable
+class Writer(Protocol):
+    """A forge whose subjects are the owner's own, so the Desk writes back to them: the one exception
+    to "the Desk only reads a forge" (writeback.py). Both writes are idempotent and read the subject
+    first; both raise OSError or ValueError when the forge would not take them."""
+
+    def name_subject(self, key: str, item_id: str, title: str, token: Token) -> bool:
+        """Put "(<item_id>)" at the end of the subject's title unless it is there already (in `title`,
+        the Desk's last copy, or in the forge's own). True when it wrote."""
+        ...
+
+    def finish_subject(self, key: str, token: Token) -> bool:
+        """Close the subject at the source, as done, unless it is closed already. True when it wrote."""
         ...
 
 

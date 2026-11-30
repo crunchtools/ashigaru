@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- RT intake: RT is a forge adapter (`forges/rt.py`) on the same `/webhook/<forge>` route, intake,
+  linking and sweep as GitHub. A scrip on the Professional queue (`deploy/rt-scrip.pl`) POSTs each
+  ticket On Create, On Status Change and On Correspond to `/webhook/rt`, signed with
+  `ASHIGARU_WEBHOOK_SECRET_RT` (`X-RT-Signature-256`, HMAC-SHA256 as GitHub's). A ticket is an
+  outcome keyed `RT#N`, taken only from `ASHIGARU_FORGE_ORG_RT`; one whose creator is in
+  `ASHIGARU_FORGE_AUTHORS_RT` is a writer's, anyone else's is held for Scott. Resolved, rejected and
+  deleted close it. The hourly sweep now runs over every configured forge, each from its own mark,
+  and reads the queue back through REST2 (`ASHIGARU_FORGE_URL_RT`, `ASHIGARU_FORGE_TOKEN_RT`).
+- Writing back (`writeback.py`), the one exception to "the Desk only reads a forge", for RT alone:
+  a trusted ticket's subject gets " (aN)", and a ticket whose item the Desk closed done is resolved
+  (once: one reopened after that is left alone). Both go through one adapter call and repeat harmlessly.
+
 - The Desk reads GitHub as the Ashigaru App when `ASHIGARU_FORGE_APP_ID_GITHUB`,
   `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` and `ASHIGARU_FORGE_ORG_GITHUB` are set: the sweep, the
   intake permission check and the required-check gate all use the org installation's token, minted
@@ -39,6 +51,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- An issue or ticket closed at the source no longer closes its item while one of its stories is
+  open: the item waits and closes with its last story.
 - The sweep runs every hour, not every 10 minutes (`ASHIGARU_SWEEP_EVERY` now defaults to 3600):
   webhooks are the fast path, and the sweep only catches what they missed. It still runs at startup
   and on `ashigaru sweep --run`, and the hourly release check still runs on each.

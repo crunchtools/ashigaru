@@ -457,6 +457,11 @@ class GitHub:
             return False
         return isinstance(found, Mapping) and found.get("permission") in WRITERS
 
+    def locate(self, key: str) -> tuple[str, int] | None:
+        """(owner/repo, N) for an `owner/repo#N` key; None for any other (RT#N, repo:alert)."""
+        repo, _, number = key.partition("#")
+        return (repo, int(number)) if "/" in repo and number.isdigit() else None
+
     def subject(self, repo: str, number: int, token: Token) -> IntakeItem:
         """One issue or PR as a delivery would have mapped it, read from the API; a PR takes a second
         call for its merged, draft and head. Read-only."""

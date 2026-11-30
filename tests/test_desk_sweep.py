@@ -59,6 +59,11 @@ class FakeForge:
     complete: bool = True
     reached: str | None = None
     writers: frozenset[str] = frozenset({"fatherlinux"})
+    name: str = "github"
+
+    def locate(self, key: str) -> tuple[str, int] | None:
+        repo, _, number = key.partition("#")
+        return (repo, int(number)) if "/" in repo and number.isdigit() else None
 
     def subject(self, repo: str, number: int, token: Token) -> IntakeItem:
         if number in self.refuse:

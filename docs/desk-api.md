@@ -238,6 +238,35 @@ authored by a bot that is not in that list (Dependabot or Renovate, say) is not
 queued when first seen, by webhook or sweep; it used to be held. The sweep queues
 a Dependabot or Renovate PR that is still open a day on (see Sweep).
 
+RT's (`forges/rt.py`, RT 6): a scrip on the queue (`deploy/rt-scrip.pl`, installed
+as README.md's RT intake says) POSTs each ticket On Create, On Status Change and On
+Correspond to `/webhook/rt` as JSON (`event`, `transaction`, `id`, `queue`,
+`subject`, `status`, `creator`, `requestors`, `created`, `last_updated`; never the
+ticket's text), signed as GitHub signs: `X-RT-Signature-256: sha256=<hex>`, an
+HMAC-SHA256 of the body with `ASHIGARU_WEBHOOK_SECRET_RT`. A ticket is an outcome
+keyed `RT#N`, its ref `<ASHIGARU_FORGE_URL_RT>/Ticket/Display.html?id=N`. Only
+the queue in `ASHIGARU_FORGE_ORG_RT` (Professional) is taken; a delivery from any
+other, or to a Desk with no queue set, is answered and dropped. RT has no write
+permission to ask about, so trust is `ASHIGARU_FORGE_AUTHORS_RT` alone: a ticket
+whose creator's address (else RT user name) is listed is a writer's; anyone
+else's (RT takes outside mail) is held for Scott, as an outsider's issue is.
+Resolved, rejected and deleted are closed and settle the item as a closed issue
+does; new, open and stalled are open.
+
+**Writing back** (`writeback.py`) is the one exception to "the Desk only reads a
+forge", and only for a forge whose adapter writes (RT; never GitHub), through one
+call in the adapter (`PUT /REST/2.0/ticket/N`). An open item whose own ticket is
+open and that is trusted (its author writes, or Josui set it `auto`) gets
+` (aN)` appended to the ticket's subject, unless the Desk's copy or RT's own has it:
+as soon as the delivery that brought it is applied, else on the next sweep run.
+An item the Desk closed `done` (its stories all closed, or its PR merged) whose
+ticket is still open is resolved by the next sweep run, once: the item records
+`finished_at_source`, so a ticket someone reopens after that is left alone. Both read the
+ticket first, so repeating one writes nothing. A write that fails is logged and is
+the run's error, never the delivery's, and the next run tries again. The RT user
+behind `ASHIGARU_FORGE_TOKEN_RT` needs SeeQueue, ShowTicket and ModifyTicket on
+the queue, and nothing more.
+
 **Seat reconcile.** `serve` runs it at startup and every 5 minutes; it needs no
 forge. It ends the session of a seat whose lease ran out (see Seats). A seat turn active longer than `ASHIGARU_TURN_MAX` (3 hours) whose row
 has had no write for 10 minutes (the `statusline` hook posts every 30 seconds)
@@ -251,7 +280,12 @@ and shows as `silent`; any write clears it (migration 11).
 
 **Sweep.** With `ASHIGARU_FORGE_TOKEN_GITHUB` (or the App, above) and `ASHIGARU_FORGE_ORG_GITHUB`
 set, `serve` runs a sweep at startup, every `ASHIGARU_SWEEP_EVERY` seconds and
-on `POST /sweep`. A run re-reads every open item's subject and PR and settles
+on `POST /sweep`. One run covers every forge with a token and an org (RT: a token,
+`ASHIGARU_FORGE_URL_RT` and the queue), GitHub first, each re-reading only its own
+subjects and searching from its own mark (`sweep-search`, `sweep-search:rt`). RT's
+search is REST2's `GET /tickets` with the TicketSQL
+`Queue = '<queue>' AND LastUpdated >= '<mark less 10 minutes>Z'`, oldest first,
+100 a page, at most 10 pages; its read-back is `GET /ticket/N`. A run re-reads every open item's subject and PR and settles
 them as a delivery does; searches the org for subjects updated since the
 `sweep-search` mark less 10 minutes (the search index lags), queuing only an
 OWNER's, MEMBER's or trusted author's new subject (claimable when the forge says
@@ -274,7 +308,9 @@ run at a time holds the `sweep-lock` mark as a 60-second lease it renews every
 15 seconds, so a run killed mid-way frees it within a minute; a run that finds a
 live lease writes a row with `skipped` saying whose, and the timer retries once
 it could lapse. A subject it cannot read, or whose author's write access the
-forge cannot say, is one error and the run goes on, and its row always finishes. It never writes to GitHub. Runs are rows of the
+forge cannot say, is one error and the run goes on, and its row always finishes. After settling it
+closes each outcome whose stories are all closed, then writes back to RT (above); it never writes
+to GitHub. Runs are rows of the
 `sweeps` table (migration 9).
 
 **Release invariant.** Every version a repo's CHANGELOG heads has a tag. Once an
@@ -293,7 +329,9 @@ never overwrites, and merged is sticky. It then settles items whose
 `subject_key` or `pr` names it, or that owns it in `item_subjects` (a linked
 subject acts as a `pr` does). A seatless item nobody has started (`auto`, or
 `manual` still `triage`, `queued` or `proposed`) goes `done` ("merged at
-<sha12>") when merged, `done` ("closed at the source") for a closed issue, or
+<sha12>") when merged, `done` ("closed at the source") for a closed issue or
+ticket while none of its stories is open (with one open, it waits and closes with
+its last story), or
 `wontdo` ("closed unmerged at the source") for a closed-unmerged PR, with
 `verified_by` desk. A seat-held item, or a `manual` one Scott has started, is
 never closed, only given `landed_at` on merge. An item settling closed (by its events, not by
@@ -438,6 +476,13 @@ Settings are flags on `ashigaru-desk serve`, else these environment variables:
 | `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` | a file holding that App's private key (PEM); one that is not an RSA key stops `serve` | none |
 | `ASHIGARU_FORGE_AUTHORS_GITHUB` | comma-separated accounts, such as the app's bot, whose own issues and PRs are trusted as a writer's, so a lane label on one makes it auto-claimable; each forge has its own `ASHIGARU_FORGE_AUTHORS_<FORGE>` | none; the image sets `ashigaru-crunchtools-com[bot]` |
 | `ASHIGARU_FORGE_ORG_GITHUB` | the GitHub org the sweep searches; the sweep runs only with this and the token | none: no sweep |
+| `ASHIGARU_WEBHOOK_SECRET_RT` | the RT scrip's signing secret (the same bytes as the scrip's secret file) | none: RT's deliveries are refused |
+| `ASHIGARU_WEBHOOK_SECRET_RT_FILE` | a file of RT's secrets, one per line | none |
+| `ASHIGARU_FORGE_URL_RT` | RT's web root, such as `https://rt.crunchtools.com`: ticket links, and REST2 at `/REST/2.0` | none: no RT reads or writes |
+| `ASHIGARU_FORGE_ORG_RT` | the one RT queue the Desk takes and sweeps (`Professional`) | none: RT deliveries are dropped and RT is not swept |
+| `ASHIGARU_FORGE_TOKEN_RT` | an RT auth token (RT::Authen::Token) for a user with SeeQueue, ShowTicket and ModifyTicket on that queue | none: RT is not swept or written |
+| `ASHIGARU_FORGE_TOKEN_RT_FILE` | a file holding that token | none |
+| `ASHIGARU_FORGE_AUTHORS_RT` | comma-separated addresses (or RT user names) whose tickets are a writer's: Scott's and Josui's | none: every ticket is held |
 | `ASHIGARU_SWEEP_EVERY` | seconds between sweeps | `3600` |
 | `ASHIGARU_DEPENDABOT_AFTER` | seconds a Dependabot or Renovate PR may stay open before the sweep queues it for an exedore-max seat to land or close | `86400` |
 | `ASHIGARU_TURN_MAX` | seconds a seat turn may stay active, with no write to its row for 10 minutes, before seat reconcile ends it | `10800` |

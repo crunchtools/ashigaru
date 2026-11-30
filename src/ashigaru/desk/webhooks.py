@@ -28,9 +28,9 @@ from fastapi import APIRouter, HTTPException, Request, status
 from fastapi import Query as Param
 from starlette.concurrency import run_in_threadpool
 
-from . import ci, intake, store, subjects
+from . import ci, intake, store, subjects, writeback
 from .api import Conn, Who, errors
-from .forges import FORGES, Delivery, Forge, IntakeItem, Token
+from .forges import FORGES, Delivery, Forge, IntakeItem, Token, Writer
 from .model import CIResult, CIWait, Kind, Problem, WebhookAck
 
 MAX_BODY = 2 * 1024 * 1024
@@ -227,6 +227,16 @@ def _apply(
         conn.close()
 
 
+def _name(db_path: str, adapter: Forge, token: Token, keys: list[str]) -> None:
+    """Write the item's id into each subject the delivery brought, where it is due (writeback.py),
+    once the delivery is applied; a write that fails is logged, and the next sweep run tries again."""
+    conn = store.connect(db_path)
+    try:
+        writeback.name(conn, adapter, token, keys)
+    finally:
+        conn.close()
+
+
 @router.post(
     "/webhook/{forge}",
     tags=["webhooks"],
@@ -238,10 +248,11 @@ def _apply(
 )
 async def webhook(request: Request, forge: str) -> WebhookAck:
     """A forge's webhook delivery, authenticated by its signature rather than an API key. CI events
-    update the commit's result and wake its waiters; issue, PR and review events upsert queue items,
-    record the subject's state, and settle the items it moves (subjects.py)."""
+    update the commit's result and wake its waiters; issue, PR, review and ticket events upsert queue
+    items, record the subject's state, and settle the items it moves (subjects.py). For a forge the
+    Desk writes back to, a trusted item's id is then written into its subject (writeback.py)."""
     body = await _body(request)
-    adapter: Forge | None = FORGES.get(forge)
+    adapter: Forge | None = request.app.state.forges.get(forge)
     configured: list[bytes] = request.app.state.webhook_secrets.get(forge, [])
     if adapter is None or not any(adapter.verify(request.headers, body, secret) for secret in configured):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, UNVERIFIED)
@@ -264,6 +275,9 @@ async def webhook(request: Request, forge: str) -> WebhookAck:
         except Stale:
             tries += 1
     request.app.state.waiters.notify(commits)
+    if new and delivery.intake and isinstance(adapter, Writer):
+        keys = [item.subject_key for item in delivery.intake]
+        await run_in_threadpool(_name, state.db_path, adapter, access.token, keys)
     return WebhookAck(duplicate=not new, handled=bool(delivery.ci or delivery.intake))
 
 
