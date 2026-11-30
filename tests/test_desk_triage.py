@@ -270,21 +270,46 @@ def test_burn_is_the_points_a_seats_hours_come_to(
     assert client.get(f"/v1/items/{waiting}", headers=keys[JOSUI]).json()["burn"] is None
 
 
-def test_burn_stops_when_the_seat_hands_it_to_review(
+def test_burn_counts_only_the_hours_a_seat_held_it(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
-    item = held_for(conn, client, 3.0)
+    item = held_for(conn, client, 4.0)
+    per_hour, _ = catalogue.rate(conn)
+    assert per_hour is not None
+
+    def burn() -> float:
+        return float(client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["burn"])
+
+    def moved(state: str, hours_ago: float) -> None:
+        with store.transaction(conn):
+            when = _stamp(datetime.now(UTC) - timedelta(hours=hours_ago))
+            store.update_item(conn, item, {"state": state, "at": when}, JOSUI)
+
+    moved("review", 3.0)
+    assert burn() == pytest.approx(1.0 / per_hour, abs=0.2), "three hours waiting on Prime are not the seat's"
+    moved("working", 2.0)
+    moved("review", 1.5)
+    assert burn() == pytest.approx(1.5 / per_hour, abs=0.2), "the fix-up after review is the seat's"
+    moved("working", 1.0)
+    assert burn() == pytest.approx(2.5 / per_hour, abs=0.2), "back in the seat's hands, it runs to now"
+
+
+def test_burn_ignores_what_happened_before_the_seat_took_it(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, MINE, lane="exedore-max")
+    item = in_triage(client, task=TASK, size=1, state="queued")
+    earlier = _stamp(datetime.now(UTC) - timedelta(hours=5))
     with store.transaction(conn):
-        handed = _stamp(datetime.now(UTC) - timedelta(hours=2))
-        store.update_item(conn, item, {"state": "review", "at": handed}, JOSUI)
+        epoch = (store.get_seat(conn, MINE) or {})["epoch"]
+        store.update_item(conn, item, {"state": "working", "at": earlier}, JOSUI)
+        store.update_item(conn, item, {"state": "review", "at": earlier}, JOSUI)
+        when = _stamp(datetime.now(UTC) - timedelta(hours=1))
+        store.update_item(conn, item, {"seat": MINE, "state": "assigned", "epoch": epoch, "at": when}, JOSUI)
     per_hour, _ = catalogue.rate(conn)
     assert per_hour is not None
     burned = client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["burn"]
-    assert burned == pytest.approx(1.0 / per_hour, abs=0.2), "two hours waiting on Prime are not the seat's"
-    with store.transaction(conn):
-        store.update_item(conn, item, {"state": "working"}, JOSUI)
-    back = client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["burn"]
-    assert back == pytest.approx(3.0 / per_hour, abs=0.2), "back in the seat's hands, it runs again"
+    assert burned == pytest.approx(1.0 / per_hour, abs=0.2), "only since this seat took it"
 
 
 def test_a_seat_reads_its_own_push_rows_and_an_admin_every_seats(

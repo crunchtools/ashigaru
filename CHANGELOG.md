@@ -14,9 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- An item's burn stops when its seat hands it to review, as the catalogue's rate per point is
-  measured, instead of running on while it waits on Prime's merge or release; back in the seat's
-  hands, it runs again. A merged item awaiting release showed four times its size.
+- An item's burn counts only the hours a seat held it (its spells in `assigned` or `working`, summed),
+  not the time it waits in review on Prime's merge or release; a fix-up after review counts again. A
+  merged item awaiting release showed four times its size.
 
 ## [7.0.0] - 2026-11-30
 

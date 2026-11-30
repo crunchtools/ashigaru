@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Any
 
-from .model import CLOSED, Catalogue, Envelope, Escaped, Reference, size_label
+from .model import Catalogue, Envelope, Escaped, Reference, size_label
 
 BUCKETS = (("XS", (1,)), ("S", (2, 3)), ("M", (5,)), ("L", (8,)))
 HELD = frozenset({"assigned", "working"})
@@ -148,39 +148,45 @@ def rate(conn: sqlite3.Connection) -> tuple[float | None, float | None]:
     return (hours or None), (usd or None)
 
 
-HANDED_OFF = """
-    SELECT item_id, at FROM events
-    WHERE json_extract(patch, '$.state') = 'review' AND item_id IN (SELECT value FROM json_each(:ids))
+HELD_SPELLS = """
+    SELECT e.item_id, e.at, json_extract(e.patch, '$.state') AS state
+    FROM events e JOIN json_each(:taken) t ON e.item_id = t.key AND e.at >= t.value
+    WHERE json_extract(e.patch, '$.state') IS NOT NULL
+    ORDER BY e.item_id, e.seq
 """
-"""When each of the items went to review: where its seat's hours end, as the rate measures them."""
+"""Each state change of the items since a seat took them, in order."""
 
 
-def handed_off(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> dict[str, str]:
-    """When each item its seat no longer works went to review, the first time since a seat took it.
-    An item back in a seat's hands, or never reviewed, has none: its hours run to now or its close."""
-    off = [item for item in items if item.get("assigned_at") and item.get("state") not in HELD]
-    taken = {item["id"]: item["assigned_at"] for item in off}
-    found: dict[str, str] = {}
-    for row in conn.execute(HANDED_OFF, {"ids": json.dumps(sorted(taken))}).fetchall():
-        item, at = row["item_id"], row["at"]
-        if at >= taken[item] and (item not in found or at < found[item]):
-            found[item] = at
-    return found
+def held_hours(conn: sqlite3.Connection, items: list[dict[str, Any]], now: datetime) -> dict[str, float]:
+    """The hours a seat has held each item since it took it: its spells in `assigned` or `working`,
+    summed. A spell ends when the item moves on (to review, blocked, or closed) and one still open runs
+    to now, so time waiting on Prime's merge or release is not the seat's, and a fix-up after review
+    is."""
+    taken = {item["id"]: item["assigned_at"] for item in items if item.get("id") and item.get("assigned_at")}
+    hours = dict.fromkeys(taken, 0.0)
+    since: dict[str, datetime | None] = dict.fromkeys(taken)
+    for row in conn.execute(HELD_SPELLS, {"taken": json.dumps(taken)}).fetchall():
+        item, at, start = row["item_id"], parse(row["at"]), since[row["item_id"]]
+        if row["state"] in HELD:
+            since[item] = start or at
+        elif start is not None:
+            hours[item] += (at - start).total_seconds() / 3600
+            since[item] = None
+    for item, start in since.items():
+        if start is not None:
+            hours[item] += (now - start).total_seconds() / 3600
+    return hours
 
 
 def burned(
-    item: dict[str, Any], rates: tuple[float | None, float | None], now: datetime, review: str | None = None
+    item: dict[str, Any], rates: tuple[float | None, float | None], hours: float | None
 ) -> float | None:
-    """The points the item has burned: its hours from a seat taking it to its handing it to `review`
-    (else its close, once closed, else now) and its seat cost, each at the rate per point, the larger.
-    Time waiting on Prime's merge or release is not the seat's. None before a seat took it, or
-    uncalibrated."""
+    """The points the item has burned: the hours its seat held it (`held_hours`) and its seat cost, each
+    at the rate per point, the larger. None before a seat took it, or uncalibrated."""
     per_hour, per_usd = rates
-    if not item.get("size") or not item.get("assigned_at") or per_hour is None:
+    if not item.get("size") or not item.get("assigned_at") or per_hour is None or hours is None:
         return None
-    end = review or (item.get("closed_at") if item.get("state") in CLOSED else None)
-    spent = (parse(end) if end else now) - parse(item["assigned_at"])
-    points = max(spent.total_seconds() / 3600 / per_hour, 0.0)
+    points = max(hours / per_hour, 0.0)
     if per_usd and item.get("cost_usd"):
         points = max(points, item["cost_usd"] / per_usd)
     return round(points, 1)
@@ -188,7 +194,7 @@ def burned(
 
 def annotate(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The items, each with its `burn`, at one reading of the rate."""
-    rates, now, off = rate(conn), datetime.now(UTC), handed_off(conn, items)
+    rates, held = rate(conn), held_hours(conn, items, datetime.now(UTC))
     for item in items:
-        item["burn"] = burned(item, rates, now, off.get(item.get("id", "")))
+        item["burn"] = burned(item, rates, held.get(item.get("id", "")))
     return items
