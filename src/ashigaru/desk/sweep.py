@@ -22,7 +22,9 @@ startup, and as soon as an admin asks (POST /v1/sweep), one run:
    than a second item). The mark moves to this run's start once the search
    was read whole, or to the last hit's time when the forge's cap cut it short,
    but never past a hit it could not judge, which the next run reads again;
-3. settles every item against the subjects (subjects.hygiene).
+3. once an hour, checks that every version each active repo's CHANGELOG heads
+   has a tag, for NEEDS YOU (releases.py);
+4. settles every item against the subjects (subjects.hygiene).
 
 It never writes to the forge, and never re-judges an item it already has:
 trust is intake's, from signed deliveries. One run at a time: a run holds the
@@ -38,6 +40,7 @@ on the network.
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import http.client
 import itertools
 import json
@@ -52,7 +55,7 @@ from typing import Any, Protocol
 
 from starlette.concurrency import run_in_threadpool
 
-from . import intake, store, subjects
+from . import intake, releases, store, subjects
 from .forges import Found, IntakeItem, Search
 from .model import Kind, Lane, Mode, State
 
@@ -162,6 +165,7 @@ class Settings:
     every: float = EVERY
     lease: float = LEASE
     bot_after: timedelta = BOT_AFTER
+    releases_every: timedelta = releases.CHECK_EVERY
 
 
 @dataclasses.dataclass
@@ -510,6 +514,13 @@ def _forget(conn: sqlite3.Connection, counts: Counts, started: datetime) -> None
             conn.execute(FORGET, forgotten)
 
 
+def _releases(conn: sqlite3.Connection, settings: Settings, started: datetime, counts: Counts) -> None:
+    """The release invariant (releases.py), once every `releases_every`, by a forge that reads them."""
+    read = getattr(settings.forge, "releases", None)
+    if callable(read) and releases.due(conn, started, settings.releases_every):
+        releases.check(conn, functools.partial(read, token=settings.token), started, counts.errors)
+
+
 def run(db_path: str, settings: Settings, trigger: str) -> dict[str, Any]:
     """One sweep, start to finish, on its own connection, holding the lease. Returns its `sweeps`
     row; a skipped one, saying why, when another run's lease is live."""
@@ -532,6 +543,7 @@ def run(db_path: str, settings: Settings, trigger: str) -> dict[str, Any]:
                     store.set_mark(conn, BACKFILLED, _stamp(started), ACTOR)
                 _search(conn, settings, keys, started, counts)
                 _forget(conn, counts, started)
+                _releases(conn, settings, started, counts)
                 counts.closed += len(subjects.hygiene(conn))
         except LeaseLostError:  # the next run reads it all again; the mark has not moved
             counts.errors.insert(0, "stopped: lost the lease")

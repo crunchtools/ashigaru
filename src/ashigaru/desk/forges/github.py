@@ -16,6 +16,7 @@ commit; `GitHub.required` joins them by exact name and App, a required check nob
 pending. Errors propagate: the caller turns them into "could not read".
 """
 
+import base64
 import dataclasses
 import hashlib
 import hmac
@@ -30,7 +31,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ..model import Kind, Verdict, subject_key
-from .base import CIUpdate, Delivery, Found, IntakeItem, Search, payload_get
+from .base import CIUpdate, Delivery, Found, IntakeItem, Releases, Search, payload_get
 
 SIGNATURE = "x-hub-signature-256"
 EVENT = "x-github-event"
@@ -45,6 +46,7 @@ ACTIONS_APP = "github-actions"
 LANE_LABEL = "lane:"
 REVIEWS = frozenset({"approved", "changes_requested"})
 NOT_A_COLLABORATOR = 404
+NOT_FOUND = 404
 RULES_TTL = 60.0
 """Seconds a branch's required checks are remembered."""
 PAGE = 100
@@ -495,6 +497,32 @@ class GitHub:
             found += read
         found.sort(key=lambda hit: hit.item.updated_at or "")
         return Search(found, complete=not cut, reached=min(cut) if cut else None)
+
+    def releases(self, repo: str, token: str) -> Releases:
+        """CHANGELOG.md on the default branch (contents API; a 404 is none) and every tag, a page of
+        PAGE at a time. Read-only."""
+        base = f"{API}/repos/{_valid(repo, token)}"
+        try:
+            found = _get(f"{base}/contents/CHANGELOG.md", token, SWEEP_TIMEOUT)
+        except urllib.error.HTTPError as error:
+            if error.code != NOT_FOUND:
+                raise
+            found = None
+        changelog = None
+        if isinstance(found, Mapping):
+            if found.get("encoding") != "base64" or not isinstance(found.get("content"), str):
+                raise ValueError("CHANGELOG.md is not a base64 file")
+            changelog = base64.b64decode(found["content"]).decode("utf-8", "replace")
+        tags: set[str] = set()
+        page = 1
+        while True:
+            listed = _get(f"{base}/tags?per_page={PAGE}&page={page}", token, SWEEP_TIMEOUT)
+            if not isinstance(listed, list):
+                raise ValueError("the tags are not a list")
+            tags |= {name for tag in _items(listed) if isinstance(name := tag.get("name"), str)}
+            if len(listed) < PAGE:
+                return Releases(changelog, frozenset(tags))
+            page += 1
 
     def required(self, repo: str, sha: str, branch: str | None, token: str) -> tuple[str, dict[str, Verdict]]:
         """The branch and each required check's verdict on `sha`; one nobody has reported is pending.

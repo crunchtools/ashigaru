@@ -2430,7 +2430,7 @@
         "type": "string"
       },
       "NeedsYou": {
-        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`).",
+        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nversion a repo's CHANGELOG heads that has had no tag for an hour (`untagged`: merged, not released).",
         "properties": {
           "check_after": {
             "anyOf": [
@@ -2567,7 +2567,8 @@
               "outsider",
               "stale",
               "silent",
-              "unlinked"
+              "unlinked",
+              "untagged"
             ],
             "title": "Why",
             "type": "string"

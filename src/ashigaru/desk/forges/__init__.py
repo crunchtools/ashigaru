@@ -11,9 +11,9 @@ in FORGES.
 """
 
 from . import github
-from .base import CIUpdate, Delivery, Forge, Found, IntakeItem, Search
+from .base import CIUpdate, Delivery, Forge, Found, IntakeItem, Releases, Search
 
-__all__ = ["DEFAULT", "FORGES", "CIUpdate", "Delivery", "Forge", "Found", "IntakeItem", "Search"]
+__all__ = ["DEFAULT", "FORGES", "CIUpdate", "Delivery", "Forge", "Found", "IntakeItem", "Releases", "Search"]
 
 FORGES: dict[str, Forge] = {forge.name: forge for forge in (github.FORGE,)}
 

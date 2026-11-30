@@ -674,9 +674,10 @@ class NeedsYou(BaseModel):
     """Something only Scott can move: his blocked work, a subject held for approval, a manual seat
     idle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),
     an outsider's subject the sweep found and did not store, or a writer's PR intake did not queue
-    because it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`)."""
+    because it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a
+    version a repo's CHANGELOG heads that has had no tag for an hour (`untagged`: merged, not released)."""
 
-    why: Literal["blocked", "held", "waiting", "outsider", "stale", "silent", "unlinked"]
+    why: Literal["blocked", "held", "waiting", "outsider", "stale", "silent", "unlinked", "untagged"]
     work: str | None
     seat: str | None = None
     mode: Mode | None

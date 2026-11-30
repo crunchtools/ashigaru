@@ -123,6 +123,14 @@ class Delivery:
     intake: tuple[IntakeItem, ...] = ()
 
 
+@dataclass(frozen=True)
+class Releases:
+    """A repo's default branch CHANGELOG.md (None when it has none) and every tag name it has."""
+
+    changelog: str | None
+    tags: frozenset[str]
+
+
 class Forge(Protocol):
     name: str
     """The adapter's settings name: its secret is ASHIGARU_WEBHOOK_SECRET_<NAME>, its API token
@@ -155,6 +163,11 @@ class Forge(Protocol):
     def updated(self, org: str, since: str, token: str) -> Search:
         """Every subject in `org` changed at or after `since` (a UTC time as ISO 8601 with a Z),
         oldest change first. Raises OSError or ValueError when the forge cannot say."""
+        ...
+
+    def releases(self, repo: str, token: str) -> Releases:
+        """The repo's CHANGELOG.md on its default branch and its tags. Raises OSError or ValueError
+        when the forge cannot say."""
         ...
 
 
