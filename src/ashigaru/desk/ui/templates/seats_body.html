@@ -1,0 +1,16 @@
+<div class="hosts">
+  {% for host in hosts %}
+  <div class="host"><h3>{{ host.name }} <small>{{ host.blurb }}</small></h3>
+    <div class="seats">
+      {% for seat in host.seats %}
+      <div class="seat{% if seat.missing %} missing{% endif %}">
+        <div class="nm">{{ seat.name }} {% if seat.pill %}<span class="pill {{ seat.pill.tone }}">{{ seat.pill.text }}</span>{% endif %}</div>
+        <div class="task">{{ seat.task }}</div>
+        {% if seat.context %}<div class="ctx"><span>context</span><div class="meter {{ seat.context.tone }}"><i style="width:{{ seat.context.pct }}%"></i></div><span class="mono">{{ seat.context.pct }}%</span></div>{% endif %}
+        {% if seat.meta_left or seat.meta_right %}<div class="meta"><span>{{ seat.meta_left }}</span><span>{{ seat.meta_right }}</span></div>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>

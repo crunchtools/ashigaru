@@ -1,0 +1,32 @@
+<div class="attn">
+  <div class="attn-head"><h2>Needs you</h2><span class="label">{{ needs|length }} waiting</span></div>
+  {% if needs %}
+  <div class="attn-list">
+    {% for n in needs %}
+    <div class="ask{% if n.tone %} {{ n.tone }}{% endif %}">
+      <p><strong>{% if n.href %}<a href="{{ n.href }}">{{ n.title }}</a>{% else %}{{ n.title }}{% endif %}</strong> <span class="id">{{ n.ident }}</span></p>
+      {% if n.text %}<p class="why">{{ n.text }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">Nothing needs you.</p>
+  {% endif %}
+</div>
+
+<div class="pipe" aria-label="Pipeline">
+  {% for station in stations %}
+  <div class="station{% if station.hot %} hot{% endif %}{% if station.quiet %} quiet{% endif %}">
+    <div class="station-head"><span class="label">{{ station.label }}</span><span class="n">{{ station.count }}</span></div>
+    {% for card in station.cards %}
+    <a class="card" href="{{ card.href }}"><span class="t">{{ card.title }}</span>
+      <div class="meta"><span>{% if card.seat %}{{ card.seat }}{% endif %}</span><span class="r">{% if card.sealed %}<span class="seal">封</span>{% elif card.pill %}<span class="pill {{ card.pill.tone }}">{{ card.pill.text }}</span>{% endif %}<span class="id">{{ card.id }}</span></span></div>
+      {% if card.meter %}<div class="meter {{ card.meter.tone }}" title="{{ card.meter.title }}"><i style="width:{{ card.meter.width }}%"></i></div>{% endif %}
+    </a>
+    {% else %}
+    <p class="empty">{{ station.empty }}</p>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+<p class="label">{{ tally }}</p>
