@@ -10,7 +10,8 @@ the body in X-RT-Signature-256 (`sha256=<hex>`):
      "last_updated": "<UTC, ISO 8601, Z>"}
 
 A ticket is an outcome keyed `RT#N`. The adapter is bound to one queue (ASHIGARU_FORGE_ORG_RT) and
-takes nothing from any other, nor anything when it has none. Its author is the creator's address;
+takes nothing from any other, nor anything when it has none, nor a ticket RT's own scheduler opened
+(SCHEDULER: root, RT_System). Its author is the creator's address;
 RT has no write permission the Desk could ask about, so trust is ASHIGARU_FORGE_AUTHORS_RT alone
 (Scott's and Josui's addresses): anyone else's ticket (RT takes outside mail) is held for Scott, as
 an outsider's GitHub issue is. Resolved, rejected and deleted are closed; anything else is open.
@@ -76,6 +77,15 @@ def _number(value: Any) -> int:
 
 def _optional(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+SCHEDULER = frozenset({"root", "rt_system"})
+"""RT's own accounts. A ticket one of them creates is RT's scheduler at work (Scott's recurring
+checklists), not a request for the seats: intake takes none, from the scrip or the sweep."""
+
+
+def _scheduled(author: str | None) -> bool:
+    return (author or "").split("@", 1)[0] in SCHEDULER
 
 
 def _who(value: Any) -> str | None:
@@ -147,6 +157,7 @@ class RT:
         found = self._item(payload, SCRIP)
         queue = payload.get("queue")
         mine = bool(self.queue and isinstance(queue, str) and queue.lower() == self.queue.lower())
+        mine = mine and not _scheduled(found.author)
         return Delivery(f"ticket.{event}", intake=(found,) if mine else ())
 
     def _item(self, ticket: Mapping[str, Any], names: Names) -> IntakeItem:
@@ -237,7 +248,8 @@ class RT:
             for ticket in items:
                 if isinstance(ticket, Mapping):
                     hit = self._ticket(ticket)
-                    found.append(Found(hit, "", ""))
+                    if not _scheduled(hit.author):
+                        found.append(Found(hit, "", ""))
             if len(items) < PAGE or not listed.get("next_page"):
                 return Search(found, complete=True)
         return Search(found, complete=False, reached=found[-1].item.updated_at if found else None)
