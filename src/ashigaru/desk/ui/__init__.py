@@ -167,27 +167,26 @@ Conn = Annotated[sqlite3.Connection, Depends(connection)]
 Scott = Annotated[str, Depends(front)]
 
 
-def viewer(who: Scott, request: Request, conn: Conn) -> auth.Caller | None:
-    """Scott's sign-in on this device, if it has one: the pages show the buttons only then."""
-    return session.holder(conn, request)
-
-
-Viewer = Annotated[auth.Caller | None, Depends(viewer)]
 Said = Annotated[str, Query()]
 
 
 @router.get("/ui", response_class=HTMLResponse)
-def board_page(signed: Viewer, conn: Conn, said: Said = "", on: Said = "") -> HTMLResponse:
+def board_page(who: Scott, request: Request, conn: Conn, said: Said = "", on: Said = "") -> HTMLResponse:
+    """The board, its buttons shown when this device is signed in, and what the last action did."""
+    signed = session.holder(conn, request)
     return page(conn, "board", signed, status_line=told(conn, said, on))
 
 
 @router.get("/ui/seats", response_class=HTMLResponse)
-def seats_page(signed: Viewer, conn: Conn, said: Said = "") -> HTMLResponse:
-    return page(conn, "seats", signed, status_line=told(conn, said, ""))
+def seats_page(who: Scott, request: Request, conn: Conn) -> HTMLResponse:
+    signed = session.holder(conn, request)
+    return page(conn, "seats", signed)
 
 
 @router.get("/ui/items/{item_id}", response_class=HTMLResponse)
-def item_page(signed: Viewer, conn: Conn, item_id: str, said: Said = "") -> HTMLResponse:
+def item_page(who: Scott, request: Request, conn: Conn, item_id: str, said: Said = "") -> HTMLResponse:
+    """One item, its buttons shown when this device is signed in, and what the last action did."""
+    signed = session.holder(conn, request)
     return page(conn, "item", signed, item_id, told(conn, said, item_id))
 
 
@@ -200,27 +199,20 @@ def page(
 ) -> HTMLResponse:
     """A whole page, `board`, `seats` or `item`, with the line that says what an action did; a refused
     action's line carries the status `code` the page answers with."""
-    if name == "item":
-        found = item(conn, item_id)
-        shown = found["item"]["id"]
-        context = {
-            **found,
-            "title": shown,
-            "fragment": f"/ui/fragment/item?id={shown}",
-            "here": f"/ui/items/{shown}",
-        }
-    else:
-        context = {**(board(conn) if name == "board" else seats(conn)), "title": name.title()}
-        context |= {"fragment": f"/ui/fragment/{name}", "here": "/ui" if name == "board" else "/ui/seats"}
-    context |= {"page": name, "signed": signed is not None, "status_line": status_line}
+    found = item(conn, item_id) if name == "item" else board(conn) if name == "board" else seats(conn)
+    shown = found["item"]["id"] if name == "item" else name.title()
+    fragment = f"/ui/fragment/item?id={shown}" if name == "item" else f"/ui/fragment/{name}"
+    context = {**found, "title": shown, "fragment": fragment, "page": name}
+    context |= {"signed": signed is not None, "status_line": status_line}
     return _render(f"{name}.html", context, (status_line or {}).get("code", status.HTTP_200_OK))
 
 
 @router.get("/ui/fragment/{page}", response_class=HTMLResponse)
 def fragment(
-    signed: Viewer, conn: Conn, page: str, item_id: Annotated[str, Query(alias="id")] = ""
+    who: Scott, request: Request, conn: Conn, page: str, item_id: Annotated[str, Query(alias="id")] = ""
 ) -> HTMLResponse:
     """The live part of a page alone, for the poll; `id` names the item for `item`."""
+    signed = session.holder(conn, request)
     if page not in PAGES:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     context = item(conn, item_id) if page == "item" else board(conn) if page == "board" else seats(conn)
@@ -243,29 +235,29 @@ def _render(template: str, context: dict[str, Any], code: int = status.HTTP_200_
 
 
 def told(conn: sqlite3.Connection, said: str, item_id: str) -> dict[str, Any] | None:
-    """The status line after an action (actions.SAID), from what the item is now: `said` names the
-    action, `on` its item. None for nothing said, or a word no action says."""
-    if said in ("signed-in", "signed-out"):
-        return {"text": "Signed in on this device." if said == "signed-in" else "Signed out.", "tone": "ok"}
+    """The status line after an action (SAID), from what the item is now: `said` names the action,
+    `on` its item. None for nothing said, or a word no action says."""
     row = store.get_item(conn, item_id) if item_id else None
-    if row is None or said not in SAID:
+    if said == "approved" and row is not None and row["state"] == State.TRIAGE:
+        said = "approved-triage"
+    if said not in SAID or (row is None and "{" in SAID[said]):
         return None
-    lane = LANES.get(row["lane"], row["lane"] or "")
-    seat = _seat_label(row["seat"]) if row.get("seat") else "a seat"
-    text = SAID[said].format(lane=lane, seat=seat, id=row["id"])
-    if said == "approved" and row["state"] == State.TRIAGE:
-        text = f"Approved for {lane}. Prime sizes it at triage."
-    return {"text": text, "tone": "ok"}
+    lane = LANES.get(row["lane"], row["lane"] or "") if row else ""
+    seat = _seat_label(row["seat"]) if row and row.get("seat") else "a seat"
+    return {"text": SAID[said].format(lane=lane, seat=seat, id=row["id"] if row else ""), "tone": "ok"}
 
 
 SAID = {
     "approved": "Approved. It goes to the next free {lane} seat.",
+    "approved-triage": "Approved for {lane}. Prime sizes it at triage.",
     "returned": "Sent back to triage. Prime reads your note on its next round.",
     "requeued": "Requeued. It goes to the next free {lane} seat.",
     "reassigned": "Reassigned to {seat}.",
     "wontdo": "Closed as won't do.",
     "asked": "Asked. Prime picks it up on its next round.",
     "release": "Asked. Prime picks up the release on its next round, from {id}.",
+    "signed-in": "Signed in on this device.",
+    "signed-out": "Signed out.",
 }
 """What the status line says after each action, by the word the action redirects with."""
 
@@ -402,39 +394,35 @@ def _meter(row: Mapping[str, Any]) -> dict[str, Any] | None:
 def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
     """A NEEDS YOU row, with the actions that answer it: for an untagged version, a note to the item
     whose release lease named it, when one did."""
-    why = need["why"]
-    work = need.get("work")
+    why, work = need["why"], need.get("work")
     if why == "untagged":
         work = releases.leased_by(conn, need.get("repo") or "", need.get("version") or "")
     row = store.get_item(conn, work) if work else None
-    shown = row if row is not None and work == need.get("work") else need
-    hidden = need.get("seat") in owned or why == "waiting" or private(shown, owned)
-    ident = need.get("work") or (_seat_label(need["seat"]) if need.get("seat") else "")
-    source = None
-    if hidden:
-        text = f"{_seat_label(need['seat'])}: {PRIVATE.lower()}" if need.get("seat") else PRIVATE_ITEM
-    elif row is not None and held(row):
-        text, source = _clip(_title(row), TEXT_WIDTH), _source(row)
-    else:
-        text = _clip(" ".join(part for part in (need.get("task"), need.get("text")) if part), TEXT_WIDTH)
-    asked = offered(conn, row, owned, need) if row is not None else []
     order = ROW_ACTS.get(why, ())
+    asked = [a for a in offered(conn, row, owned, need) if a["verb"] in order] if row is not None else []
     return {
+        **_need_text(need, row if work == need.get("work") else None, owned),
         "title": NEEDS_TITLE.get(why, why),
-        "ident": ident,
-        "text": text or None,
-        "source": source,
+        "ident": need.get("work") or (_seat_label(need["seat"]) if need.get("seat") else ""),
         "tone": "bad" if why in BAD else "ai" if why in AI else "",
         "href": f"/ui/items/{need['work']}" if need.get("work") else None,
         "target": {"id": row["id"], "version": row["version"]} if row is not None else None,
-        "actions": sorted((a for a in asked if a["verb"] in order), key=lambda a: order.index(a["verb"])),
+        "actions": sorted(asked, key=lambda a: order.index(a["verb"])),
     }
 
 
-def _source(row: Mapping[str, Any]) -> dict[str, str] | None:
-    ref = row.get("ref") or ""
-    shown = row.get("subject_key") or ref
-    return {"text": shown, "href": ref} if ref.startswith("https://") and shown else None
+def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: set[str]) -> dict[str, Any]:
+    """What a NEEDS YOU row says: nothing of Scott's own sessions, a held subject's title and source,
+    else the task and why it waits."""
+    if need.get("seat") in owned or need["why"] == "waiting" or private(row or need, owned):
+        seat = need.get("seat")
+        return {"text": f"{_seat_label(seat)}: {PRIVATE.lower()}" if seat else PRIVATE_ITEM, "source": None}
+    if row is not None and held(row):
+        ref = row.get("ref") or ""
+        source = {"text": row.get("subject_key") or ref, "href": ref} if ref.startswith("https://") else None
+        return {"text": _clip(_title(row), TEXT_WIDTH), "source": source}
+    told = _clip(" ".join(part for part in (need.get("task"), need.get("text")) if part), TEXT_WIDTH)
+    return {"text": told or None, "source": None}
 
 
 def offered(
@@ -447,46 +435,53 @@ def offered(
     `verb`, its button `label` and `tone`, a `blurb` for the Item page, what it asks for (`input`: a
     lane, a note or a seat), and the inline `confirm` it takes when it closes the item or takes it
     from a seat."""
-    state, extra, seat = row["state"], row.get("extra") or {}, row.get("seat")
+    state, extra = row["state"], row.get("extra") or {}
     named = _private_title(row, owned) if private(row, owned) else _clip(_title(row), TITLE_WIDTH)
     lane = LANES.get(row.get("lane") or "", row.get("lane") or "its lane")
-    holder = _seat_label(seat) if seat else None
-    found: list[dict[str, Any]] = []
+    holder = _seat_label(row["seat"]) if row.get("seat") else None
     awaiting = extra.get("triage", {}).get("awaiting") if state == State.TRIAGE else None
-    if awaiting or held(row):
-        found.append(_act("approve", "Approve", "Queue it in the lane you pick.", "primary", "lane"))
-        found[-1]["options"] = [
-            {"value": value, "label": label, "selected": value == (row.get("lane") or Lane.EXEDORE_MAX)}
-            for value, label in LANES.items()
-        ]
-    if awaiting == "approval":
-        found.append(
-            _act("return", "Send back to triage", "Prime sizes it again, with your note.", "", "note")
-        )
     auto = row.get("mode") == Mode.AUTO
-    if auto and state in REQUEUES:
-        blurb = f"Frees {holder} and gives it to the next free {lane} seat." if holder else ""
-        found.append(_act("requeue", "Requeue", blurb or f"Gives it to the next free {lane} seat."))
-        if holder:
-            found[-1]["confirm"] = f"Requeue “{named}”? {holder} loses its work on it."
-    if auto and state in REASSIGNS and (free := _free_seats(conn, row.get("lane"))):
-        found.append(_act("reassign", "Reassign", f"Pick a free {lane} seat yourself.", "", "seat"))
-        found[-1]["options"] = [
-            {"value": name, "label": _seat_label(name), "selected": False} for name in free
-        ]
-        if holder:
-            found[-1]["confirm"] = f"{holder} loses “{named}” and its work on it."
-    if need is not None and need["why"] == "untagged":
-        found.append(_act("release", "Ask Prime to release", "Prime cuts or tags it on its next round."))
-        found[-1] |= {"repo": need.get("repo"), "version": need.get("version")}
-    found.append(_act("ask", "Ask Prime", "Prime picks it up on its next round.", "", "note"))
-    if state not in CLOSED and row.get("wrap") != Wrap.CLEARED:
-        found.append(_act("wontdo", "Won't do", "Closes it without shipping.", "danger"))
-        found[-1]["confirm"] = f"Close “{named}” as won't do?"
-    return found
+    free = _free_seats(conn, row.get("lane")) if auto and state in REASSIGNS else []
+    untagged = need if need is not None and need["why"] == "untagged" else None
+    chosen = row.get("lane") or Lane.EXEDORE_MAX
+    lanes = [{"value": value, "label": label, "selected": value == chosen} for value, label in LANES.items()]
+    seats = [{"value": name, "label": _seat_label(name), "selected": False} for name in free]
+    moves = f"Frees {holder} and gives it to" if holder else "Gives it to"
+    offers = (
+        (
+            bool(awaiting or held(row)),
+            ("approve", "Approve", "Queue it in the lane you pick.", "primary", "lane"),
+        ),
+        (
+            awaiting == "approval",
+            ("return", "Send back to triage", "Prime sizes it again, with your note.", "", "note"),
+        ),
+        (auto and state in REQUEUES, ("requeue", "Requeue", f"{moves} the next free {lane} seat.", "", None)),
+        (bool(free), ("reassign", "Reassign", f"Pick a free {lane} seat yourself.", "", "seat")),
+        (
+            untagged is not None,
+            ("release", "Ask Prime to release", "Prime cuts or tags it on its next round.", "", None),
+        ),
+        (True, ("ask", "Ask Prime", "Prime picks it up on its next round.", "", "note")),
+        (
+            state not in CLOSED and row.get("wrap") != Wrap.CLEARED,
+            ("wontdo", "Won't do", "Closes it without shipping.", "danger", None),
+        ),
+    )
+    more: dict[str, dict[str, Any]] = {
+        "approve": {"options": lanes},
+        "requeue": {"confirm": f"Requeue “{named}”? {holder} loses its work on it." if holder else None},
+        "reassign": {
+            "options": seats,
+            "confirm": f"{holder} loses “{named}” and its work on it." if holder else None,
+        },
+        "release": {"repo": (untagged or {}).get("repo"), "version": (untagged or {}).get("version")},
+        "wontdo": {"confirm": f"Close “{named}” as won't do?"},
+    }
+    return [_act(*shown) | more.get(shown[0], {}) for applies, shown in offers if applies]
 
 
-def _act(verb: str, label: str, blurb: str, tone: str = "", needs: str | None = None) -> dict[str, Any]:
+def _act(verb: str, label: str, blurb: str, tone: str, needs: str | None) -> dict[str, Any]:
     return {"verb": verb, "label": label, "blurb": blurb, "tone": tone, "input": needs, "confirm": None}
 
 

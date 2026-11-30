@@ -143,15 +143,14 @@ def _return(
     checked: api.Guard,
 ) -> str:
     """Back to triage with Scott's note: no longer waiting for him, so Prime sizes it again."""
-    note, extra = _note(fields), row["extra"]
-    asked = extra.get("triage", {})
+    asked = row["extra"].get("triage", {})
     if row["state"] != State.TRIAGE or asked.get("awaiting") != "approval":
         raise api.ProblemError(
             status.HTTP_409_CONFLICT, f"{row['id']} is not waiting for your approval", None
         )
-    kept = {key: value for key, value in asked.items() if key != "awaiting"}
-    sent = {"returned_by": who.name, "returned_at": store.now()}
-    patch = {"note": note, "extra": {**extra, "triage": {**kept, **sent}}}
+    triage = {key: value for key, value in asked.items() if key != "awaiting"}
+    triage |= {"returned_by": who.name, "returned_at": store.now()}
+    patch = {"note": _note(fields), "extra": {**row["extra"], "triage": triage}}
     api._patch_item(conn, row["id"], patch, who, checked)
     return "returned"
 
