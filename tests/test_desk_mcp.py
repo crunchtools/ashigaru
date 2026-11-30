@@ -25,8 +25,8 @@ import uvicorn
 from conftest import Keys, RequiredChecks, prove, up_seat
 from fastapi.testclient import TestClient
 
+from ashigaru.desk import catalogue, store
 from ashigaru.desk import mcp as mcp_package
-from ashigaru.desk import store
 from ashigaru.desk.api import create_app
 from ashigaru.desk.mcp import codes
 from ashigaru.desk.model import Verdict
@@ -249,6 +249,31 @@ def test_desk_split_and_desk_release_are_the_routes(
     end = {"repo": "crunchtools/x", "end": True}
     assert mcp_status(call(client, urls[JOSUI], "desk_release", end)) == OK
     assert mcp_status(call(client, urls[JOSUI], "desk_release", end)) == NOT_FOUND
+
+
+def test_desk_triage_catalogue_and_pushes_are_the_routes(
+    client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
+) -> None:
+    for item in ("a1", "a2"):
+        store.insert_item(conn, {"id": item, "task": "t", "repo": "crunchtools/x", "state": "triage"}, JOSUI)
+    waiting = call(client, urls[JOSUI], "desk_triage")["structuredContent"]["result"]
+    assert [row["id"] for row in waiting] == ["a1", "a2"]
+    verdict = {"size": 3, "task": "Fix the thing", "lane": "exedore-max"}
+    assert (
+        mcp_status(call(client, urls[SEAT], "desk_triage", {"item_id": "a1", "fields": verdict})) == FORBIDDEN
+    )
+    assert mcp_status(call(client, urls[JOSUI], "desk_triage", {"item_id": "a1"})) == UNPROCESSABLE_ENTITY
+    queued = call(client, urls[JOSUI], "desk_triage", {"item_id": "a1", "fields": verdict})[
+        "structuredContent"
+    ]["result"]
+    assert (queued["state"], queued["size"], queued["task"]) == ("queued", 3, "Fix the thing")
+    too_big = call(client, urls[JOSUI], "desk_triage", {"item_id": "a2", "fields": {**verdict, "size": 13}})
+    assert mcp_status(too_big) == CONFLICT
+    read = call(client, urls[SEAT], "desk_catalogue")["structuredContent"]
+    assert [ref["id"] for ref in read["references"]] == [ref.id for ref in catalogue.references()]
+    assert read["envelopes"]
+    assert call(client, urls[SEAT], "desk_pushes", {"item_id": "a1"})["structuredContent"]["result"] == []
+    assert mcp_status(call(client, urls[SEAT], "desk_pushes", {"item_id": "a9"})) == NOT_FOUND
 
 
 def test_desk_mark_reads_for_all_and_sets_for_an_admin(
