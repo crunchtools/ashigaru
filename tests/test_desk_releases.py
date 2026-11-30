@@ -68,20 +68,21 @@ def board(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def test_a_version_is_tagged_by_v_or_bare_and_unreleased_is_no_version() -> None:
-    tags = {"v1.2.0", "1.0.0"}
-    assert releases.untagged(CHANGELOG, tags) == ["1.1.0", "1.0.0-rc.1"]
+    assert releases.untagged(CHANGELOG, {"v1.1.0", "1.0.0"}) == ["1.2.0"]
+    assert releases.untagged(CHANGELOG, {"1.0.0"}) == ["1.2.0", "1.1.0", "1.0.0-rc.1"]
+    assert releases.untagged(CHANGELOG, {"v1.2.0", "1.0.0"}) == [], "a gap below a tagged release is history"
     assert releases.untagged(None, set()) == []
     assert releases.untagged("## [1.0.0]\n## [1.0.0]\n", set()) == ["1.0.0"]
 
 
 def test_an_untagged_version_needs_you_only_after_the_grace(conn: sqlite3.Connection, db: Path) -> None:
     seen(conn)
-    forge = ReleasingForge(shelves={REPO: Releases(CHANGELOG, frozenset({"v1.2.0", "v1.1.0", "v1.0.0"}))})
+    forge = ReleasingForge(shelves={REPO: Releases(CHANGELOG, frozenset({"v1.1.0", "v1.0.0"}))})
     sweeping(db, forge)
     assert forge.read == [REPO]
     assert board(conn) == [], "the release job may be about to tag it"
     (row,) = untagged_rows(conn)
-    assert row["text"].startswith(f"{REPO}: CHANGELOG heads 1.0.0-rc.1 but no tag v1.0.0-rc.1")
+    assert row["text"].startswith(f"{REPO}: CHANGELOG heads 1.2.0 but no tag v1.2.0")
     assert (row["work"], row["mode"], row["state"]) == (None, None, None)
 
 
