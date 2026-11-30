@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-11-30
+
 ### Added
 
 - The Desk's web UI, phase 1 (a2094, #300): read-only Board (`GET /ui`), Item (`/ui/items/{id}`)
