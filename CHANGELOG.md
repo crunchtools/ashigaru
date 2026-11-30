@@ -29,6 +29,8 @@ All notable changes to this project are documented here. The format follows
   station, and leaves its reminders (a seat's question, a quiet hold) off Needs you: he works those as he
   has time. The stage after Working reads "Finished", not "Review". A Red Hat item Prime runs reads
   "Red Hat work".
+- RT intake skips a ticket RT's own scheduler opened (creator root or RT_System), from the scrip and the
+  sweep: Scott's recurring Weekly Checklist was held on the board as an outsider's ticket.
 
 ## [7.1.0] - 2026-11-30
 
