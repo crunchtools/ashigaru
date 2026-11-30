@@ -178,9 +178,10 @@ def board_page(who: Scott, request: Request, conn: Conn, said: Said = "", on: Sa
 
 
 @router.get("/ui/seats", response_class=HTMLResponse)
-def seats_page(who: Scott, request: Request, conn: Conn) -> HTMLResponse:
+def seats_page(who: Scott, request: Request, conn: Conn, said: Said = "") -> HTMLResponse:
+    """Every seat by host, and what the last action did (sign-in and sign-out land here too)."""
     signed = session.holder(conn, request)
-    return page(conn, "seats", signed)
+    return page(conn, "seats", signed, status_line=told(conn, said, ""))
 
 
 @router.get("/ui/items/{item_id}", response_class=HTMLResponse)
@@ -237,7 +238,8 @@ def _render(template: str, context: dict[str, Any], code: int = status.HTTP_200_
 def told(conn: sqlite3.Connection, said: str, item_id: str) -> dict[str, Any] | None:
     """The status line after an action (SAID), from what the item is now: `said` names the action,
     `on` its item. None for nothing said, or a word no action says."""
-    row = store.get_item(conn, item_id) if item_id else None
+    needs_item = said == "approved" or "{" in SAID.get(said, "")
+    row = store.get_item(conn, item_id) if item_id and needs_item else None
     if said == "approved" and row is not None and row["state"] == State.TRIAGE:
         said = "approved-triage"
     if said not in SAID or (row is None and "{" in SAID[said]):
