@@ -11,7 +11,7 @@
 # environment, not hostname(1): one file serves both hosts, so the host cannot
 # be in it, and an argument in a unit file the host owner installs is
 # something a seat cannot steer. seats.tsv is read root-owned from
-# /usr/local/libexec like the loader (else ~/.local/libexec).
+# /var/lib/ashigaru/libexec like the loader (else ~/.local/libexec).
 # Dolza also has Prime (josui), whose PID namespace and netns must differ
 # from every seat's; breetai has no Prime, and that check is just not made.
 # Any other host (one the Ashigaru Worker built) names its seat network and
@@ -53,7 +53,7 @@ case $HOST in
         ;;
     *) out UNKNOWN "usage: check_seat_fence <host>" 3 ;;
 esac
-LOADER=/usr/local/libexec/seat-fence-load TSV=/usr/local/libexec/seats.tsv
+LOADER=/var/lib/ashigaru/libexec/seat-fence-load TSV=/var/lib/ashigaru/libexec/seats.tsv
 [[ -x $LOADER ]] || LOADER=$HOME/.local/libexec/seat-fence-load
 [[ -r $TSV ]] || TSV=$HOME/.local/libexec/seats.tsv
 # The SEAT_FENCE_* overrides exist for the selftests only, and count only
@@ -155,7 +155,7 @@ hk=$(bash "$LOADER" "$class0" --hooks 2>&1) || problems+=("seat fence hooks not 
 # (seat-audit-check.timer) read from its flag: --no-auditctl. Root-owned copy only: a
 # Vertex seat is smccarty and could replace a user-path one. The selftests skip it
 # unless they name a checker (SEAT_FENCE_AUDIT, selftest only).
-AUDIT=/usr/local/libexec/check_seat_audit
+AUDIT=/var/lib/ashigaru/libexec/check_seat_audit
 if [[ ${SEAT_FENCE_SELFTEST:-} == 1 ]]; then AUDIT=${SEAT_FENCE_AUDIT:-}; fi
 if [[ -n $AUDIT ]]; then
     if [[ -x $AUDIT ]]; then

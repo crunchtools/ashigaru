@@ -1,0 +1,46 @@
+---
+# /var/lib/ashigaru/libexec: where every root-owned Ashigaru tool lives (a2068).
+# Not /usr/local/libexec: on an image-mode host that is read-only image
+# content, so a copy only lands under `bootc usr-overlay`, and the overlay is
+# gone at the next boot. Gloval lost all eight tools that way on 2026-11-29.
+# /var persists across reboots and upgrades. Its default label, var_lib_t, is
+# not executable by systemd or the OCI runtime, so a local fcontext rule makes
+# the directory bin_t; the rule lives in the policy store and outlives a
+# relabel. The openbao and gateway roles include this too, for their helpers.
+
+- name: The tools' directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [/var/lib/ashigaru, /var/lib/ashigaru/libexec]
+
+- name: Is SELinux on
+  ansible.builtin.command: selinuxenabled
+  register: ashigaru_selinux
+  changed_when: false
+  failed_when: false
+
+- name: The tools are bin_t, by a rule that outlives a relabel
+  ansible.builtin.shell: |
+    set -euo pipefail
+    rule='/var/lib/ashigaru/libexec(/.*)?'
+    if semanage fcontext -l -C | awk -v r="$rule" '$1 == r' | grep -q ':bin_t:'; then
+        exit 0
+    fi
+    semanage fcontext -a -t bin_t "$rule" 2>/dev/null || semanage fcontext -m -t bin_t "$rule"
+    echo added
+  args:
+    executable: /usr/bin/bash
+  register: ashigaru_fcontext
+  changed_when: "'added' in ashigaru_fcontext.stdout"
+  when: ashigaru_selinux.rc == 0
+
+- name: And labelled so now
+  ansible.builtin.command:
+    argv: [restorecon, -R, -v, /var/lib/ashigaru/libexec]
+  register: ashigaru_restorecon
+  changed_when: ashigaru_restorecon.stdout | length > 0
+  when: ashigaru_selinux.rc == 0

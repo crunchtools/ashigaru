@@ -75,6 +75,11 @@ Each host's registry (`/etc/ashigaru/seats/<name>.json`) is the record of its
 seats; `seats.tsv`, which the fence check reads, is generated from it. A new
 seat kind is a new `seat_kinds` entry; a new host is a new `host_vars` file.
 
+The root-owned tools go to `/var/lib/ashigaru/libexec`, labelled `bin_t` by a
+local fcontext rule, never `/usr/local/libexec`: on an image-mode host that is
+read-only image content, and a copy made under `bootc usr-overlay` is gone at
+the next boot.
+
 The tools are tested in `tests/test_worker_tools.py`. The whole Worker is
 tested on a throwaway VM (`tests/vm/`): on a libvirt host, as root,
 `make-vm.sh <name> <pubkeys>` prints its address; then, with

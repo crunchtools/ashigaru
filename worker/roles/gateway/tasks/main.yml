@@ -17,10 +17,15 @@
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts.getent_passwd[seat_user][1] }}/bus"
     gateway_unit_file: "/home/{{ seat_user }}/.config/containers/systemd/{{ seat_gateway_unit | regex_replace('\\.service$', '') }}.container"
 
+- name: The tools' directory, persistent and bin_t
+  ansible.builtin.include_role:
+    name: seat_host
+    tasks_from: libexec
+
 - name: The vault helper the tokens are stored with (host.yml installs it too)
   ansible.builtin.copy:
     src: "{{ role_path }}/../seat_host/files/ashigaru-kv"
-    dest: /usr/local/libexec/ashigaru-kv
+    dest: /var/lib/ashigaru/libexec/ashigaru-kv
     owner: root
     group: root
     mode: "0755"
@@ -68,13 +73,13 @@
 - name: Each kind's token, minted here; its digest to the gateway, itself to OpenBao
   ansible.builtin.shell: |
     set -euo pipefail
-    if [[ -s $TOKENS/$PROFILE ]] && /usr/local/libexec/ashigaru-kv has "$KIND" "$KIND.env"; then
+    if [[ -s $TOKENS/$PROFILE ]] && /var/lib/ashigaru/libexec/ashigaru-kv has "$KIND" "$KIND.env"; then
         echo unchanged; exit 0
     fi
     umask 077
     tok=trt_$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
     printf 'TRENTINA_MCP_URL=%s\nTRENTINA_MCP_TOKEN=%s\n' "$URL" "$tok" \
-      | /usr/local/libexec/ashigaru-kv put "$KIND" "$KIND.env"
+      | /var/lib/ashigaru/libexec/ashigaru-kv put "$KIND" "$KIND.env"
     printf 'sha256:%s\n' "$(printf %s "$tok" | sha256sum | cut -d' ' -f1)" > "$TOKENS/$PROFILE"
     echo changed
   args:
