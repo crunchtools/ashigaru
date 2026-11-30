@@ -1,0 +1,31 @@
+<div class="panel item">
+  <div class="row"><span class="id">{{ item.id }}{% if item.repo %} · {{ item.repo }}{% endif %}</span>{% for p in item.pills %}<span class="pill {{ p.tone }}">{{ p.text }}</span>{% endfor %}</div>
+  <h2>{{ item.title }}</h2>
+  {% if item.private %}<p class="note">This is your own work: its text stays off this page.</p>{% endif %}
+  <div class="steps" aria-label="Phase">
+    {% for s in item.steps %}<div class="step{% if s.status %} {{ s.status }}{% endif %}"><b></b>{{ s.label }}</div>{% endfor %}
+  </div>
+  {% if item.meter %}
+  <div class="big-meter">
+    <div class="meta"><span class="label">Seat time</span><span class="mono">{{ item.meter.caption }}</span></div>
+    <div class="meter {{ item.meter.tone }}"><i style="width:{{ item.meter.width }}%"></i></div>
+    {% if item.meter.detail %}<div class="meta"><span>{{ item.meter.detail }}</span></div>{% endif %}
+  </div>
+  {% endif %}
+  {% if item.facts %}
+  <dl class="facts">
+    {% for term, value, href in item.facts %}<dt>{{ term }}</dt><dd>{% if href %}<a href="{{ href }}">{{ value }}</a>{% else %}{{ value }}{% endif %}</dd>
+    {% endfor %}
+  </dl>
+  {% endif %}
+  <div><span class="label">History</span>
+    {% if item.history %}
+    <ol class="timeline">
+      {% for h in item.history %}<li><time>{{ h.at }}</time>{{ h.text }}</li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="empty">No history.</p>
+    {% endif %}
+  </div>
+</div>

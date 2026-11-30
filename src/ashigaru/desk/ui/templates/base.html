@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ title }} · Ashigaru Desk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/ui/static/desk.css">
+<script src="/ui/static/desk.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><span class="kanji">足軽</span><h1>Desk</h1></div>
+    <span class="fresh"><span class="dot"></span><span id="fresh" data-updated="{{ updated }}">Live</span></span>
+    <nav class="tabs" aria-label="Screens">
+      <a href="/ui"{% if page == "board" %} aria-current="page"{% endif %}>Board</a>
+      {% if page == "item" %}<a aria-current="page">Item</a>{% endif %}
+      <a href="/ui/seats"{% if page == "seats" %} aria-current="page"{% endif %}>Seats</a>
+    </nav>
+  </header>
+{% block body %}{% endblock %}
+</div>
+</body>
+</html>

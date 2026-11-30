@@ -59,6 +59,12 @@ each ticket to `/webhook/rt`, and the hourly sweep reads the queue back. To inst
 
 A delivery that fails is a warning in RT's log and never holds up the ticket.
 
+## Web UI
+
+The Desk serves a read-only board for Scott at `/ui`, through a WireGuard-only vhost that sets
+`X-Ashigaru-Front` to the secret in `ASHIGARU_UI_FRONT_SECRET`. Without the setting, or without the
+header, `/ui` answers 404. [docs/desk-api.md](docs/desk-api.md#web-ui) has the routes and the check.
+
 ## Development
 
 A developer machine needs `git`, `podman`, `pre-commit` and `gh`.

@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The Desk's web UI, phase 1 (a2094, #300): read-only Board (`GET /ui`), Item (`/ui/items/{id}`)
+  and Seats (`/ui/seats`) pages for Scott's browser and phone, with `/ui/fragment/{page}` polled
+  every 15 s. Jinja2 templates and one CSS file; the board is NEEDS YOU and six stations with burn
+  meters, the item page its phase, facts and history, the seats page every seat by host. Only a
+  request carrying `X-Ashigaru-Front` equal to the new `ASHIGARU_UI_FRONT_SECRET`, which the
+  WireGuard-only vhost sets, sees `/ui`; anything else is 404. A seat Scott holds, and manual or
+  Vertex-lane work, shows as "Your session", never its text. The `desk` extra takes `jinja2`.
+
 ### Changed
 
 - RT write-back is immediate: when the Desk closes an item `done`, its ticket is resolved right after

@@ -971,6 +971,12 @@ def events(conn: sqlite3.Connection, item_id: str, after: int = 0, limit: int = 
     return [{**dict(row), "patch": json.loads(row["patch"])} for row in rows]
 
 
+def latest_events(conn: sqlite3.Connection, item_id: str, limit: int) -> list[dict[str, Any]]:
+    """The item's newest `limit` events, newest first."""
+    rows = conn.execute("SELECT * FROM events WHERE item_id = ? ORDER BY seq DESC LIMIT ?", (item_id, limit))
+    return [{**dict(row), "patch": json.loads(row["patch"])} for row in rows]
+
+
 def steered_by_other(conn: sqlite3.Connection, item_id: str, actor: str) -> bool:
     """Whether anyone but `actor` ever set the item's lane or mode, null included."""
     row = conn.execute(STEERED_BY_OTHER, (item_id, actor)).fetchone()

@@ -103,6 +103,7 @@ dependencies = [
 desk = [
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "jinja2" },
     { name = "pyjwt" },
     { name = "uvicorn" },
 ]
@@ -126,6 +127,7 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'desk'", specifier = ">=0.115" },
     { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2" },
     { name = "httpx", specifier = ">=0.28" },
+    { name = "jinja2", marker = "extra == 'desk'", specifier = ">=3.1" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pyjwt", marker = "extra == 'desk'", specifier = ">=2.8" },
     { name = "uvicorn", marker = "extra == 'desk'", specifier = ">=0.32" },
