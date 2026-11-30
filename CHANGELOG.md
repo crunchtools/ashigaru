@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-11-30
+
 ### Added
 
 - tests/rt-scrip.t runs the RT scrip and its condition under perl against stand-ins for RT's objects (events, fields,
