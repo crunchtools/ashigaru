@@ -1336,6 +1336,18 @@ def test_a_second_pr_naming_an_item_with_a_pr_is_linked_and_keeps_its_pr(
     assert set(store.subjects_of(conn, work)) == {"crunchtools/ashigaru#7", PR_KEY}
 
 
+def test_each_new_link_is_an_event_naming_the_subject_once(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, seat=None, pr="crunchtools/ashigaru#7")
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"), "d-1")
+    deliver(trusting, "pull_request", seat_pr("edited", body=f"Ashigaru-Item: {work}\n"), "d-2")
+    linked = [event for event in store.events(conn, work) if "linked" in event["patch"]]
+    assert [(event["patch"], event["actor"], event["source"]) for event in linked] == [
+        ({"linked": PR_KEY}, "intake", "webhook")
+    ]
+
+
 def waiting(conn: sqlite3.Connection, **fields: Any) -> str:
     """An open item no seat holds, so a writer's PR naming nothing is queued as its own item."""
     return seated(conn, seat=None, state="queued", mode="auto", **fields)
@@ -1351,6 +1363,9 @@ def test_an_edit_that_adds_an_id_folds_the_untouched_intake_item(
     folded = store.get_item(conn, duplicate) or {}
     assert (folded["state"], folded["note"]) == ("abandoned", f"folded into {work}: {PR_KEY} names it")
     assert (store.get_item(conn, work) or {})["pr"] == PR_KEY and intake.by_pr(conn, PR_KEY) == work
+    history = [event["patch"] for event in store.events(conn, duplicate)]
+    assert [patch.get("state") for patch in history] == ["triage", "abandoned"], "no write before the fold"
+    assert (history[-1]["state"], history[-1]["extra"]["title"]) == ("abandoned", f"fix: the thing ({work})")
     deliver(trusting, "pull_request", seat_pr("edited", title="fix: renamed"), "d-3")
     assert intake.by_pr(conn, PR_KEY) == work, "a link is never taken back by a later edit"
 

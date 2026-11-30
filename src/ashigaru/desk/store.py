@@ -645,9 +645,18 @@ def _record(conn: sqlite3.Connection, item_id: str, actor: str, source: str, pat
     )
 
 
-def link_subject(conn: sqlite3.Connection, key: str, item_id: str, actor: str, move: bool = True) -> None:
-    """The subject belongs to the item (LINK); the caller holds the transaction."""
-    conn.execute(LINK, {"key": key, "item": item_id, "at": now(), "by": actor, "move": move})
+def link_subject(conn: sqlite3.Connection, key: str, item_id: str, actor: str, move: bool = True) -> bool:
+    """The subject belongs to the item (LINK); the caller holds the transaction. True when the link is
+    new to the item."""
+    return (
+        conn.execute(LINK, {"key": key, "item": item_id, "at": now(), "by": actor, "move": move}).rowcount > 0
+    )
+
+
+def record_link(conn: sqlite3.Connection, item_id: str, key: str, actor: str, source: str) -> None:
+    """A new link in the item's history, the event `{"linked": key}`: what a write's own event, naming
+    its subject_key or `pr`, says for the links it makes."""
+    _record(conn, item_id, actor, source, {"linked": key})
 
 
 def linked_item(conn: sqlite3.Connection, key: str) -> str | None:

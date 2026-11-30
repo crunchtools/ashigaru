@@ -291,7 +291,9 @@ subject acts as a `pr` does). A seatless item nobody has started (`auto`, or
 never closed, only given `landed_at` on merge. An item settling closed (by its events, not by
 `verified_by`, which an admin can write) is queued again when its own subject
 reopens and nothing else it names is closed or merged. A `pr` link acts only on
-merge. `GET /work` and `GET /status` run the same pass as a fallback, as they do
+merge. A re-cut moves it: an open item whose `pr` closed unmerged while another
+PR it owns is open takes the newest such as its `pr` (actor `desk`), whether the
+closing or the replacement arrives first. `GET /work` and `GET /status` run the same pass as a fallback, as they do
 proposed expiry; the pass matches only items it will change, so a read with
 nothing due takes no write lock.
 
@@ -332,11 +334,14 @@ own repo or another the author may also write to (the forge is asked; a trusted
 author may name any), whether or not that item has a PR already, by the trailer line, else a
 head branch `aN-` or `aN/` after one type prefix (`fix/aN-...`) or none, else
 `(aN)` in the title or body: the link goes in `item_subjects`, a PR becomes the
-item's `pr` when it has none, and no item is inserted. Linking runs on every
+item's `pr` when it has none, and no item is inserted. A new link is an event in
+the item's history: `{"pr": ...}` when it became the `pr`, else
+`{"linked": "<subject>"}`. Linking runs on every
 delivery, edits included: a subject with an item of its own that intake made and
 nobody has touched (still `triage` or `queued`, seatless, written only by intake
 and settling), edited to name another open item, is linked there and its own
-item folded in (`abandoned`, its note naming the item); a touched one is Josui's
+item folded in (`abandoned`, its note naming the item, one event with the
+delivery's refresh); a touched one is Josui's
 to fold. A subject already linked stays where it is. A subject an item owns never
 queues one again, and a stranger's never links. A writer's PR (not a bot's)
 that names nothing while a seat holds an open pr-less item in its repo is not

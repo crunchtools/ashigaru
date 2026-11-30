@@ -17,7 +17,9 @@ One settling closed (by the event history, not by `verified_by`, which others
 may write) is queued again when its own subject reopens and nothing else it
 names is closed or merged. A manual item Scott has started is his and is only
 ever marked landed. A PR named in `pr` only lands or closes an item on merge; a
-PR closed unmerged says nothing about the story it carried.
+PR closed unmerged says nothing about the story it carried, except that it is re-cut: while another
+PR the open item owns is open, the newest of them becomes its `pr`, whichever of the closing and the
+replacement arrives first.
 """
 
 import json
@@ -84,6 +86,25 @@ Scott's open item whose subject or PR merged and is not yet marked landed; a PAR
 subject or PR merged, or whose own subject closed; and one settling closed whose own subject is open
 again while nothing else it names is closed or merged. An item with two subjects due comes once per
 subject, its merged one first, and settles by that one."""
+RECUT = f"""
+    SELECT id, replacement FROM (
+        SELECT i.id, (
+            SELECT l.subject_key FROM item_subjects l JOIN subjects o ON o.subject_key = l.subject_key
+            WHERE l.item_id = i.id AND l.subject_key != i.pr AND o.kind = 'story' AND o.state = 'open'
+            ORDER BY l.linked_at DESC, l.rowid DESC LIMIT 1
+        ) AS replacement
+        FROM items i JOIN subjects p ON p.subject_key = i.pr
+        WHERE {OPEN} AND p.state = 'closed' AND (
+            :key IS NULL OR i.pr = :key
+            OR i.id = (SELECT l.item_id FROM item_subjects l WHERE l.subject_key = :key)
+        )
+    )
+    WHERE replacement IS NOT NULL
+    ORDER BY id
+"""
+"""The open items whose `pr` closed unmerged while another PR they own is open, with the newest such PR
+linked: a re-cut, whose replacement becomes the `pr`. For one subject, the items whose `pr` it is or
+that own it: its closing, or the replacement's arrival, in either order."""
 
 
 def get(conn: sqlite3.Connection, key: str) -> dict[str, Any] | None:
@@ -144,9 +165,19 @@ def transition(due: dict[str, Any]) -> dict[str, Any]:
     return {"state": state, "result": due["result"] or why, "verified_by": ACTOR}
 
 
+def recut(conn: sqlite3.Connection, key: str | None = None) -> list[str]:
+    """Move each re-cut item's `pr` to its replacement (RECUT), for one subject or all; the caller holds
+    the transaction. Returns the ids that moved."""
+    rows = conn.execute(RECUT, {"key": key}).fetchall()
+    for row in rows:
+        store.update_item(conn, row["id"], {"pr": row["replacement"]}, ACTOR, SOURCE)
+    return [row["id"] for row in rows]
+
+
 def settle(conn: sqlite3.Connection, key: str | None = None) -> list[str]:
-    """Apply each due transition, for one subject or all, once per item; the caller holds the
-    transaction. Returns the ids that changed."""
+    """Move each re-cut item's `pr` (`recut`), then apply each due transition, for one subject or all,
+    once per item; the caller holds the transaction. Returns the ids the transitions changed."""
+    recut(conn, key)
     moved: dict[str, None] = {}
     for row in conn.execute(DUE, {"key": key, "actor": ACTOR, "source": SOURCE}).fetchall():
         if row["id"] not in moved:
@@ -158,8 +189,9 @@ def settle(conn: sqlite3.Connection, key: str | None = None) -> list[str]:
 def hygiene(conn: sqlite3.Connection) -> list[str]:
     """Settle every subject, from a read, as `expire_proposed` does: one lookup, then a transaction
     only when something is due. It catches a transition a webhook could not make (a rule added later,
-    or an item linked to its PR after the merge)."""
-    if conn.execute(DUE, {"key": None, "actor": ACTOR, "source": SOURCE}).fetchone() is None:
+    or an item linked to its PR after the merge), and moves a re-cut item's `pr` the same way."""
+    due = conn.execute(DUE, {"key": None, "actor": ACTOR, "source": SOURCE}).fetchone()
+    if due is None and conn.execute(RECUT, {"key": None}).fetchone() is None:
         return []
     with store.transaction(conn):
         return settle(conn)

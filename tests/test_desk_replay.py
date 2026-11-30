@@ -157,6 +157,33 @@ def test_6_a_release_pr_cut_again_after_the_first_closed(desk: TestClient, conn:
     send.pr(60, "closed", by=BOT, title=f"chore: release 1.27.0 ({work})", state="closed", updated_at=SECOND)
     send.pr(61, by=BOT, title=f"chore: release 1.27.0 ({work})", ref="ashigaru/release-1.27.0")
     assert owned(conn, f"{HOME}#60", f"{HOME}#61") == ([work], {work})
+    assert (store.get_item(conn, work) or {})["pr"] == f"{HOME}#61", "the replacement is the pr"
+
+
+def test_6_cut_again_before_the_first_closed_moves_the_pr_when_it_closes(
+    desk: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = item(conn)
+    send = Deliveries(desk)
+    title = f"chore: release 1.27.0 ({work})"
+    send.pr(62, by=BOT, title=title, ref="ashigaru/release-1.27.0")
+    send.pr(63, by=BOT, title=title, ref="ashigaru/release-1.27.0")
+    assert (store.get_item(conn, work) or {})["pr"] == f"{HOME}#62", "both open: the first stays the pr"
+    send.pr(62, "closed", by=BOT, title=title, state="closed", updated_at=SECOND)
+    assert owned(conn, f"{HOME}#62", f"{HOME}#63") == ([work], {work})
+    assert (store.get_item(conn, work) or {})["pr"] == f"{HOME}#63"
+    moved = [event for event in store.events(conn, work) if event["patch"].get("pr") == f"{HOME}#63"]
+    assert [(event["actor"], event["source"]) for event in moved] == [("desk", "subject")]
+
+
+def test_6_a_pr_closed_unmerged_with_no_replacement_stays_the_pr(
+    desk: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = item(conn)
+    send = Deliveries(desk)
+    send.pr(64, title=f"fix: it ({work})")
+    send.pr(64, "closed", title=f"fix: it ({work})", state="closed", updated_at=SECOND)
+    assert (store.get_item(conn, work) or {})["pr"] == f"{HOME}#64"
 
 
 def test_7_a_seats_second_pr_in_the_same_repo(desk: TestClient, conn: sqlite3.Connection) -> None:
@@ -169,6 +196,8 @@ def test_8_a_seats_second_pr_in_another_repo(desk: TestClient, conn: sqlite3.Con
     work = item(conn, pr=f"{HOME}#80")
     Deliveries(desk).pr(81, repo=ELSEWHERE, body=f"Ashigaru-Item: {work}")
     assert owned(conn, f"{HOME}#80", f"{ELSEWHERE}#81") == ([work], {work})
+    linked = [event["patch"] for event in store.events(conn, work)][-1]
+    assert linked == {"linked": f"{ELSEWHERE}#81"}, "the cross-repo link is in the item's history"
 
 
 def test_9_a_titled_release_pr_edited_pushed_and_merged_stays_one_item(

@@ -66,6 +66,15 @@ All notable changes to this project are documented here. The format follows
 
 - A finished outcome is closed once when several reads find it due at the same time; each used to
   close it again, one event apiece.
+- A re-cut moves the item's `pr`: when its `pr` closes unmerged while another PR the open item owns
+  is open, or a new PR links to an item whose `pr` already closed unmerged, the newest open one
+  becomes its `pr` (actor `desk`). The `pr` used to stay on the closed PR.
+- Every new link is in the item's history: a subject intake links to an item that already has a
+  `pr` (a second PR, a cross-repo PR, an issue) writes the event `{"linked": "<subject>"}`; one that
+  becomes the `pr` is named by that event, as before. A repeat delivery writes nothing.
+- Folding an untouched duplicate is one event: the delivery's refresh of the duplicate's `extra`
+  (title, labels, source state) used to be written alone, an event with nothing a reader acts on,
+  just before the fold.
 
 ## [6.1.0] - 2026-11-29
 

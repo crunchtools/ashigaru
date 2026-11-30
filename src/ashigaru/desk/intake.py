@@ -27,15 +27,16 @@ queued again. A subject whose author the Desk trusts (a writer, or a trusted aut
 bot) belongs to the first open item it names (`link`), in any repo, whether or not that item has a PR
 already: by a body line `Ashigaru-Item: aN`, else its head branch `fix/aN-...` (any one type prefix, or
 none, and `/` or `-`), else `(aN)` in its title or body. The link is written, and a PR becomes the
-item's `pr` when it has none. A stranger's subject links nothing. Linking runs on every delivery, not
-just the first: a subject with an item of its own that a later edit makes name another (`relink`) is
-linked there, and its own item, if intake made it and nobody has touched it since, is folded in:
-closed abandoned, its note naming the item. A subject already linked elsewhere stays where it is. A
-writer's PR that names nothing, in a repo where a seat holds an open item with no `pr`, is not queued
-either (a bot's still is): a seat opened it as the writer, and Josui links it (`unlinked` lists them,
-until an item names one). The same rules serve a webhook and the sweep's search. A delivery older than
-the last one seen by the forge's `updated_at` leaves the source's title, labels, state and ref as they
-were.
+item's `pr` when it has none; either way the item's history gains an event naming the subject (`pr`,
+else `linked`). A stranger's subject links nothing. Linking runs on every delivery, not just the
+first: a subject with an item of its own that a later edit makes name another (`relink`) is linked
+there, and its own item, if intake made it and nobody has touched it since, is folded in: closed
+abandoned, its note naming the item, in one event with what the delivery refreshed. A subject already
+linked elsewhere stays where it is. A writer's PR that names nothing, in a repo where a seat holds an
+open item with no `pr`, is not queued either (a bot's still is): a seat opened it as the writer, and
+Josui links it (`unlinked` lists them, until an item names one). The same rules serve a webhook and
+the sweep's search. A delivery older than the last one seen by the forge's `updated_at` leaves the
+source's title, labels, state and ref as they were.
 """
 
 import dataclasses
@@ -187,11 +188,13 @@ def link(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
 
 
 def _attach(conn: sqlite3.Connection, item_id: str, item: IntakeItem) -> None:
-    """Link the subject to the item; a PR becomes the item's `pr` when it has none."""
-    store.link_subject(conn, item.subject_key, item_id, ACTOR)
+    """Link the subject to the item, a new link in the item's history; a PR becomes the item's `pr` when
+    it has none, whose event names it."""
     found = store.get_item(conn, item_id) or {}
     if item.kind == Kind.STORY and not found.get("pr"):
         store.update_item(conn, item_id, {"pr": item.subject_key}, ACTOR, SOURCE)
+    elif store.link_subject(conn, item.subject_key, item_id, ACTOR):
+        store.record_link(conn, item_id, item.subject_key, ACTOR, SOURCE)
 
 
 def untouched(conn: sqlite3.Connection, existing: dict[str, Any]) -> bool:
@@ -209,20 +212,23 @@ def may_fold(conn: sqlite3.Connection, existing: dict[str, Any] | None, item: In
     return by_pr(conn, item.subject_key) in (None, existing["id"])
 
 
-def relink(conn: sqlite3.Connection, existing: dict[str, Any], item: IntakeItem) -> str:
+def relink(
+    conn: sqlite3.Connection, existing: dict[str, Any], item: IntakeItem, patch: dict[str, Any] | None = None
+) -> str:
     """The id the subject belongs to after a delivery for a subject with an item of its own: the open
     item a trusted author's subject now names (`named`), when its own item is `untouched`, which is
     folded into it (closed abandoned); else its own. A subject another item owns already stays there,
-    and a touched item is Josui's to fold."""
+    and a touched item is Josui's to fold. The delivery's `patch` to its own item is written with the
+    fold, one event, else alone when it changes something."""
     owner = by_pr(conn, item.subject_key)
-    if owner not in (None, existing["id"]):
-        return str(owner)
-    target = named(conn, item)
+    target = named(conn, item) if owner in (None, existing["id"]) else None
     if target is None or target == existing["id"] or not untouched(conn, existing):
-        return str(existing["id"])
+        if patch:
+            store.update_item(conn, existing["id"], patch, ACTOR, SOURCE)
+        return str(existing["id"] if owner in (None, existing["id"]) else owner)
     _attach(conn, target, item)
     folded = {"state": State.ABANDONED, "note": f"folded into {target}: {item.subject_key} names it"}
-    store.update_item(conn, existing["id"], folded, ACTOR, SOURCE)
+    store.update_item(conn, existing["id"], {**(patch or {}), **folded}, ACTOR, SOURCE)
     return target
 
 
@@ -379,6 +385,4 @@ def upsert(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
         patch["extra"] = extra
     if item.ref != existing["ref"] and not older:
         patch["ref"] = item.ref
-    if patch:
-        store.update_item(conn, existing["id"], patch, ACTOR, SOURCE)
-    return relink(conn, store.item_by_subject(conn, item.subject_key) or existing, item)
+    return relink(conn, existing, item, patch)
