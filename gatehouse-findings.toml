@@ -31,3 +31,11 @@ file = "src/ashigaru/desk/dispatch.py"
 evidence = "\"\"\"Renew a lease the Desk has not ended (NULL), in the session the request was checked against, and"
 status = "not-a-bug"
 reason = "A string literal after a module constant is this codebase's attribute docstring (PICK_SEAT, WAITING_ON, NEXT_TICK do the same); Sphinx and IDEs read it, and it is no runtime cost."
+
+[[findings]]
+agent = "security"
+category = "security"
+file = "src/ashigaru/desk/api.py"
+evidence = "row = dispatch.record_push(conn, item_id, who.name, body.model_dump(), _own(who, who.name, checked))"
+status = "not-a-bug"
+reason = "Accepted by design while CI is off (pipeline plan v5, section 1a): the row is the seat's own word, bound to the PR's real head sha and the seat's epoch, so it stops skipped hooks, stale seats and early DONE but not a seat that forges it on purpose. dispatch.unproven is the one seam where CI's check run replaces it when CI returns."

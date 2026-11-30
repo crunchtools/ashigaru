@@ -260,6 +260,10 @@ def report_fields(report: Report) -> dict[str, Any]:
     return {key: value for key, value in fields.items() if value is not None}
 
 
+TRIAGE_EXITS = frozenset({State.TRIAGE, State.QUEUED, *CLOSED})
+"""Where an item in triage may go: the queue once sized, or closed; never straight to a seat."""
+
+
 def _patch_item(
     conn: sqlite3.Connection, item_id: str, fields: dict[str, Any], who: auth.Caller, checked: Guard
 ) -> Item:
@@ -270,16 +274,20 @@ def _patch_item(
     with store.transaction(conn):
         item = writable_item(conn, item_id, who, checked)
         seat_may(who, fields)
-        if (
-            item["state"] == State.TRIAGE
-            and fields.get("state") == State.QUEUED
-            and fields.get("size", item["size"]) is None
-        ):
-            raise ProblemError(
-                status.HTTP_409_CONFLICT,
-                f"{item_id} has no size: triage sets its points before it is queued",
-                "unsized",
-            )
+        if item["state"] == State.TRIAGE:
+            leaving = fields.get("state", State.TRIAGE)
+            if leaving not in TRIAGE_EXITS or fields.get("seat"):
+                raise ProblemError(
+                    status.HTTP_409_CONFLICT,
+                    f"{item_id} is in triage: it leaves only for the queue, sized, or closed",
+                    "untriaged",
+                )
+            if leaving == State.QUEUED and fields.get("size", item["size"]) is None:
+                raise ProblemError(
+                    status.HTTP_409_CONFLICT,
+                    f"{item_id} has no size: triage sets its points before it is queued",
+                    "unsized",
+                )
         reviewing = fields.get("state") == State.REVIEW and item["state"] != State.REVIEW
         if reviewing and not who.admin and (why := dispatch.unproven(conn, item)):
             raise ProblemError(status.HTTP_409_CONFLICT, why, "unproven")

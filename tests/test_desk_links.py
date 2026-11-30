@@ -342,3 +342,24 @@ def test_an_item_leaves_triage_for_the_queue_only_with_a_size(
         f"/v1/items/{work}", headers=keys["Josui Prime"], json={"state": "queued", "size": POINTS}
     )
     assert (sized.json()["state"], sized.json()["size"]) == ("queued", POINTS)
+
+
+def test_an_item_in_triage_never_goes_straight_to_a_seat(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work = in_triage(conn)
+    for patch in ({"state": "working"}, {"state": "assigned"}, {"seat": SEAT}):
+        refused = client.patch(f"/v1/items/{work}", headers=keys["Josui Prime"], json=patch)
+        assert (refused.status_code, refused.json()["code"]) == (CONFLICT, "untriaged"), patch
+    closed = client.patch(f"/v1/items/{work}", headers=keys["Josui Prime"], json={"state": "wontdo"})
+    assert closed.json()["state"] == "wontdo"
+
+
+def test_a_size_set_in_triage_counts_when_the_item_is_queued_later(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work = in_triage(conn)
+    sized = client.patch(f"/v1/items/{work}", headers=keys["Josui Prime"], json={"size": POINTS})
+    assert (sized.json()["state"], sized.json()["size"]) == ("triage", POINTS)
+    queued = client.patch(f"/v1/items/{work}", headers=keys["Josui Prime"], json={"state": "queued"})
+    assert queued.json()["state"] == "queued"
