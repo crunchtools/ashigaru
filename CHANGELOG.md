@@ -160,6 +160,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The catalogue's 34 references are rewritten, not copied from the Desk (constitution P4): ids `r01`-`r34`
+  and generic descriptions; their measured points and hours are unchanged.
 - The `desk` extra takes `pyjwt>=2.8` and `cryptography` instead of `pyjwt[crypto]>=2.10`, so the EL10 RPM
   builds: EPEL 10 ships python3-jwt 2.8.0 without the crypto extra, and RS256 signing needs nothing newer.
 - The Worker installs its root-owned seat-host tools to `/var/lib/ashigaru/libexec` instead of `/usr/local/libexec` (a2068, #290). These are the fence hook and loader, `ashigaru-seats`, `-kv`, `-grant` and `-seat-attach`, `check_seat_audit`, `seat-audit-report` and `openbao-configure`, plus `seats.tsv`. On an image-mode host `/usr/local` is read-only image content, so the copies only landed under `bootc usr-overlay` and were lost at the next boot: gloval's reboot on 2026-11-29 left `seat-audit-check.service` failing and the host degraded. A local fcontext rule labels the new directory `bin_t` so systemd and the OCI runtime can run what is there. The OCI hook file, the audit unit, the loader's pinned hook path and sha, and the seat, gateway, openbao and adopt tasks all use the new path. `host.yml` removes the old copies last.
