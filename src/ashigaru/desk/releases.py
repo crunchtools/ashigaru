@@ -312,6 +312,17 @@ def needs(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[st
             "state": None,
             "text": f"{repo}: CHANGELOG heads {version} but no tag v{version}: tag it or cut it again",
             "since": first,
+            "repo": repo,
+            "version": version,
         }
         for first, repo, version in sorted(rows)
     ]
+
+
+LEASED = "SELECT item FROM releases WHERE repo = ? AND version = ? ORDER BY id DESC LIMIT 1"
+
+
+def leased_by(conn: sqlite3.Connection, repo: str, version: str) -> str | None:
+    """The item whose release lease last named this version, if any: where a note about it goes."""
+    row = conn.execute(LEASED, (repo, version)).fetchone()
+    return str(row[0]) if row else None
