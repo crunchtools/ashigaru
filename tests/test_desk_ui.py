@@ -1,8 +1,12 @@
 """The web UI at /ui: each page renders from a seeded Desk, Scott's own sessions never show their
 text, and nothing is served without the front secret the WireGuard vhost sets."""
 
+import json
+import re
 import sqlite3
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from html import unescape
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -11,7 +15,7 @@ import pytest
 from conftest import up_seat
 from fastapi.testclient import TestClient
 
-from ashigaru.desk import store
+from ashigaru.desk import auth, releases, store
 from ashigaru.desk.api import create_app
 
 FRONT = "front-secret-for-the-wg-vhost"
@@ -220,3 +224,384 @@ def test_manual_sessions_are_not_reminders_on_the_board(ui: TestClient, seeded: 
     assert "A seat asked you a question" not in page
     assert ">manual<" in page.replace(" ", "")
     assert "Manual session" in body(ui, "/ui/seats")
+
+
+# Phase 2: Scott's unblock buttons
+
+ORIGIN = {"Origin": "https://desk.test"}
+SEAT = "Exedore 2 - Max"
+HOLDER = "Exedore 1 - Max"
+VERBS = ("approve", "return", "requeue", "reassign", "wontdo", "ask")
+
+
+class Keys:
+    """The keys the sign-in tests present: Scott's own, and one a seat holds."""
+
+    def __init__(self, scott: str, scott_id: str, seat: str) -> None:
+        self.scott, self.scott_id, self.seat = scott, scott_id, seat
+
+
+@pytest.fixture
+def keys(conn: sqlite3.Connection) -> Keys:
+    store.create_identity(conn, "Scott", "admin")
+    scott_id, scott = auth.mint(conn, "Scott")
+    store.create_identity(conn, SEAT, "seat")
+    _, seat = auth.mint(conn, SEAT)
+    return Keys(scott, scott_id, seat)
+
+
+@pytest.fixture
+def https(db: Path, conn: sqlite3.Connection) -> Iterator[TestClient]:
+    """The UI over https, so the Secure session cookie round-trips."""
+    app = create_app(db)
+    app.state.ui_front = FRONT
+    with TestClient(app, base_url="https://desk.test") as client:
+        client.headers["X-Ashigaru-Front"] = FRONT
+        yield client
+
+
+@pytest.fixture
+def signed(https: TestClient, keys: Keys) -> TestClient:
+    """A client signed in as Scott through the sign-in form."""
+    response = https.post("/ui/signin", data={"key": keys.scott}, headers=ORIGIN, follow_redirects=False)
+    assert response.status_code == HTTPStatus.SEE_OTHER
+    return https
+
+
+@pytest.fixture
+def desk(conn: sqlite3.Connection) -> dict[str, str]:
+    """Two seats in the Exedore lane, and one item for each way Scott can unblock."""
+    up_seat(conn, HOLDER, lane="exedore-max", turn="active")
+    up_seat(conn, SEAT, lane="exedore-max")
+    return {
+        "intake": put(
+            conn,
+            task="Triage o/r#5 (from github; read it at the ref)",
+            state="triage",
+            mode="manual",
+            ref="https://github.com/o/r/issues/5",
+            subject_key="o/r#5",
+            extra={"trusted": False, "title": "Add a gravel filter"},
+        ),
+        "medium": put(
+            conn,
+            task="Rework the sweep",
+            state="triage",
+            mode="auto",
+            lane="exedore-max",
+            size=5,
+            extra={"triage": {"awaiting": "approval", "size": 5}},
+        ),
+        "blocked": put(
+            conn,
+            task="Wire the audit",
+            state="blocked",
+            mode="auto",
+            lane="exedore-max",
+            seat=HOLDER,
+            blocked_reason="stuck",
+        ),
+        "queued": put(conn, task="Tidy the docs", state="queued", mode="auto", lane="exedore-max"),
+    }
+
+
+def row(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
+    found = store.get_item(conn, item_id)
+    assert found is not None
+    return found
+
+
+def post(client: TestClient, conn: sqlite3.Connection, item_id: str, verb: str, **fields: str) -> Any:
+    """Press a button as the page would: the item's current version, a redirect not followed."""
+    form = {"version": str(row(conn, item_id)["version"]), **fields}
+    return client.post(f"/ui/items/{item_id}/{verb}", data=form, headers=ORIGIN, follow_redirects=False)
+
+
+def status_line(page: str) -> str:
+    found = re.search(r'role="status">(.*?)(?: <a href="[^"]*">Reload</a>)?</p>', page, re.S)
+    assert found, "the page has no status line"
+    return unescape(found.group(1))
+
+
+def lands(client: TestClient, response: Any, said: str) -> None:
+    """The action redirected, and the page it landed on says `said` in its status line."""
+    assert response.status_code == HTTPStatus.SEE_OTHER, response.text
+    page = client.get(response.headers["location"])
+    assert page.status_code == HTTPStatus.OK
+    assert status_line(page.text) == said
+
+
+def test_approving_a_held_intake_trusts_it_and_hands_it_to_prime(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    found = post(signed, conn, desk["intake"], "approve", lane="exedore-max")
+    after = row(conn, desk["intake"])
+    assert after["extra"]["trusted"] is True
+    assert (after["lane"], after["mode"], after["state"]) == ("exedore-max", "auto", "triage")
+    lands(signed, found, "Approved for Exedore. Prime sizes it at triage.")
+
+
+def test_approving_a_medium_item_queues_it(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    found = post(signed, conn, desk["medium"], "approve", lane="exedore-max")
+    assert row(conn, desk["medium"])["state"] == "queued"
+    lands(signed, found, "Approved. It goes to the next free Exedore seat.")
+
+
+def test_sending_an_item_back_keeps_it_in_triage_with_the_note(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    found = post(signed, conn, desk["medium"], "return", note="Split it in two")
+    after = row(conn, desk["medium"])
+    assert after["state"] == "triage" and after["note"] == "Split it in two"
+    assert "awaiting" not in after["extra"]["triage"]
+    assert after["extra"]["triage"]["returned_by"] == "Scott"
+    lands(signed, found, "Sent back to triage. Prime reads your note on its next round.")
+
+
+def test_requeueing_a_blocked_item_frees_its_seat(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    found = post(signed, conn, desk["blocked"], "requeue")
+    after = row(conn, desk["blocked"])
+    assert after["state"] == "queued" and after["seat"] is None
+    lands(signed, found, "Requeued. It goes to the next free Exedore seat.")
+
+
+def test_reassigning_a_queued_item_gives_it_to_that_seat(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    found = post(signed, conn, desk["queued"], "reassign", seat=SEAT)
+    assert row(conn, desk["queued"])["seat"] == SEAT
+    lands(signed, found, "Reassigned to Exedore 2 · Max.")
+
+
+def test_reassigning_without_a_seat_is_422_and_changes_nothing(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    before = row(conn, desk["queued"])
+    found = post(signed, conn, desk["queued"], "reassign")
+    assert found.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert "Pick a seat first." in found.text
+    assert row(conn, desk["queued"]) == before
+
+
+def test_wont_do_closes_the_item(signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]) -> None:
+    found = post(signed, conn, desk["queued"], "wontdo")
+    assert row(conn, desk["queued"])["state"] == "wontdo"
+    lands(signed, found, "Closed as won't do.")
+
+
+def test_asking_prime_leaves_a_note_by_scott(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    found = post(signed, conn, desk["blocked"], "ask", note="  Is the   token   rotated? ")
+    assert row(conn, desk["blocked"])["note"] == "Is the token rotated?"
+    assert store.latest_events(conn, desk["blocked"], 1)[0]["actor"] == "Scott"
+    lands(signed, found, "Asked. Prime picks it up on its next round.")
+
+
+def test_a_note_is_required_for_asking(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    found = post(signed, conn, desk["blocked"], "ask", note="   ")
+    assert found.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert "Write a note first." in found.text
+
+
+def test_an_action_from_the_item_page_returns_to_the_item_page(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    found = post(signed, conn, desk["queued"], "ask", note="Hurry", back="item")
+    assert found.headers["location"].startswith(f"/ui/items/{desk['queued']}?said=asked")
+
+
+@pytest.fixture
+def untagged(conn: sqlite3.Connection, desk: dict[str, str]) -> dict[str, str]:
+    """Version 1.4.0 of o/r is untagged past its grace, and an item's release lease named it."""
+    first_seen = (datetime.now(UTC) - releases.GRACE - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    item_id = desk["queued"]
+    with store.transaction(conn):
+        store.set_mark(conn, releases.UNTAGGED, json.dumps({"o/r": {"1.4.0": first_seen}}), "desk")
+        releases.start(conn, "o/r", "1.4.0", item_id, "Josui Prime")
+    return {"id": item_id, "repo": "o/r", "version": "1.4.0"}
+
+
+def test_an_untagged_version_shows_the_release_button_when_signed_in(
+    signed: TestClient, https: TestClient, untagged: dict[str, str]
+) -> None:
+    page = body(signed, "/ui")
+    assert "Ask Prime to release" in page
+    assert f'action="/ui/items/{untagged["id"]}/release"' in page
+    assert 'name="repo" value="o/r"' in page and 'name="release" value="1.4.0"' in page
+
+
+def test_asking_for_a_release_notes_the_item_that_leased_it(
+    signed: TestClient, conn: sqlite3.Connection, untagged: dict[str, str]
+) -> None:
+    found = post(signed, conn, untagged["id"], "release", repo="o/r", release="1.4.0")
+    assert "release o/r 1.4.0" in row(conn, untagged["id"])["note"]
+    lands(signed, found, f"Asked. Prime picks up the release on its next round, from {untagged['id']}.")
+
+
+def test_a_release_that_is_no_longer_untagged_is_409(
+    signed: TestClient, conn: sqlite3.Connection, untagged: dict[str, str]
+) -> None:
+    found = post(signed, conn, untagged["id"], "release", repo="o/r", release="9.9.9")
+    assert found.status_code == HTTPStatus.CONFLICT
+    assert row(conn, untagged["id"])["note"] is None
+
+
+@pytest.mark.parametrize("verb", VERBS)
+def test_an_action_without_a_session_is_403_and_changes_nothing(
+    https: TestClient, keys: Keys, conn: sqlite3.Connection, desk: dict[str, str], verb: str
+) -> None:
+    before = row(conn, desk["blocked"])
+    found = post(https, conn, desk["blocked"], verb, note="x", lane="exedore-max", seat=SEAT)
+    assert found.status_code == HTTPStatus.FORBIDDEN
+    assert "Sign in" in found.text
+    assert row(conn, desk["blocked"]) == before
+
+
+@pytest.mark.parametrize("verb", VERBS)
+@pytest.mark.parametrize("origin", [None, "https://evil.test", "http://desk.test.evil.test"])
+def test_an_action_from_another_origin_is_403(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str], verb: str, origin: str | None
+) -> None:
+    before = row(conn, desk["blocked"])
+    headers = {} if origin is None else {"Origin": origin}
+    found = signed.post(
+        f"/ui/items/{desk['blocked']}/{verb}",
+        data={"version": str(before["version"]), "note": "x", "lane": "exedore-max", "seat": SEAT},
+        headers=headers,
+    )
+    assert found.status_code == HTTPStatus.FORBIDDEN
+    assert row(conn, desk["blocked"]) == before
+
+
+@pytest.mark.parametrize("verb", VERBS)
+def test_an_action_without_the_front_header_is_404(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str], verb: str
+) -> None:
+    before = row(conn, desk["blocked"])
+    del signed.headers["X-Ashigaru-Front"]
+    found = post(signed, conn, desk["blocked"], verb, note="x")
+    assert found.status_code == HTTPStatus.NOT_FOUND
+    assert row(conn, desk["blocked"]) == before
+
+
+def test_sign_in_without_the_front_header_is_404(https: TestClient, keys: Keys) -> None:
+    del https.headers["X-Ashigaru-Front"]
+    found = https.post("/ui/signin", data={"key": keys.scott}, headers=ORIGIN)
+    assert found.status_code == HTTPStatus.NOT_FOUND
+
+
+def test_sign_in_from_another_origin_is_403(https: TestClient, keys: Keys) -> None:
+    found = https.post("/ui/signin", data={"key": keys.scott}, headers={"Origin": "https://evil.test"})
+    assert found.status_code == HTTPStatus.FORBIDDEN
+    assert "set-cookie" not in found.headers
+
+
+def test_a_seats_own_key_cannot_sign_in(https: TestClient, keys: Keys) -> None:
+    found = https.post("/ui/signin", data={"key": keys.seat}, headers=ORIGIN, follow_redirects=False)
+    assert found.status_code == HTTPStatus.FORBIDDEN
+    assert "set-cookie" not in found.headers
+
+
+def test_an_unknown_key_cannot_sign_in(https: TestClient, keys: Keys) -> None:
+    found = https.post("/ui/signin", data={"key": "ash_nope_nope"}, headers=ORIGIN, follow_redirects=False)
+    assert found.status_code == HTTPStatus.FORBIDDEN
+    assert "set-cookie" not in found.headers
+
+
+def test_scotts_key_signs_in_and_out(https: TestClient, keys: Keys, desk: dict[str, str]) -> None:
+    found = https.post("/ui/signin", data={"key": keys.scott}, headers=ORIGIN, follow_redirects=False)
+    assert found.status_code == HTTPStatus.SEE_OTHER and found.headers["location"] == "/ui?said=signed-in"
+    assert "Signed in on this device." in status_line(https.get("/ui?said=signed-in").text)
+    out = https.post("/ui/signout", headers=ORIGIN, follow_redirects=False)
+    assert out.status_code == HTTPStatus.SEE_OTHER
+    assert "Sign in to act" in body(https, "/ui")
+
+
+def test_a_revoked_key_ends_its_session(
+    signed: TestClient, keys: Keys, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    with store.transaction(conn):
+        store.revoke_key(conn, keys.scott_id)
+    before = row(conn, desk["blocked"])
+    found = post(signed, conn, desk["blocked"], "wontdo")
+    assert found.status_code == HTTPStatus.FORBIDDEN
+    assert row(conn, desk["blocked"]) == before
+    assert "Sign in to act" in body(signed, "/ui")
+
+
+def test_a_stale_version_is_409_with_a_reload_and_changes_nothing(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    before = row(conn, desk["blocked"])
+    found = signed.post(
+        f"/ui/items/{desk['blocked']}/requeue",
+        data={"version": str(before["version"] - 1), "back": "item"},
+        headers=ORIGIN,
+    )
+    assert found.status_code == HTTPStatus.CONFLICT
+    assert status_line(found.text) == "It changed since you loaded it."
+    assert f'<a href="/ui/items/{desk["blocked"]}">Reload</a>' in found.text
+    assert row(conn, desk["blocked"]) == before
+
+
+def test_a_form_without_a_version_is_422(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    found = signed.post(f"/ui/items/{desk['blocked']}/requeue", data={}, headers=ORIGIN)
+    assert found.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert row(conn, desk["blocked"])["state"] == "blocked"
+
+
+def test_an_unknown_verb_or_item_is_404(signed: TestClient, desk: dict[str, str]) -> None:
+    unknown_verb = signed.post(f"/ui/items/{desk['blocked']}/delete", data={}, headers=ORIGIN)
+    assert unknown_verb.status_code == HTTPStatus.NOT_FOUND
+    assert signed.post("/ui/items/a999/ask", data={}, headers=ORIGIN).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_a_held_intake_shows_its_title_and_source_in_needs_you(ui: TestClient, desk: dict[str, str]) -> None:
+    page = body(ui, "/ui")
+    needs = page.split("Needs you", 1)[1].split("Intake", 1)[0]
+    assert "Add a gravel filter" in needs
+    assert 'href="https://github.com/o/r/issues/5"' in needs and "o/r#5" in needs
+    assert "Manual item" not in page
+
+
+def test_unsigned_pages_offer_sign_in_and_no_forms(ui: TestClient, desk: dict[str, str]) -> None:
+    for path in ("/ui", f"/ui/items/{desk['blocked']}"):
+        page = body(ui, path)
+        assert "Sign in to act" in page
+        assert "<form" not in page
+
+
+def test_signed_pages_carry_the_forms(signed: TestClient, desk: dict[str, str]) -> None:
+    board = body(signed, "/ui")
+    assert "Sign in to act" not in board
+    assert f'action="/ui/items/{desk["intake"]}/approve"' in board
+    assert f'action="/ui/items/{desk["medium"]}/return"' in board
+    assert f'action="/ui/items/{desk["blocked"]}/requeue"' in body(signed, f"/ui/items/{desk['blocked']}")
+    item_page = body(signed, f"/ui/items/{desk['queued']}")
+    assert f'action="/ui/items/{desk["queued"]}/reassign"' in item_page
+    assert f'action="/ui/items/{desk["queued"]}/wontdo"' in item_page
+
+
+def test_the_session_cookie_is_locked_down_and_stored_only_as_a_hash(
+    https: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    found = https.post("/ui/signin", data={"key": keys.scott}, headers=ORIGIN, follow_redirects=False)
+    cookie = found.headers["set-cookie"]
+    flags = {part.strip().lower() for part in cookie.split(";")}
+    assert {"httponly", "secure", "samesite=strict", "path=/"} <= flags
+    name, value = cookie.split(";")[0].split("=", 1)
+    assert name == "__Host-desk-session" and "domain" not in cookie.lower()
+    stored = [tuple(r) for r in conn.execute("SELECT * FROM ui_sessions")]
+    assert len(stored) == 1
+    assert value not in "".join(str(cell) for cell in stored[0])
+    assert stored[0][0] == auth.digest(value)
+    assert keys.scott not in "".join(str(cell) for cell in stored[0])
