@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- RT write-back is immediate: when the Desk closes an item `done`, its ticket is resolved right after
+  the commit (the Desk's `Finisher`, woken by `writeback.kick` from item writes, new webhook deliveries
+  and the settling `status` and `work`), not at the next hourly sweep, which stays the retry.
+
 ## [7.0.0] - 2026-11-30
 
 ### Added

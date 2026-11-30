@@ -10,18 +10,23 @@ any transaction, so no write lock waits on the network:
   subjects it brought as soon as it is applied; each sweep run names any still due.
 - `finish_subject`: an item the Desk closed done (its stories all closed, or its PR merged) whose
   subject is still open is closed at the source, once: the item records `finished_at_source`, so a
-  subject someone reopens after that is theirs and is not closed again. Each sweep run finishes any
-  due.
+  subject someone reopens after that is theirs and is not closed again. A close is finished at once:
+  each write that closes an item done, and each webhook delivery, wakes the Desk's `Finisher` (`kick`)
+  once it has committed; each sweep run finishes any still due, the retry.
 
 A write that fails is logged and counted, never raised: it never fails a delivery or a run, and
 the next run tries again, since what is due is read from the Desk's own rows each time.
 """
 
+import asyncio
 import json
 import logging
 import sqlite3
 import urllib.error
+from collections.abc import Callable, Mapping
 from typing import Any
+
+from starlette.concurrency import run_in_threadpool
 
 from . import store, subjects
 from .forges import Forge, Token, Writer
@@ -93,6 +98,61 @@ def finish(conn: sqlite3.Connection, forge: Forge, token: Token) -> tuple[list[s
         if wrote:
             written.append(row["id"])
     return written, errors
+
+
+def finish_due(db_path: str, forges: Mapping[str, Forge], tokens: Mapping[str, Token]) -> list[str]:
+    """`finish` for every forge the Desk writes back to, on a connection of its own. Returns the ids
+    whose subject it closed."""
+    conn = store.connect(db_path)
+    try:
+        return [
+            closed
+            for name, forge in forges.items()
+            for closed in finish(conn, forge, tokens.get(name, ""))[0]
+        ]
+    finally:
+        conn.close()
+
+
+KICKS: list[Callable[[], None]] = []
+"""The running Desk's Finisher, while it runs: what `kick` wakes."""
+
+
+def kick() -> None:
+    """Wake the Finisher, if one runs: a write closed an item done, or a delivery may have. The caller
+    has committed, so what is due is there to read. Safe from any thread; nothing when none runs."""
+    for wake in list(KICKS):
+        wake()
+
+
+class Finisher:
+    """The Desk's own writer of finished subjects: it sleeps until `kick`, then runs `finish_due` off
+    the event loop, so the item's close reaches its source in seconds rather than at the next sweep.
+    A failure is logged, never raised: the sweep is the retry."""
+
+    def __init__(self, db_path: str, forges: Mapping[str, Forge], tokens: Mapping[str, Token]) -> None:
+        self.db_path, self.forges, self.tokens = db_path, forges, tokens
+        self._woken = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def kick(self) -> None:
+        if self._loop is not None and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._woken.set)
+
+    async def loop(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        kicks = KICKS
+        kicks.append(self.kick)
+        try:
+            while True:
+                await self._woken.wait()
+                self._woken.clear()
+                try:
+                    await run_in_threadpool(finish_due, self.db_path, self.forges, self.tokens)
+                except Exception:  # the writer outlives any one pass
+                    LOG.exception("finishing subjects at their source failed; the sweep retries")
+        finally:
+            kicks.remove(self.kick)
 
 
 def _finished(conn: sqlite3.Connection, item_id: str) -> None:
