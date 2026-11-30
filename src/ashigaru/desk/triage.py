@@ -28,6 +28,7 @@ from typing import Any
 
 from . import catalogue, dispatch, store
 from .model import (
+    BOTS,
     CLOSED,
     Envelope,
     Lane,
@@ -38,7 +39,6 @@ from .model import (
     TriageRequest,
     size_label,
 )
-from .sweep import BOTS
 
 ACTOR = "desk"
 SCALE = (1, 2, 3, 5, 8)

@@ -65,7 +65,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import intake, outcomes, releases, store, subjects, writeback
 from .forges import DEFAULT, Found, IntakeItem, Search, Token
-from .model import Kind, Lane, Mode, State
+from .model import BOTS, Kind, Lane, Mode, State
 
 EVERY = 3600.0
 """Seconds between runs, an hour: webhooks are the fast path, and this only catches what they missed;
@@ -93,8 +93,6 @@ lease, so one killed mid-run (podman stops with SIGKILL after 10 s) frees it wit
 LEASE = 60.0
 """Seconds a lease lasts unrenewed."""
 WRITERS = frozenset({"OWNER", "MEMBER"})
-BOTS = {"dependabot[bot]": "Dependabot", "renovate[bot]": "Renovate"}
-"""The dependency bots whose PRs land themselves, by login, with the name a task calls them by."""
 BOT_LOGINS = json.dumps(sorted(BOTS))
 BOT_AFTER = timedelta(days=1)
 """How long a dependency bot's PR may stay open before it is queued; ASHIGARU_DEPENDABOT_AFTER."""

@@ -424,6 +424,9 @@ class Split(BaseModel):
     children: list[Item]
 
 
+BOTS = {"dependabot[bot]": "Dependabot", "renovate[bot]": "Renovate"}
+"""The dependency bots whose PRs land themselves, by login, with the name a task calls them by."""
+
 SIZES = ((1, "XS"), (3, "S"), (5, "M"), (8, "L"))
 """Cohn's scale: the largest points each label covers; anything larger is XL."""
 

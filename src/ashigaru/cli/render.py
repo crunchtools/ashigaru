@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ashigaru.cli import config
+from ashigaru.desk.model import size_label
 
 Column = tuple[str, Callable[[dict[str, Any]], Any]]
 TEXT_WIDTH = 60
@@ -480,8 +481,6 @@ CHANGES: list[Column] = [
     ("TASK", lambda r: Whole(r["task"])),
     ("NEXT", lambda r: Tail(r.get("step") or "")),
 ]
-LABELS = ((1, "XS"), (3, "S"), (5, "M"), (8, "L"))
-"""Cohn's scale as the Desk labels it (ashigaru.desk.model.SIZES): the most points each label covers."""
 
 
 def size(row: dict[str, Any]) -> str:
@@ -489,7 +488,7 @@ def size(row: dict[str, Any]) -> str:
     points = row.get("size")
     if points is None:
         return "-"
-    return f"{next((label for most, label in LABELS if points <= most), 'XL')}·{points}"
+    return f"{size_label(points)}·{points}"
 
 
 def burn(row: dict[str, Any]) -> str:
