@@ -17,7 +17,7 @@ license = "AGPL-3.0-or-later"
 dependencies = ["httpx>=0.28", "pydantic>=2.9"]
 
 [project.optional-dependencies]
-desk = ["fastapi>=0.115", "pyjwt[crypto]>=2.10", "uvicorn>=0.32"]
+desk = ["fastapi>=0.115", "cryptography>=41", "pyjwt>=2.8", "uvicorn>=0.32"]
 mcp = ["fastmcp>=4.2"]
 
 [project.scripts]
