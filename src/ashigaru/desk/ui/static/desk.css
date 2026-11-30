@@ -71,8 +71,14 @@ nav.tabs a[aria-current="page"] { background: var(--ai); color: var(--sheet); }
 .ask.bad { border-left-color: var(--bad); }
 .ask.ai { border-left-color: var(--ai); }
 .ask p { margin: 0; }
+.ask { position: relative; }
+.ask.linked { padding-right: 30px; cursor: pointer; }
+.ask.linked:hover { border-color: var(--ai); }
 .ask strong a { color: var(--ink); }
-.ask strong a:hover { color: var(--ai); }
+.ask strong a::after { content: ""; position: absolute; inset: 0; border-radius: var(--r); }
+.ask.linked::before { content: "›"; position: absolute; right: 12px; top: 10px; font-size: 20px; line-height: 1; color: var(--ink-2); }
+.ask.linked:hover strong a { color: var(--ai); }
+.ask .row, .ask .why a { position: relative; z-index: 1; }
 .ask .why { color: var(--ink-2); font-size: 13px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
