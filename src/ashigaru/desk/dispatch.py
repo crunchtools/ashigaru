@@ -12,7 +12,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import catalogue, intake, releases, store, subjects, sweep
+from . import catalogue, intake, releases, store, subjects, sweep, writeback
 from . import outcomes as served
 from .model import (
     CLOSED,
@@ -1153,6 +1153,7 @@ def status(conn: sqlite3.Connection) -> dict[str, Any]:
     CHANGELOG heads that have no tag (`untagged`, releases.py)."""
     subjects.hygiene(conn)
     served.close_finished(conn)
+    writeback.kick()  # what settling closed reaches its source now
     roster = seats(conn)
     working = [row for row in roster if row["status"] == SeatStatus.BUSY]
     items = {
@@ -1221,6 +1222,7 @@ def work(conn: sqlite3.Connection, show_all: bool = False, since: str | None = N
     whose subject moved (subjects.hygiene)."""
     subjects.hygiene(conn)
     served.close_finished(conn)
+    writeback.kick()  # what settling closed reaches its source now
     items = store.check(conn, show_all, limit=QUEUE_LIMIT + 1)
     roster = seats(conn)
     return {

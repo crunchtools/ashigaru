@@ -277,6 +277,8 @@ async def webhook(request: Request, forge: str, after: BackgroundTasks) -> Webho
         except Stale:
             tries += 1
     request.app.state.waiters.notify(commits)
+    if new and delivery.intake:
+        writeback.kick()
     if new and delivery.intake and isinstance(adapter, Writer):
         keys = [item.subject_key for item in delivery.intake]
         after.add_task(_name, state.db_path, adapter, access.token, keys)

@@ -20,7 +20,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.concurrency import run_in_threadpool
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from . import auth, catalogue, changes, dispatch, releases, store, subjects, sweep, triage
+from . import auth, catalogue, changes, dispatch, releases, store, subjects, sweep, triage, writeback
 from . import outcomes as served
 from .forges import Token
 from .model import (
@@ -277,7 +277,8 @@ def _patch_item(
     """One write to an item. A move to another seat takes that seat's current session (`epoch`); the
     store refuses a seat that holds another open item (409 busy). A seat's move to review, by a DONE
     report or a patch, needs its evidence (`dispatch.unproven`): else 409 unproven, saying why, and
-    nothing is written. An admin's move is Josui's override, kept in the item's events."""
+    nothing is written. An admin's move is Josui's override, kept in the item's events. Once a move to
+    done has committed, the write-back wakes to close the item's subject at its source (writeback.kick)."""
     with store.transaction(conn):
         item = writable_item(conn, item_id, who, checked)
         seat_may(who, fields)
@@ -310,6 +311,8 @@ def _patch_item(
             store.update_item(conn, item_id, fields, who.name)
         except store.Conflict as error:
             raise _conflict(error) from error
+    if fields.get("state") == State.DONE:
+        writeback.kick()
     return Item.model_validate(store.get_item(conn, item_id))
 
 
@@ -1118,8 +1121,11 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        finisher = writeback.Finisher(app.state.db_path, app.state.forges, app.state.forge_tokens)
         timers = [
-            asyncio.create_task(each.loop()) for each in (app.state.sweeper, app.state.reconciler) if each
+            asyncio.create_task(each.loop())
+            for each in (app.state.sweeper, app.state.reconciler, finisher)
+            if each
         ]
         try:
             if mcp_lifespan is None:

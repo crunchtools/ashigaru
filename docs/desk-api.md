@@ -324,7 +324,9 @@ open and that is trusted (its author writes, or Josui set it `auto`) gets
 right after the Desk answers the delivery that brought it (never before: the
 scrip waits inside RT's own update), else on the next sweep run.
 An item the Desk closed `done` (its stories all closed, or its PR merged) whose
-ticket is still open is resolved by the next sweep run, once: the item records
+ticket is still open is resolved at once, right after the write that closed it commits (a
+report, a PATCH, a delivery, or the settling `status` and `work` do), and each sweep run
+resolves any still due, the retry. It happens once: the item records
 `finished_at_source`, so a ticket someone reopens after that is left alone. Both read the
 ticket first, so repeating one writes nothing. A write that fails is logged and is
 the run's error, never the delivery's, and the next run tries again. The RT user

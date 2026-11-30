@@ -10,6 +10,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- RT write-back is immediate: when the Desk closes an item `done`, its ticket is resolved right after
+  the commit (the Desk's `Finisher`, woken by `writeback.kick` from item writes, new webhook deliveries
+  and the settling `status` and `work`), not at the next hourly sweep, which stays the retry.
 - tests/rt-scrip.t runs the RT scrip and its condition under perl against stand-ins for RT's objects (events, fields,
   signature, failure logging), as two sdlc ci checks: `perl-image` (ci/perl.Containerfile) and `rt-scrip`.
 - Triage goes live (plan Phase 6): `POST /v1/items/{id}/triage` (admin; `ashigaru triage aN ...`,

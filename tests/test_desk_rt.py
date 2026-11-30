@@ -4,6 +4,8 @@ A fake RT (a REST2 server on a local port) stands in for RT 6, and the sweep's c
 each test sets the mark it reads from.
 """
 
+import asyncio
+import contextlib
 import dataclasses
 import hashlib
 import hmac
@@ -11,6 +13,7 @@ import inspect
 import json
 import sqlite3
 import threading
+import time
 import urllib.parse
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -19,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import Keys
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import __main__ as desk_main
@@ -532,3 +536,100 @@ def test_a_quoted_address_in_any_case_is_the_trusted_author_it_names(
     assert post(desk, scrip(9, creator=quoted)).status_code == OK
     found = item_for(conn, "RT#9")
     assert found["mode"] == Mode.AUTO and found["extra"]["trusted"] and found["extra"]["author"] == SCOTT
+
+
+SETTLE = 5.0
+"""Seconds a test waits for the Finisher's pass, run off the event loop, to reach the fake RT."""
+
+
+def resolved_puts(fake: FakeRT) -> list[tuple[int, dict[str, Any]]]:
+    return [put for put in fake.puts if put[1].get("Status") == "resolved"]
+
+
+def eventually(found: Any) -> Any:
+    """`found()` once it is truthy, polling until SETTLE runs out; its last value otherwise."""
+    deadline = time.monotonic() + SETTLE
+    while not (value := found()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return value
+
+
+def test_an_item_closed_done_resolves_its_ticket_at_once_not_at_the_next_sweep(
+    conn: sqlite3.Connection, desk: TestClient, keys: Keys, fake_rt: FakeRT
+) -> None:
+    fake_rt.add(7)
+    post(desk, scrip(7))
+    outcome = item_for(conn, "RT#7")["id"]
+    fake_rt.puts.clear()
+    closed = desk.patch(f"/v1/items/{outcome}", headers=keys["Josui Prime"], json={"state": "done"})
+    assert closed.status_code == OK, closed.text
+    assert eventually(lambda: resolved_puts(fake_rt)) == [(7, {"Status": "resolved"})]
+    assert "finished_at_source" in item_for(conn, "RT#7")["extra"]
+
+
+def test_every_new_delivery_wakes_the_write_back(
+    desk: TestClient, fake_rt: FakeRT, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    woken: list[str] = []
+    monkeypatch.setattr(writeback, "KICKS", [lambda: woken.append("kick")])
+    fake_rt.add(8)
+    post(desk, scrip(8))
+    assert woken == ["kick"]
+    post(desk, scrip(8))  # the same delivery again changes nothing, so wakes nothing
+    assert woken == ["kick"]
+
+
+def test_kick_with_no_finisher_running_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(writeback, "KICKS", [])
+    writeback.kick()
+
+
+def test_the_finisher_outlives_a_failed_pass_and_leaves_when_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def flaky(db_path: str, forges: Any, tokens: Any) -> list[str]:
+        calls.append(db_path)
+        if len(calls) == 1:
+            raise OSError("RT is down")
+        return []
+
+    monkeypatch.setattr(writeback, "finish_due", flaky)
+    monkeypatch.setattr(writeback, "KICKS", [])
+
+    async def until(count: int) -> None:
+        for _ in range(int(SETTLE / 0.01)):
+            if len(calls) >= count:
+                return
+            await asyncio.sleep(0.01)
+
+    async def scenario() -> None:
+        finisher = writeback.Finisher("desk.db", {}, {})
+        running = asyncio.create_task(finisher.loop())
+        await asyncio.sleep(0)
+        writeback.kick()
+        await until(1)
+        writeback.kick()
+        await until(2)
+        running.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await running
+        assert writeback.KICKS == []
+
+    asyncio.run(scenario())
+    assert calls == ["desk.db", "desk.db"]
+
+
+def test_finish_due_closes_only_through_the_forges_that_write_back(
+    db: Path, conn: sqlite3.Connection, desk: TestClient, adapter: rt.RT, fake_rt: FakeRT
+) -> None:
+    fake_rt.add(9)
+    post(desk, scrip(9))
+    with store.transaction(conn):
+        store.update_item(conn, item_for(conn, "RT#9")["id"], {"state": State.DONE}, "test")
+    fake_rt.puts.clear()
+    forges = {"github": FORGES["github"], "rt": adapter}
+    assert writeback.finish_due(str(db), forges, {"rt": TOKEN}) == [item_for(conn, "RT#9")["id"]]
+    assert resolved_puts(fake_rt) == [(9, {"Status": "resolved"})]
+    assert writeback.finish_due(str(db), forges, {"rt": TOKEN}) == [], "closed once, never again"
