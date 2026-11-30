@@ -38,8 +38,11 @@ TEMPLATES = Environment(
 )
 HEADER = "X-Ashigaru-Front"
 """The header the WireGuard vhost sets to the front secret; a request without it is a 404."""
-STATIC = {"desk.css": "text/css", "desk.js": "text/javascript"}
-"""The UI's static files, by name, with their media types."""
+STATIC = {
+    "desk.css": (HERE / "static" / "desk.css", "text/css"),
+    "desk.js": (HERE / "static" / "desk.js", "text/javascript"),
+}
+"""The UI's static files, by name: each one's fixed path and media type, so no request picks a path."""
 UPDATED = "X-Desk-Updated"
 """The response header that says when a fragment's data was read, for the page's freshness line."""
 PAGES = ("board", "item", "seats")
@@ -178,7 +181,8 @@ def static_file(who: Scott, name: str) -> FileResponse:
     """desk.css and desk.js, behind the same front as the pages."""
     if name not in STATIC:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
-    return FileResponse(HERE / "static" / name, media_type=STATIC[name])
+    path, media = STATIC[name]
+    return FileResponse(path, media_type=media)
 
 
 def _render(template: str, context: dict[str, Any]) -> HTMLResponse:
