@@ -1,6 +1,6 @@
 """The light and the Now line on a working card, from facts the Desk already holds.
 
-A seat holding work is `moving` while its turn is active, or for STALLED_AFTER after its last sign
+A seat holding work is `moving` for STALLED_AFTER after its last sign
 of life on the work (`heard`): its turn starting or ending, what its stop hook said, a report or push
 of its own, or the assign that gave it the work. A PR whose checks are running is `ci`: the wait is
 CI's, not the seat's, until STUCK_AFTER has gone by. Past STALLED_AFTER an auto item is `stalled`
@@ -20,10 +20,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import ci, subjects
-from .model import CIStatus, Health, Mode, State, Turn
+from .model import CIStatus, Health, Mode, State
 
-STALLED_AFTER = timedelta(minutes=30)
-"""How long a seat may be quiet on its work before the light goes amber."""
+STALLED_AFTER = timedelta(minutes=15)
+"""How long a seat may go without a word on its work before the light goes amber: briefs ask for a
+WORKING report every 10 minutes, so Scott reads progress on the item page."""
 STUCK_AFTER = timedelta(hours=2)
 """How long work may stay stalled before the light goes red and NEEDS YOU lists it."""
 NOW_WIDTH = 140
@@ -77,7 +78,6 @@ def light(
     quiet = (now or datetime.now(UTC)) - datetime.strptime(at, STAMP).replace(tzinfo=UTC) if at else stuck
     chased = item.get("mode") == Mode.AUTO and not seat.get("owner")
     lights: tuple[tuple[Callable[[], bool], Health], ...] = (
-        (lambda: seat.get("turn") == Turn.ACTIVE, Health.MOVING),
         (lambda: quiet < stuck and checking(conn, item), Health.CI),
         (lambda: quiet < STALLED_AFTER, Health.MOVING),
         (lambda: not chased, Health.QUIET),
