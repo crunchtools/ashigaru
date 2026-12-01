@@ -814,6 +814,29 @@ def test_a_session_whose_lease_the_desk_cleared_cannot_resume_or_report(
     assert seat_row(client, keys, MINE)["lease_until"] is None
 
 
+def test_a_restarted_ended_session_stays_missing_whatever_its_turns_send(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """a2126: a seat restarted into a session the Desk ended runs turns that each send what its hooks
+    do; every one is refused, none renews the lease, so the board shows it missing until a /clear."""
+    up(client, keys, MINE)
+    session(client, keys, MINE, "s1", "startup")
+    with store.transaction(conn):
+        dispatch.end_session(conn, MINE, "test", "lapsed")
+    own = only(keys, MINE, "s1")
+    assert refused(session(client, keys, MINE, "s1", "resume"))
+    for _ in range(3):
+        assert refused(client.patch(f"/v1/seats/{MINE}", headers=own, json={"turn": "active"}))
+        assert refused(client.patch(f"/v1/seats/{MINE}", headers=own, json={"turn": "idle", "said": "x"}))
+        assert refused(client.post(f"/v1/seats/{MINE}/next?wait=0", headers=own))
+        assert refused(client.post(f"/v1/seats/{MINE}/usage", headers=own, json={"session_id": "s1"}))
+    row = seat_row(client, keys, MINE)
+    assert row["missing"] and row["lease_until"] is None
+    assert MINE in client.get("/v1/status", headers=keys[JOSUI]).json()["missing"]
+    session(client, keys, MINE, "s2", "clear")
+    assert not seat_row(client, keys, MINE)["missing"]
+
+
 def test_a_resume_after_a_clear_names_the_new_session(client: TestClient, keys: Keys) -> None:
     up(client, keys, MINE)
     session(client, keys, MINE, "s1", "startup")
