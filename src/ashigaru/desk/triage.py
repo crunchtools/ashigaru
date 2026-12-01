@@ -20,15 +20,16 @@ every reconcile:
 an auto item a seat holds past 100% of its size's envelope is flagged for Scott (`over-envelope`); past
 200% it goes back to triage, held for Scott, so it cannot burn again, and its seat's session ends. A
 seat mid-turn finishes that turn first (`grace`), so it can push its branch and report where the work
-is: the item goes back when the turn ends (dispatch.halt, from the Stop hook, or the next pass once
-reconcile ends a turn no hook did). An XL has no envelope of its own: its points at the catalogue's
-rate are its envelope, and past 200% it stays with its seat, held for Scott (`checkpoint`) until he
-approves a new envelope by raising its size.
+is: the item goes back when the turn ends (dispatch.halt, from the Stop hook, or the next pass that
+finds the seat idle), and at the latest GRACE after the grace began or GRACE_BURN points past its
+mark, whatever the turn is doing. An XL has no envelope of its own: its points at the catalogue's rate
+are its envelope. Past 200% it is flagged for Scott (`checkpoint`) and keeps running; past 300% it is
+held like any other, with the same grace, unless Scott approved a new envelope (a larger size) first.
 """
 
 import json
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import catalogue, dispatch, store
@@ -65,7 +66,14 @@ FLOOR_REPOS = {
 }
 """Repos whose every change touches the machinery itself, and what it touches."""
 FLAGGED, STOPPED = 100, 200
-"""The stop rule's two marks, in percent of the envelope: flag the item; take it back to triage."""
+"""The stop rule's two marks, in percent of the envelope: flag the item; take it back to triage (for an
+XL, its checkpoint for Scott)."""
+XL_STOPPED = STOPPED + FLAGGED
+"""Where an XL goes back to triage: one more envelope past its checkpoint."""
+GRACE = timedelta(minutes=30)
+"""The longest a seat past its stop mark may go on with the turn it is in."""
+GRACE_BURN = 50
+"""Percent of its envelope past its stop mark at which a grace turn ends, however long it has run."""
 ENVELOPE_FLOOR = 0.5
 """Hours: no envelope is shorter, since a seat's start and one CI run take that much on their own."""
 PLACEHOLDER = "read it at the ref)"
@@ -236,15 +244,53 @@ def _burn(
     return burned, {"hours": round(hours, 2), "envelope_hours": round(limit, 2), "usd": row["cost_usd"]}
 
 
-def _level(burned: float) -> int | None:
-    percent = burned * 100
-    return STOPPED if percent >= STOPPED else FLAGGED if percent >= FLAGGED else None
+def _level(burned: float, xl: bool) -> int | None:
+    percent, stop = burned * 100, XL_STOPPED if xl else STOPPED
+    return next((mark for mark in (stop, STOPPED, FLAGGED) if percent >= mark), None)
+
+
+def _overdue(marked: dict[str, Any], mid_turn: bool, burned: float, now: datetime) -> bool:
+    """A grace turn is over: the seat is idle, or GRACE has run, or it burned GRACE_BURN more."""
+    began = marked.get("grace_at")
+    late = began is not None and now >= catalogue.parse(began) + GRACE
+    return not mid_turn or late or burned * 100 >= marked["level"] + GRACE_BURN
+
+
+def _checkpoint(size: int, level: int) -> bool:
+    """An XL past twice its envelope: flagged for Scott, still running."""
+    return level == STOPPED and size_label(size) == "XL"
+
+
+def _mark(row: dict[str, Any], level: int, graced: bool, now: datetime) -> tuple[dict[str, Any], str, str]:
+    """The stop mark an item newly at `level` gets, its note, and which of stop_rule's lists it joins.
+    `graced`: its seat is mid-turn and short of GRACE_BURN past the mark, so it may finish the turn."""
+    label = size_label(row["size"])
+    mark: dict[str, Any] = {"level": level}
+    if level == FLAGGED:
+        return mark, "past its envelope: report BLOCKED, or return it to triage", "over"
+    if _checkpoint(row["size"], level):
+        note = (
+            "past 200% of its XL envelope: flagged for Scott; at 300% it goes back to triage unless"
+            " he raises its size"
+        )
+        return {**mark, "checkpoint": True}, note, "held"
+    mark["reason"] = f"past {level}% of its {label} envelope: back to triage, held for Scott"
+    mark["grace"] = graced
+    if not mark["grace"]:
+        return mark, mark["reason"], "stopped"
+    mark["grace_at"] = dispatch.stamp(now)
+    note = (
+        f"{mark['reason']} when this turn ends, within {GRACE.seconds // 60} minutes: push the branch"
+        " and report where the work is"
+    )
+    return mark, note, "grace"
 
 
 def stop_rule(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, list[str]]:
-    """Flag each auto item a seat holds past its envelope (`over`). Past twice its envelope: an XL is
-    held for Scott with its seat (`held`); any other goes back to triage held for Scott, ending its
-    seat's session (`stopped`), once the turn it is in ends (`grace`). A mark whose item fell back under
+    """Flag each auto item a seat holds past its envelope (`over`), and an XL past twice it for Scott,
+    still running (`held`). Past its stop mark (twice its envelope, an XL's three times) it goes back
+    to triage held for Scott, ending its seat's session (`stopped`): once the turn it is in ends
+    (`grace`), or GRACE or GRACE_BURN later, whichever comes first. A mark whose item fell back under
     its envelope (Scott raised its size) is cleared. The caller holds the transaction."""
     now = now or datetime.now(UTC)
     sizes, rates = catalogue.envelopes(conn), catalogue.rate(conn)
@@ -252,37 +298,25 @@ def stop_rule(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str
     for found in conn.execute(HELD).fetchall():
         row = dict(found)
         burned, measured = _burn(row, sizes, rates, now)
-        level, extra = _level(burned), json.loads(row["extra"])
+        label = size_label(row["size"])
+        level, extra = _level(burned, label == "XL"), json.loads(row["extra"])
         marked = extra.get("stop") or {}
         if level is None:
             if marked:
                 kept = {key: value for key, value in extra.items() if key != "stop"}
                 store.update_item(conn, row["id"], {"extra": kept}, ACTOR, "stop")
             continue
-        mid_turn, label = row["turn"] == Turn.ACTIVE, size_label(row["size"])
-        checkpoint = level == STOPPED and label == "XL"
+        mid_turn = row["turn"] == Turn.ACTIVE
+        checkpoint = _checkpoint(row["size"], level)
         unchanged = (marked.get("since"), marked.get("level")) == (row["started"], level)
         if unchanged and bool(marked.get("checkpoint")) == checkpoint:  # a resize across XL is news
-            if marked.get("grace") and not mid_turn and dispatch.halt(conn, row["id"], ACTOR):
-                done["stopped"].append(row["id"])  # its turn ended, and no Stop hook said so
+            overdue = marked.get("grace") and _overdue(marked, mid_turn, burned, now)
+            if overdue and dispatch.halt(conn, row["id"], ACTOR):
+                done["stopped"].append(row["id"])
             continue
-        mark: dict[str, Any] = {"level": level, "since": row["started"], **measured}
-        if level == FLAGGED:
-            note = "past its envelope: report BLOCKED, or return it to triage"
-            kind = "over"
-        elif checkpoint:
-            mark["checkpoint"] = True
-            note = "past 200% of its XL envelope: held for Scott until he approves a new envelope (its size)"
-            kind = "held"
-        else:
-            mark["reason"] = f"past 200% of its {label} envelope: back to triage, held for Scott"
-            mark["grace"] = mid_turn
-            note = (
-                f"{mark['reason']} when this turn ends: push the branch and report where the work is"
-                if mid_turn
-                else mark["reason"]
-            )
-            kind = "grace" if mid_turn else "stopped"
+        graced = mid_turn and burned * 100 < level + GRACE_BURN
+        mark, note, kind = _mark(row, level, graced, now)
+        mark.update({"since": row["started"], **measured})
         store.update_item(conn, row["id"], {"extra": {**extra, "stop": mark}, "note": note}, ACTOR, "stop")
         if kind == "stopped":
             dispatch.halt(conn, row["id"], ACTOR)

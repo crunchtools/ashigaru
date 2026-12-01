@@ -1289,7 +1289,7 @@ def summary(conn: sqlite3.Connection, roster: list[dict[str, Any]]) -> dict[str,
 def _triaged(item: dict[str, Any]) -> tuple[str, str] | None:
     """Triage's NEEDS YOU: an item it keeps for Scott, held or waiting for his approval, or work a
     seat holds past its envelope (triage.stop_rule): Prime's, unless it is an XL past twice its
-    envelope (`checkpoint`), which waits on Scott's new envelope."""
+    envelope (`checkpoint`), still running, which waits on Scott's new envelope."""
     asked, stop = item["extra"].get("triage", {}), item["extra"].get("stop")
     if item["state"] == State.TRIAGE and asked.get("awaiting"):
         size = f"{asked.get('size')} points"
@@ -1302,7 +1302,7 @@ def _triaged(item: dict[str, Any]) -> tuple[str, str] | None:
             return (
                 "checkpoint",
                 f"XL past twice its envelope, {hours} h against {bound} h: approve a new envelope by"
-                " raising its size, or requeue it",
+                " raising its size, or requeue it; at three times it goes back to triage",
             )
         if stop.get("grace"):
             return (
