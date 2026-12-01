@@ -854,11 +854,11 @@ async def next_item(
             item = await run_in_threadpool(dispatch.next_item, conn, name, own)
         except store.Conflict as error:
             raise _conflict(error) from error
+        if item is not None and await request.is_disconnected():
+            await run_in_threadpool(dispatch.hand_back, conn, item, name)
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
         if item is not None and item.get("nudge"):
             return NextItem(item=Item.model_validate(item), brief=dispatch.nudge_brief(item))
-        if item is not None and await request.is_disconnected():
-            await run_in_threadpool(dispatch.unclaim, conn, item["id"], name)
-            return Response(status_code=status.HTTP_204_NO_CONTENT)
         if item is not None:
             fixed = store.get_item(conn, item["fixes"]) if item.get("fixes") else None
             return NextItem(item=Item.model_validate(item), brief=dispatch.brief(item, fixed))

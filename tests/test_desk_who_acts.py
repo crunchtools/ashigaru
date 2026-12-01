@@ -4,6 +4,7 @@ Scott, who a block waits on, and the Desk's one nudge to a stalled seat."""
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from http.client import CONFLICT, NO_CONTENT, OK
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -79,7 +80,7 @@ PRIMES = [
     need("blocked", blocked_on="prime"),
     need("blocked", blocked_on="seat"),
     need("blocked", blocked_on=None),
-    need("triage-approval", authored=True),
+    need("triage-approval", writers_pr=True),
 ]
 
 
@@ -91,13 +92,13 @@ def test_scotts_rows_stay_under_needs_you(row: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    "row", PRIMES, ids=lambda row: f"{row['why']}-{row.get('blocked_on')}-{row.get('authored')}"
+    "row", PRIMES, ids=lambda row: f"{row['why']}-{row.get('blocked_on')}-{row.get('writers_pr')}"
 )
 def test_primes_rows_go_to_prime_is_handling(row: dict[str, Any]) -> None:
     assert dispatch.who_acts(row) == dispatch.PRIME
     scott, prime = dispatch.route([row])
     assert (scott, len(prime)) == ([], 1)
-    assert "authored" not in prime[0]
+    assert "writers_pr" not in prime[0]
 
 
 # The day Prime has
@@ -221,7 +222,7 @@ def test_the_approval_of_a_writers_own_pr_is_primes(client: TestClient, conn: sq
         ('{"author": "someone", "trusted": true, "approved_by": "fatherlinux", "approved_head": "'
          + "b" * 40 + '", "triage": {"awaiting": "approval", "size": 5}}', stranger),
     )  # fmt: skip
-    assert dispatch.authored(store.get_item(conn, writer) or {})
+    assert dispatch.writers_pr(store.get_item(conn, writer) or {})
     assert board(conn) == ([("triage-approval", stranger)], [("triage-approval", writer)])
 
 
@@ -306,3 +307,29 @@ def test_a_free_seat_with_nothing_ready_still_waits(
 ) -> None:
     up_seat(conn, MINE, lane="exedore-max")
     assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=keys[MINE]).status_code == NO_CONTENT
+
+
+def test_a_nudge_the_hook_left_before_is_undone_and_sent_again(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = hold(client, conn)
+    heard = quiet(conn, work, minutes=45)
+    assert (dispatch.nudge(conn, MINE) or {}).get("nudge") == heard
+    dispatch.unnudge(conn, work, heard)
+    assert dispatch.NUDGE not in (store.get_item(conn, work) or {})["extra"]
+    assert (dispatch.nudge(conn, MINE) or {}).get("nudge") == heard
+
+
+def test_two_polls_racing_on_one_stall_send_one_nudge(
+    client: TestClient, conn: sqlite3.Connection, db: Path
+) -> None:
+    work = hold(client, conn)
+    quiet(conn, work, minutes=45)
+    other = store.connect(str(db))
+    try:
+        sent = [dispatch.nudge(conn, MINE), dispatch.nudge(other, MINE)]
+    finally:
+        other.close()
+    assert [found is not None for found in sent] == [True, False]
+    nudges = [event for event in store.events(conn, work) if event["source"] == dispatch.NUDGE]
+    assert len(nudges) == 1

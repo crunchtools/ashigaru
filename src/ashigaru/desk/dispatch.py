@@ -560,6 +560,26 @@ def nudge(
         return {**(store.get_item(conn, item["id"]) or item), "nudge": heard_at}
 
 
+def unnudge(conn: sqlite3.Connection, item_id: str, heard_at: str) -> None:
+    """Undo a nudge whose hook went away before the answer, as `unclaim` undoes a claim: the stall is
+    nudged again on the seat's next ask, if the item still records that nudge."""
+    with store.transaction(conn):
+        item = store.get_item(conn, item_id)
+        if item is None or item["extra"].get(NUDGE) != heard_at:
+            return
+        extra = {key: value for key, value in item["extra"].items() if key != NUDGE}
+        store.update_item(conn, item_id, {"extra": extra}, "desk", NUDGE)
+
+
+def hand_back(conn: sqlite3.Connection, item: dict[str, Any], seat: str) -> None:
+    """What `next` found for a hook that has gone: a nudge is undone (`unnudge`), a claim handed back
+    (`unclaim`)."""
+    if item.get("nudge"):
+        unnudge(conn, item["id"], item["nudge"])
+    else:
+        unclaim(conn, item["id"], seat)
+
+
 def nudge_brief(item: dict[str, Any], at: datetime | None = None) -> str:
     """What a stalled seat is told: how long it has been quiet, and that a wait loop is the usual cause."""
     since = datetime.strptime(item["nudge"], health.STAMP).replace(tzinfo=UTC)
@@ -1205,7 +1225,7 @@ def _held(item: dict[str, Any]) -> tuple[str, str]:
     return "held", f"{subject}{by}: approve with a lane label or close"
 
 
-def authored(item: dict[str, Any]) -> bool:
+def writers_pr(item: dict[str, Any]) -> bool:
     """Intake's item for a PR its author could write to, which therefore names no item (else intake
     would have linked it): a seat or Prime opened it, and Prime links or lands it. Trusted on its own
     author's say, not approved, and tied to a head, which only a PR has."""
@@ -1219,7 +1239,7 @@ def _needs(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "why": why,
         "blocked_on": item.get("blocked_on") if blocked else None,
-        "authored": authored(item),
+        "writers_pr": writers_pr(item),
         "work": item["id"],
         "seat": item.get("seat"),
         "mode": item["mode"],
@@ -1313,13 +1333,13 @@ def _silent_seat(seat: dict[str, Any], busy: dict[str, Any]) -> dict[str, Any]:
 def who_acts(need: dict[str, Any]) -> str:
     """SCOTT or PRIME, whoever moves the row next. Prime's: PRIME_ROWS, a block on auto work that does
     not wait on Scott (on Prime, a seat, or nobody named), and the approval of a writer's own PR
-    (`authored`). Scott's: the rest, his manual work blocked or not, holds, outsiders, triage's holds
+    (`writers_pr`). Scott's: the rest, his manual work blocked or not, holds, outsiders, triage's holds
     and the sizes he approves, and a seat stuck past a nudge."""
     why = need["why"]
     if why == "blocked":
         manual = need.get("mode") == Mode.MANUAL
         return SCOTT if manual or need.get("blocked_on") == BlockedOn.SCOTT else PRIME
-    if why in PRIME_ROWS or (why == "triage-approval" and need.get("authored")):
+    if why in PRIME_ROWS or (why == "triage-approval" and need.get("writers_pr")):
         return PRIME
     return SCOTT
 
@@ -1332,7 +1352,7 @@ def route(
     stale = stamp((at or datetime.now(UTC)) - ESCALATE_AFTER)
     scott, prime = [], []
     for need in needs:
-        row = {key: value for key, value in need.items() if key != "authored"}
+        row = {key: value for key, value in need.items() if key != "writers_pr"}
         if who_acts(need) == SCOTT:
             scott.append({**row, "escalated": False})
         elif need.get("since") and need["since"] <= stale:
