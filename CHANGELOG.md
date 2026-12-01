@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The el10 RPM build stage pins CentOS Stream 10's current index digest. Quay no longer serves the old one, so every PR's `check` failed creating the build container.
 - The web board's pipeline wraps its stations to a second row instead of clipping the last one on a narrow screen.
 - The web board no longer settles every subject on each load and 15-second refresh (`status(settle=False)`); the sweep and webhooks still do. A board render on production data went from about 500 ms to 20 ms.
 - NEEDS YOU flags an untagged CHANGELOG version only above the repo's newest tagged release: a gap
