@@ -15,6 +15,7 @@ reader's business: the web UI hides it for Scott's private work, as it hides the
 
 import re
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -75,14 +76,14 @@ def light(
     stuck = STALLED_AFTER + STUCK_AFTER
     quiet = (now or datetime.now(UTC)) - datetime.strptime(at, STAMP).replace(tzinfo=UTC) if at else stuck
     chased = item.get("mode") == Mode.AUTO and not seat.get("owner")
-    lights = (
-        (seat.get("turn") == Turn.ACTIVE, Health.MOVING),
-        (quiet < stuck and checking(conn, item), Health.CI),
-        (quiet < STALLED_AFTER, Health.MOVING),
-        (not chased, Health.QUIET),
-        (quiet < stuck, Health.STALLED),
+    lights: tuple[tuple[Callable[[], bool], Health], ...] = (
+        (lambda: seat.get("turn") == Turn.ACTIVE, Health.MOVING),
+        (lambda: quiet < stuck and checking(conn, item), Health.CI),
+        (lambda: quiet < STALLED_AFTER, Health.MOVING),
+        (lambda: not chased, Health.QUIET),
+        (lambda: quiet < stuck, Health.STALLED),
     )
-    return {"health": next((lit for applies, lit in lights if applies), Health.STUCK), "heard_at": at}
+    return {"health": next((lit for applies, lit in lights if applies()), Health.STUCK), "heard_at": at}
 
 
 def checking(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
