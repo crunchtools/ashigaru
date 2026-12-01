@@ -439,6 +439,16 @@ def test_an_untagged_version_shows_the_release_button_when_signed_in(
     assert 'name="repo" value="o/r"' in page and 'name="release" value="1.4.0"' in page
 
 
+def test_history_times_carry_their_utc_instant_for_the_browser_to_localize(
+    signed: TestClient, desk: dict[str, str]
+) -> None:
+    page = body(signed, f"/ui/items/{desk['queued']}")
+    found = re.search(
+        r'<time datetime="(\d{4}-\d\d-\d\dT\d\d:\d\d[^"]*)">(\d\d-\d\d \d\d:\d\d UTC)</time>', page
+    )
+    assert found, "a history line's time names its instant and says UTC until the script localizes it"
+
+
 def test_the_static_files_carry_their_hash_so_a_deploy_reaches_a_cached_browser(signed: TestClient) -> None:
     files = b"".join((ui_module.HERE / "static" / name).read_bytes() for name in ("desk.css", "desk.js"))
     stamp = hashlib.sha256(files).hexdigest()[:10]
