@@ -154,9 +154,10 @@ def ruling(conn: sqlite3.Connection, item: dict[str, Any], asked: TriageRequest,
     record = {"asked": asked.size or item["size"], "size": size, "floor": floored}
     record |= {"review": _review(item, asked, size), "by": who, "at": store.now(), **said}
     done_when = {"done_when": asked.done_when} if asked.done_when else {}
+    summary = {"summary": asked.summary} if asked.summary else {}
     lane = asked.lane or item["lane"]
     extra = {**item["extra"], "triage": record}
-    return {**premises, "size": size, "lane": lane, **done_when, **routed, "extra": extra}
+    return {**premises, "size": size, "lane": lane, **done_when, **summary, **routed, "extra": extra}
 
 
 # The automatic pass

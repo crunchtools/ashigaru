@@ -351,6 +351,16 @@ def test_assign_sets_an_items_outcome_before_assigning_it(desk: FakeDesk) -> Non
     assert assigned.body == {"seat": "Vertex 1"}
 
 
+def test_update_and_triage_send_the_summary(desk: FakeDesk) -> None:
+    desk.on("PATCH", "/v1/items/a1", (200, item()))
+    desk.on("POST", "/v1/items/a1/triage", (200, item()))
+    assert main(["update", "a1", "--summary", "Plain words."]) == 0
+    assert main(["triage", "a1", "--size", "2", "--summary", "Plain words."]) == 0
+    update, triaged = desk.seen
+    assert update.body == {"summary": "Plain words."}
+    assert triaged.body["summary"] == "Plain words."
+
+
 def test_assign_passes_an_empty_outcome_text_on(desk: FakeDesk) -> None:
     desk.on("PATCH", "/v1/items/a1", (200, item()))
     desk.on("POST", "/v1/items/a1/assign", (200, item(seat="Vertex 1", state="assigned")))
@@ -589,6 +599,12 @@ def test_create_queues_without_assigning(desk: FakeDesk, capsys: pytest.CaptureF
     }
     assert capsys.readouterr().out.splitlines()[1].startswith("a7")
     assert desk.calls("POST", "/v1/items/a7/assign") == []
+
+
+def test_create_sends_the_summary(desk: FakeDesk) -> None:
+    desk.on("POST", "/v1/items", (201, item(id="a7")))
+    assert main(["create", "--task", "t", "--summary", "Retries stop failing audits."]) == 0
+    assert desk.seen[0].body == {"task": "t", "summary": "Retries stop failing audits."}
 
 
 def test_create_prints_the_item_holding_a_subject_key(

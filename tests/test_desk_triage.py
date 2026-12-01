@@ -57,6 +57,12 @@ def test_an_s_is_queued_with_its_own_task_and_gatehouse_review(client: TestClien
     assert [row["id"] for row in client.get("/v1/triage", headers=keys[JOSUI]).json()] == []
 
 
+def test_triage_writes_the_summary_with_the_verdict(client: TestClient, keys: Keys) -> None:
+    item = in_triage(client)
+    queued = triaged(client, keys, item, size=2, task=TASK, summary="Retries stop failing audits.")
+    assert queued.json()["summary"] == "Retries stop failing audits."
+
+
 def test_the_machinery_is_at_least_m_and_waits_for_scott(client: TestClient, keys: Keys) -> None:
     desk = in_triage(client, repo=FLOOR_REPO)
     held = triaged(client, keys, desk, size=2, task=TASK).json()

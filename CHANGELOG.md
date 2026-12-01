@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The Item page says what the work is and where it stands, in plain words (a2115, crunchtools/ashigaru#317). **About** is the item's new `summary` (migration 21): two or three sentences for a PM, set by `triage --summary` or an admin's `update --summary` (and `desk_triage`, `desk_update`), or else by the seat's first WORKING report. **Where it is** is composed from what the Desk holds: the state, the PR (open, draft, merged, closed unmerged), its checks on the last head seen (not started, running, green, or red with the failing ones named), a release in flight, the health light with its age, and the seat's last report. Private items (manual, and Red Hat work) show neither.
 - A seat ending a turn on Josui's auto work wakes Prime through its `next`, whether or not it reported, so finished work never sits waiting for a sweep (Scott, 2026-12-01).
 - Briefs ask for a WORKING report every 10 minutes, which Scott reads on the item page.
 
@@ -24,7 +25,7 @@ All notable changes to this project are documented here. The format follows
 
 - The Desk's web UI installs on Android as an app (a2112, crunchtools/ashigaru#315): a manifest ("Ashigaru Desk", short name "Desk", standalone, start_url and scope `/ui`), 192 and 512 icons plus a maskable 512, all the 足軽 mark in the header's accent on the dark ground, which is also the favicon (SVG and 32 px PNG). A service worker scoped to `/ui` caches only the hashed static files and an offline page ("Desk is unreachable; check WireGuard"); pages, fragments and actions stay `no-store` and go to the network. All of it is served through the `/ui/static` allowlist behind the front secret. `tools/desk_icons.py` draws the icons from the pinned Shippori Mincho B1 font, byte for byte.
 - A health light on every working card and Item page (a2108, crunchtools/ashigaru#311): `moving` (the turn is active, or the seat gave a sign of life on the work within 30 minutes: a turn start or end, what its stop hook said, its own report or push, the assign), `ci` (the PR's checks are running), `stalled` (amber: an auto item, the seat quiet 30 minutes; Prime's round nudges it), `stuck` (red: stalled 2 more hours) or `quiet` (Scott's manual work, never chased). Blocked work shows none. Board rows carry `health` and `heard_at`.
-- `blocked_on` (`scott`, `prime`, `seat`) on items (a2113, crunchtools/ashigaru#316): who a `blocked` item waits on. `ashigaru update --blocked-on`, `PATCH /v1/items/{id}` and `desk_update` set it, a seat on its own item; a move to `blocked` naming nobody records `prime`, leaving `blocked` clears it, and setting it on an item that is not blocked is 409 `not-blocked` (migration 20).
+- `blocked_on` (`scott`, `prime`, `seat`) on items (a2113, crunchtools/ashigaru#316): who a `blocked` item waits on. `ashigaru update --blocked-on`, `PATCH /v1/items/{id}` and `desk_update` set it, a seat on its own item; a move to `blocked` naming nobody records `prime`, leaving `blocked` clears it, and setting it on an item that is not blocked is 409 `not-blocked` (migration 21).
 - PRIME IS HANDLING, the `prime` list on `GET /v1/status` and a collapsed section of the web board with Ask Prime on each row: `unlinked`, `closed-upstream`, `reopened-shipped`, `over-envelope`, `silent`, auto `blocked` items not waiting on Scott, and the approval of a writer's own PR that names no item. A row Prime leaves 24 hours moves to NEEDS YOU with `escalated: true`.
 - A stall nudge: when an auto item's light turns `stalled`, the seat's next `hook next` poll is answered once per stall with `[aN] stalled Nm: ...` (event source `nudge`). It reaches only a seat whose hook is still polling.
 - A health light on every working card and Item page (a2108, crunchtools/ashigaru#311): `moving` (the turn is active, or the seat gave a sign of life on the work within 30 minutes: a turn start or end, what its stop hook said, its own report or push, the assign), `ci` (the PR's checks are running), `stalled` (amber: an auto item, the seat quiet 30 minutes; the Desk nudges it once), `stuck` (red: stalled 2 more hours) or `quiet` (Scott's manual work, never chased). Blocked work shows none. Board rows carry `health` and `heard_at`.
@@ -42,6 +43,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The Item page's history keeps state changes, notes, reports and PR events; an event that only changes bookkeeping (`extra`, `check_after`, `verified_by`, `wrap`) is behind "Show all".
+- Seat briefs and the ashigaru skill ask for every report to be written for a PM: outcome first, plain words, no ids.
 - NEEDS YOU keeps only Scott's rows (a2113, #316): triage approvals and holds, held subjects, outsiders, his own seats and manual work, blocks that wait on him, and `stuck`. The rest of what the board listed there is now Prime's.
 - The /ashigaru skill gives Prime the PRIME IS HANDLING rows each round and says the Desk nudges stalled seats itself.
 - The Desk name at the top of every web page links back to the board.

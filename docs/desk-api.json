@@ -1747,6 +1747,18 @@
             "description": "Dedup key: repo#PR, repo#issue, RT#, repo:alert.",
             "title": "Subject Key"
           },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Two or three plain sentences on what the work achieves and why it matters, written at triage (or from the seat's first WORKING report).",
+            "title": "Summary"
+          },
           "task": {
             "default": "",
             "description": "One-line objective.",
@@ -2099,6 +2111,18 @@
             ],
             "title": "Subject Key"
           },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Two or three plain sentences: what the work achieves and why.",
+            "title": "Summary"
+          },
           "task": {
             "title": "Task",
             "type": "string"
@@ -2412,6 +2436,18 @@
               }
             ],
             "title": "Subject Key"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Two or three plain sentences: what the work achieves and why.",
+            "title": "Summary"
           },
           "task": {
             "anyOf": [
@@ -3592,6 +3628,18 @@
             ],
             "description": "Dedup key: repo#PR, repo#issue, RT#, repo:alert.",
             "title": "Subject Key"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Two or three plain sentences on what the work achieves and why it matters, written at triage (or from the seat's first WORKING report).",
+            "title": "Summary"
           },
           "task": {
             "default": "",
@@ -4992,6 +5040,18 @@
             ],
             "description": "Points on Cohn's scale: XS=1, S=2-3, M=5, L=8, XL=13+.",
             "title": "Size"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Two or three plain sentences on what the work achieves and why: set on the item.",
+            "title": "Summary"
           },
           "task": {
             "anyOf": [
@@ -7932,7 +7992,7 @@
     },
     "/v1/items/{item_id}/report": {
       "post": {
-        "description": "The report contract. A seat's DONE moves to review (Josui verifies) only on evidence: the item's\nPR head has a passing push from the seat holding it, in the session that took it (`POST\n.../pushes`); else 409 unproven, saying why, and the item stays as it was (working). BLOCKED moves\nto blocked, WORKING to working; CC-DONE marks the learnings memorized. Learned: none is not\nrecorded.",
+        "description": "The report contract. A seat's DONE moves to review (Josui verifies) only on evidence: the item's\nPR head has a passing push from the seat holding it, in the session that took it (`POST\n.../pushes`); else 409 unproven, saying why, and the item stays as it was (working). BLOCKED moves\nto blocked, WORKING to working; CC-DONE marks the learnings memorized. Learned: none is not\nrecorded. A WORKING report's text is also the item's `summary` when it has none.",
         "operationId": "report_v1_items__item_id__report_post",
         "parameters": [
           {

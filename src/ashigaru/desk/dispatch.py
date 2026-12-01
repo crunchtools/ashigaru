@@ -754,7 +754,10 @@ Fan out with Sonnet subagents (Agent tool, model sonnet) wherever the work split
 Every 10 minutes while you work, post progress Scott reads on the item page: `ashigaru report {id} \
 WORKING --text "<one plain sentence: what you just finished and what is next>"`. 15 minutes without one \
 turns the item amber.
-Report with `ashigaru report {id} <verb>`, and SendMessage to Josui Prime "DONE {id}: <result, PR link>" \
+Report with `ashigaru report {id} <verb>`. Scott reads these reports on the Desk: write each one for a \
+PM, outcome first, in plain words, with no item ids, shas, paths or codenames. Your first WORKING report \
+becomes the item's About when it has none: say in two or three sentences what the work achieves and \
+why it matters. Then SendMessage to Josui Prime "DONE {id}: <result, PR link>" \
 or "BLOCKED {id}: <what you need>", then "Findings: <one line per symptom: what broke, where, the \
 evidence>" or "Findings: none", then "Learned: <gotcha>" or "Learned: none". If you stop partway, \
 report what is finished and what is left.

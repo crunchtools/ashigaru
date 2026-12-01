@@ -1,7 +1,7 @@
 ---
 name: ashigaru
 description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, claim, file, split, release, triage, catalogue, pushes, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
-argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--approve] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
+argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--summary S] [--approve] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
 ---
 
 # /ashigaru
@@ -337,7 +337,12 @@ DONE is refused (409 `unproven`, saying why) until its PR head has a passing
 push from it; an item with no PR ships no code and goes to review on the seat's
 word, for Prime to verify; Prime's report is an override, kept in the item's events. BLOCKED takes
 the blocker as `--text`, WORKING a progress note, and `CC-DONE` marks the
-item's learnings memorized. A Learned of `none` records nothing.
+item's learnings memorized. A Learned of `none` records nothing. The first
+WORKING report becomes the item's About (`summary`) when it has none.
+
+Scott reads these reports on the Desk's Item page, under "Where it is", without
+the chat around them. A seat writes each one for a PM: outcome first, plain
+words, no item ids, shas, paths or codenames. Prime relays them the same way.
 
 ## `assign`
 
@@ -536,6 +541,9 @@ ashigaru triage a2105 --hold "outsider PR that touches the release workflow"
   item that still has intake's task, since a source's text is never a brief.
 - **Review** is prescribed here, never a second seat: `gatehouse` below M,
   `gatehouse+ai` from M and for any dependency bot's PR (`--review` overrides).
+- **`--summary`** is the item's About: two or three sentences, in /clarify's
+  plain words, on what it achieves and why it matters. The Item page shows it
+  above the facts. Write it here; `update --summary` fills one in later.
 - **`--fixes`** names the shipped item this one fixes. Its brief carries that
   item's PR and Learned line, its cost counts against that item in the
   catalogue, and that item's `reopened-shipped` flag clears.
@@ -590,7 +598,8 @@ turn and task to the Desk; `ashigaru hook statusline`, run from the seat's
 status line, reports its model, context, session tokens and cost for `usage`.
 `ashigaru hook next` runs on SessionStart, async with asyncRewake: it waits for
 the Desk to hand this free seat its next queued item and wakes it with the
-brief. Nothing flows until `ashigaru mark autodispatch --set on`.
+brief. Nothing is claimed until `ashigaru mark autodispatch --set on`; the Desk's own
+assign (`autoassign`, on unless set off) still delivers ready work through it.
 `ashigaru hook pre-push before|after` is a git hook, the seat image's step
 around sdlc's pre-push: `before` refuses the push of a seat that no longer
 holds the branch's item at its session (`not-holder`, `stale-session`), and

@@ -67,3 +67,11 @@ argparse refuses a value outside `choices` itself, and test_skill.py's drift tes
 choices for --blocked-on equal to the model's BlockedOn enum and its `--clear` list to the MCP tool's \
 fields, so a new or wrong value fails there. The API tests cover what each value does.
 """
+
+[[findings]]
+agent = "bugs"
+category = "bug"
+file = "src/ashigaru/desk/api.py"
+evidence = "if leaving == State.QUEUED and fields.get(\"size\", item[\"size\"]) is None:\n    raise ProblemError(..., \"unsized\")"
+status = "not-a-bug"
+reason = "Only an admin reaches it: a seat may move its item only to working, review or blocked (SEAT_STATES) and may not set size. An admin's PATCH out of triage is Josui's documented override (docs/desk-api.md, PATCH /items/{id}); the triage route is the checked door for everyone else."

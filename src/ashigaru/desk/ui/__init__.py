@@ -40,9 +40,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from .. import auth, catalogue, dispatch, health, releases, store, subjects
+from .. import auth, catalogue, ci, dispatch, health, releases, store, subjects
 from .. import outcomes as served
-from ..model import CLOSED, Health, Lane, Mode, SeatStatus, State, Wrap, size_label
+from ..model import (
+    CLOSED,
+    CIResult,
+    CIStatus,
+    Health,
+    Lane,
+    Mode,
+    SeatStatus,
+    State,
+    SubjectState,
+    Wrap,
+    size_label,
+)
 from . import session
 
 HERE = Path(__file__).parent
@@ -144,6 +156,30 @@ SPOKEN = ("blocked_reason", "result", "next", "note")
 FIELDS = ("state", "seat", "pr", "lane", "mode", "size")
 """An event's short fields the history names with their values."""
 QUIET = frozenset({"updated_at", "version", "epoch", "queued_at", "assigned_at", "closed_at", "cleared_at"})
+BOOKKEEPING = QUIET | {"extra", "check_after", "verified_by", "wrap"}
+"""An event that changes only these is the Desk's bookkeeping: the history keeps it behind Show all."""
+WHERE = {
+    State.PROPOSED: "Proposed, not yet approved",
+    State.TRIAGE: "Waiting for triage",
+    State.QUEUED: "Waiting for a seat",
+    State.ASSIGNED: "Handed to a seat, not started yet",
+    State.WORKING: "A seat is working on it",
+    State.BLOCKED: "Blocked",
+    State.REVIEW: "The seat says it is finished; Prime is checking it",
+    State.DONE: "Done",
+    State.WONTDO: "Closed: won't do",
+    State.ABANDONED: "Abandoned",
+}
+"""Where it is, first: its state in words."""
+PR_SAID = {
+    SubjectState.OPEN: "PR open",
+    SubjectState.MERGED: "PR merged",
+    SubjectState.CLOSED: "PR closed unmerged",
+}
+UNDER_WAY = frozenset({State.ASSIGNED, State.WORKING, State.BLOCKED, State.REVIEW})
+"""The states where an item with no PR says so ("no PR yet"): once work is under way, its absence is news."""
+FAILING_NAMED = 3
+"""How many failing checks Where it is names before it counts the rest."""
 LANES: dict[str, str] = {Lane.EXEDORE_MAX: "Exedore", Lane.DOLZA_MAX: "Dolza Max", Lane.VERTEX: "Vertex"}
 """The lanes Scott approves work into, and what the buttons call them."""
 ROW_ACTS = {
@@ -422,7 +458,12 @@ def _light(
         return None
     tone, label = LIGHTS[found["health"]]
     heard = _age(found["heard_at"])
-    return {"tone": tone, "label": label, "title": f"Last heard {heard}" + ("" if heard == "now" else " ago")}
+    return {
+        "tone": tone,
+        "label": label,
+        "heard": "just now" if heard == "now" else f"{heard} ago" if heard else "",
+        "title": f"Last heard {heard}" + ("" if heard == "now" else " ago"),
+    }
 
 
 def _now(
@@ -608,7 +649,7 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
     owned = _owners(roster)
     hidden = private(found, owned)
     holder = roster.get(found.get("seat") or "")
-    events = store.latest_events(conn, found["id"], HISTORY)
+    events = [_event(event, hidden) for event in store.latest_events(conn, found["id"], HISTORY)]
     return {
         "item": {
             "id": found["id"],
@@ -616,16 +657,61 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
             "actions": offered(conn, found, owned),
             "repo": None if hidden else found["repo"],
             "title": _private_title(found) if hidden else _title(found),
+            "about": None if hidden else found.get("summary"),
+            "where": None if hidden else _where(conn, found),
             "pills": [pill for pill in (_state_pill(found), _size_pill(found)) if pill],
             "steps": _steps(found["state"]),
             "light": _light(conn, found, holder),
             "now": _now(conn, found, holder, hidden),
             "meter": _big_meter(conn, found),
             "facts": [] if hidden else _facts(conn, found),
-            "history": [_event(event, hidden) for event in events],
+            "history": [event for event in events if not event["quiet"]],
+            "all_history": events if any(event["quiet"] for event in events) else [],
             "private": hidden,
         }
     }
+
+
+def _where(conn: sqlite3.Connection, row: Mapping[str, Any]) -> str:
+    """Where it is, in words, from what the Desk holds: its state, its PR and the PR's checks on the
+    head the Desk last saw, and the release in flight that ships it. The Desk holds nothing of a
+    review's findings, so it says nothing of them; a failing reviewer check is named with the rest."""
+    state = State(row["state"])
+    said = [WHERE[state] + (f" {_age(row['since'])}" if state == State.BLOCKED and row.get("since") else "")]
+    if state == State.QUEUED and row.get("after"):
+        waits = len(row["after"])
+        said[0] += f", after {waits} other item{'s' if waits > 1 else ''}"
+    said.extend(_pr_said(conn, row["pr"]) if row.get("pr") else ["no PR yet"] if state in UNDER_WAY else [])
+    if lease := releases.releasing(conn, row["id"]):
+        said.append(f"release {lease} in flight")
+    return " · ".join(said)
+
+
+def _pr_said(conn: sqlite3.Connection, pr: str) -> list[str]:
+    """The PR's state and, while it is open, its checks on the head the Desk last saw."""
+    found = subjects.get(conn, pr)
+    if found is None:
+        return ["PR named, not yet seen by the Desk"]
+    said = PR_SAID[SubjectState(found["state"])]
+    if found["state"] != SubjectState.OPEN:
+        return [said]
+    said = "draft " + said if found.get("draft") else said
+    if not found.get("head_sha"):
+        return [said]
+    return [said, _checks_said(ci.result(conn, pr.split("#", 1)[0], found["head_sha"]))]
+
+
+def _checks_said(result: CIResult) -> str:
+    """Not started, running, green, or red and which."""
+    if not result.checks:
+        return "checks not started"
+    if result.status == CIStatus.PENDING:
+        return f"checks running ({len(result.pending)} of {len(result.checks)} left)"
+    if result.status == CIStatus.SUCCESS:
+        return "checks green"
+    named = ", ".join(result.failing[:FAILING_NAMED])
+    more = len(result.failing) - FAILING_NAMED
+    return f"checks red: {named}" + (f" and {more} more" if more > 0 else "")
 
 
 def _state_pill(row: Mapping[str, Any]) -> dict[str, str]:
@@ -714,8 +800,9 @@ def _forge_url(key: str, kind: str) -> str | None:
     )
 
 
-def _event(event: Mapping[str, Any], hidden: bool) -> dict[str, str]:
-    """One history line: who, and what moved; free text only when the item is not private."""
+def _event(event: Mapping[str, Any], hidden: bool) -> dict[str, Any]:
+    """One history line: who, and what moved; free text only when the item is not private. `quiet`
+    when it changed only BOOKKEEPING."""
     patch = event["patch"]
     shown = [key for key in FIELDS if not (hidden and key == "pr")]
     named = [f"{key} {patch[key]}" for key in shown if patch.get(key) not in (None, "")]
@@ -730,6 +817,7 @@ def _event(event: Mapping[str, Any], hidden: bool) -> dict[str, str]:
         "at": f"{when[1]} {when[2]} UTC" if when else event["at"],
         "iso": event["at"],
         "text": f"{event['actor']}: " + " · ".join([*named, *spoken]),
+        "quiet": set(patch) <= BOOKKEEPING,
     }
 
 
