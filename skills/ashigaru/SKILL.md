@@ -598,7 +598,8 @@ turn and task to the Desk; `ashigaru hook statusline`, run from the seat's
 status line, reports its model, context, session tokens and cost for `usage`.
 `ashigaru hook next` runs on SessionStart, async with asyncRewake: it waits for
 the Desk to hand this free seat its next queued item and wakes it with the
-brief. Nothing flows until `ashigaru mark autodispatch --set on`.
+brief. Nothing is claimed until `ashigaru mark autodispatch --set on`; the Desk's own
+assign (`autoassign`, on unless set off) still delivers ready work through it.
 `ashigaru hook pre-push before|after` is a git hook, the seat image's step
 around sdlc's pre-push: `before` refuses the push of a seat that no longer
 holds the branch's item at its session (`not-holder`, `stale-session`), and
