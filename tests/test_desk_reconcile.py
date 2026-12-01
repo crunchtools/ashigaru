@@ -46,7 +46,7 @@ def test_a_silent_turn_past_the_limit_ends_without_touching_updated_at(
 ) -> None:
     seat(conn, "dead", ago(minutes=30), turn="active")
     conn.execute("UPDATE seats SET turn_started_at = ? WHERE name = 'dead'", (ago(hours=4),))
-    assert reconciling(db) == {"turns": 1, "tasks": 0, "silent": 0, "lapsed": 0, "unacked": 0}
+    assert reconciling(db) == {"turns": 1, "tasks": 0, "silent": 0, "lapsed": 0, "unacked": 0, "assigned": 0}
     found = row(conn, "dead")
     assert found["turn"] == "idle" and found["turn_reconciled_at"]
     assert found["updated_at"] == ago(minutes=30), "a dead seat still goes missing on time"
@@ -85,7 +85,7 @@ def test_a_day_idle_drops_an_unheld_seats_task_and_keeps_a_hold(conn: sqlite3.Co
     seat(conn, "idle", ago(hours=25), task="old first prompt", waiting_on="anything else?")
     seat(conn, "held", ago(hours=25), task="Scott's work", owner=store.MANUAL_OWNER, status="busy")
     seat(conn, "recent", ago(hours=1), task="today's first prompt")
-    assert reconciling(db) == {"turns": 0, "tasks": 1, "silent": 1, "lapsed": 0, "unacked": 0}
+    assert reconciling(db) == {"turns": 0, "tasks": 1, "silent": 1, "lapsed": 0, "unacked": 0, "assigned": 0}
     assert (row(conn, "idle")["task"], row(conn, "idle")["waiting_on"]) == (None, None)
     assert row(conn, "held")["task"] == "Scott's work"
     assert row(conn, "recent")["task"] == "today's first prompt"
@@ -176,7 +176,7 @@ def test_a_write_clears_silent_since_unless_it_sets_it(conn: sqlite3.Connection,
     assert row(conn, "quiet")["silent_since"] == ago(minutes=1)
 
 
-def test_a_silent_busy_seat_needs_scott_once(
+def test_a_silent_busy_seat_is_primes_once(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
 ) -> None:
     with store.transaction(conn):
@@ -186,7 +186,8 @@ def test_a_silent_busy_seat_needs_scott_once(
     seat(conn, SEAT, ago(minutes=80), status="busy", item=work)
     reconciling(db)
     board = client.get("/v1/status", headers=keys[JOSUI]).json()
-    silent = [need for need in board["needs_you"] if need["why"] == "silent"]
+    assert not [need for need in board["needs_you"] if need["why"] == "silent"]
+    silent = [need for need in board["prime"] if need["why"] == "silent"]
     assert [(need["seat"], need["work"], need["mode"]) for need in silent] == [(SEAT, work, "auto")]
     assert (
         silent[0]["text"].endswith(f"check the seat or wrap {work}") and "silent since" in silent[0]["text"]

@@ -16,7 +16,7 @@ import pytest
 from conftest import up_seat
 from fastapi.testclient import TestClient
 
-from ashigaru.desk import auth, releases, store
+from ashigaru.desk import auth, dispatch, releases, store
 from ashigaru.desk import ui as ui_module
 from ashigaru.desk.api import create_app
 
@@ -180,7 +180,8 @@ def test_without_the_front_secret_every_ui_path_is_404(
         ui.headers["X-Ashigaru-Front"] = header
     for path in (
         "/ui", "/ui/seats", f"/ui/items/{seeded['working']}", "/ui/fragment/board",
-        "/ui/static/desk.css", "/ui/static/desk.js",
+        "/ui/static/desk.css", "/ui/static/desk.js", "/ui/static/sw.js", "/ui/static/manifest.webmanifest",
+        "/ui/static/icon-192.png", "/ui/static/offline.html",
     ):  # fmt: skip
         response = ui.get(path)
         assert response.status_code == HTTPStatus.NOT_FOUND, path
@@ -430,10 +431,11 @@ def untagged(conn: sqlite3.Connection, desk: dict[str, str]) -> dict[str, str]:
     return {"id": item_id, "repo": "o/r", "version": "1.4.0"}
 
 
-def test_an_untagged_version_shows_the_release_button_when_signed_in(
+def test_an_untagged_version_shows_the_release_button_on_its_item_not_the_board(
     signed: TestClient, https: TestClient, untagged: dict[str, str]
 ) -> None:
-    page = body(signed, "/ui")
+    assert "Ask Prime to release" not in body(signed, "/ui"), "Prime's item, not Scott's NEEDS YOU"
+    page = body(signed, f"/ui/items/{untagged['id']}")
     assert "Ask Prime to release" in page
     assert f'action="/ui/items/{untagged["id"]}/release"' in page
     assert 'name="repo" value="o/r"' in page and 'name="release" value="1.4.0"' in page
@@ -450,22 +452,12 @@ def test_history_times_carry_their_utc_instant_for_the_browser_to_localize(
 
 
 def test_the_static_files_carry_their_hash_so_a_deploy_reaches_a_cached_browser(signed: TestClient) -> None:
-    files = b"".join((ui_module.HERE / "static" / name).read_bytes() for name in ("desk.css", "desk.js"))
+    files = b"".join(path.read_bytes() for path, _ in ui_module.STATIC.values())
     stamp = hashlib.sha256(files).hexdigest()[:10]
     page = body(signed, "/ui")
     assert f'href="/ui/static/desk.css?v={stamp}"' in page
     assert f'src="/ui/static/desk.js?v={stamp}"' in page
-
-
-def test_an_untagged_version_no_lease_named_links_to_its_release_notes(
-    signed: TestClient, conn: sqlite3.Connection
-) -> None:
-    first_seen = (datetime.now(UTC) - releases.GRACE - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with store.transaction(conn):
-        store.set_mark(conn, releases.UNTAGGED, json.dumps({"o/r": {"2.0.0": first_seen}}), "desk")
-    page = body(signed, "/ui")
-    assert 'href="https://github.com/o/r/blob/HEAD/CHANGELOG.md"' in page
-    assert "o/r 2.0.0 is in its release notes but was never published." in page
+    assert f'data-sw="/ui/static/sw.js?v={stamp}"' in page, "a deploy installs a new service worker"
 
 
 def test_asking_for_a_release_notes_the_item_that_leased_it(
@@ -685,3 +677,124 @@ def test_the_session_cookie_is_locked_down_and_stored_only_as_a_hash(
     assert value not in "".join(str(cell) for cell in stored[0])
     assert stored[0][0] == auth.digest(value)
     assert keys.scott not in "".join(str(cell) for cell in stored[0])
+
+
+# The health light and the Now line
+
+WORKING_LANE = "exedore-max"
+
+
+def ago(**delta: int) -> str:
+    return (datetime.now(UTC) - timedelta(**delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def quiet_for(conn: sqlite3.Connection, item_id: str, seat: str, **delta: int) -> None:
+    """Age everything the seat said on the item, so its last sign of life is `delta` ago."""
+    when = ago(**delta)
+    conn.execute("UPDATE items SET assigned_at = ? WHERE id = ?", (when, item_id))
+    conn.execute("UPDATE events SET at = ? WHERE item_id = ?", (when, item_id))
+    conn.execute(
+        "UPDATE seats SET turn = 'idle', turn_started_at = ?, turn_ended_at = ?, said_at = ? WHERE name = ?",
+        (when, when, when, seat),
+    )
+
+
+def reported(conn: sqlite3.Connection, item_id: str, note: str) -> None:
+    with store.transaction(conn):
+        store.update_item(conn, item_id, {"state": "working", "note": note}, HOLDER)
+
+
+def test_a_working_card_shows_its_light_and_now_line(ui: TestClient, conn: sqlite3.Connection) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(conn, task="Wire the audit", state="working", mode="auto", lane=WORKING_LANE, seat=HOLDER)
+    reported(conn, work, "Wiring the audit step. More to come.")
+    quiet_for(conn, work, HOLDER, minutes=45)
+    page = body(ui, "/ui")
+    assert 'class="light warn"' in page and "stalled" in page
+    assert "Now: Wiring the audit step." in page and "More to come" not in page
+    assert "Now: Wiring the audit step. · 45 min" in page
+
+
+def test_a_private_item_shows_no_now_text_on_the_card_or_the_page(
+    ui: TestClient, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    up_seat(conn, "Dolza 1 - Vertex", lane="vertex")
+    manual = put(conn, task="Mine", state="working", mode="manual", seat=HOLDER)
+    red_hat = put(conn, task="Theirs", state="working", mode="auto", lane="vertex", seat="Dolza 1 - Vertex")
+    for work, seat in ((manual, HOLDER), (red_hat, "Dolza 1 - Vertex")):
+        with store.transaction(conn):
+            store.update_item(conn, work, {"state": "working", "note": "SECRET-NOW-RH"}, seat)
+    for path in ("/ui", f"/ui/items/{manual}", f"/ui/items/{red_hat}"):
+        page = body(ui, path)
+        assert "SECRET-NOW-RH" not in page and "Now:" not in page
+    assert 'class="light' in body(ui, "/ui")
+
+
+def test_the_item_page_shows_the_light_and_now_line(ui: TestClient, conn: sqlite3.Connection) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(conn, task="Wire the audit", state="working", mode="auto", lane=WORKING_LANE, seat=HOLDER)
+    reported(conn, work, "Wiring the audit step")
+    quiet_for(conn, work, HOLDER, minutes=5)
+    page = body(ui, f"/ui/items/{work}")
+    assert 'class="light ok"' in page and "moving" in page
+    assert "Now: Wiring the audit step · 5 min" in page
+    assert "Now:" in body(ui, f"/ui/fragment/item?id={work}")
+
+
+def test_a_stuck_item_asks_for_a_requeue_an_ask_or_a_close(
+    signed: TestClient, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(conn, task="Wire the audit", state="working", mode="auto", lane=WORKING_LANE, seat=HOLDER)
+    quiet_for(conn, work, HOLDER, hours=3)
+    page = body(signed, "/ui")
+    needs = page.split("Needs you", 1)[1].split("Intake", 1)[0]
+    assert "A seat is stuck" in needs and 'class="light bad"' in page
+    for verb in ("requeue", "ask", "wontdo"):
+        assert f'action="/ui/items/{work}/{verb}"' in needs
+
+
+def test_a_row_prime_acts_on_sits_under_prime_is_handling_with_an_ask(
+    signed: TestClient, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(
+        conn,
+        task="Wire the audit",
+        state="blocked",
+        mode="auto",
+        lane=WORKING_LANE,
+        seat=HOLDER,
+        blocked_reason="needs a rebase",
+        blocked_on="prime",
+    )
+    page = body(signed, "/ui")
+    needs, handled = page.split("Prime is handling", 1)
+    assert f'/ui/items/{work}"' not in needs
+    handled = handled.split('class="pipe"', 1)[0]
+    assert f'href="/ui/items/{work}"' in handled
+    assert f'action="/ui/items/{work}/ask"' in handled
+    assert f'action="/ui/items/{work}/requeue"' not in handled
+
+
+def test_a_row_prime_left_for_a_day_returns_to_needs_you_marked(
+    signed: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatch, "ESCALATE_AFTER", timedelta(0))
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(
+        conn,
+        task="Wire the audit",
+        state="blocked",
+        mode="auto",
+        lane=WORKING_LANE,
+        seat=HOLDER,
+        blocked_reason="needs a rebase",
+        blocked_on="prime",
+    )
+    page = body(signed, "/ui")
+    assert "Prime is handling" not in page
+    needs = page.split("Needs you", 1)[1].split("Intake", 1)[0]
+    assert f'href="/ui/items/{work}"' in needs
+    assert "Prime hasn&#39;t acted" in needs

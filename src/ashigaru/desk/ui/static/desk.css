@@ -49,7 +49,8 @@ a:hover { text-decoration: underline; }
 header.top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--paper);
   display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding-block: 14px; border-bottom: 1px solid var(--rule); }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--paper); }
-.brand { display: flex; align-items: baseline; gap: 10px; }
+.brand { display: flex; align-items: baseline; gap: 10px; color: var(--ink); text-decoration: none; }
+.brand:hover { text-decoration: none; }
 .brand h1 { font-family: var(--f-display); font-weight: 800; font-size: 22px; letter-spacing: .01em; }
 .brand .kanji { font-family: var(--f-display); color: var(--ai); font-size: 18px; }
 nav.tabs { display: flex; gap: 4px; margin-left: auto; flex-wrap: wrap; }
@@ -98,6 +99,13 @@ nav.tabs a[aria-current="page"] { background: var(--ai); color: var(--sheet); }
 .pill.warn { background: var(--warn-wash); color: var(--warn); }
 .pill.bad { background: var(--bad-wash); color: var(--bad); }
 .pill.idle { background: var(--paper); color: var(--idle); }
+.light { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.light i { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); }
+.light.ok i { background: var(--ok); }
+.light.ai i { background: var(--ai); }
+.light.warn i { background: var(--warn); }
+.light.bad i { background: var(--bad); }
+.now { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 .meter { height: 6px; background: var(--paper); border-radius: 3px; position: relative; overflow: visible; }
 .meter i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--ai); }
 .meter.warn i { background: var(--warn); }

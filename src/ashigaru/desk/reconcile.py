@@ -23,8 +23,12 @@ hook will ever end. Every EVERY seconds, and at startup, one run:
    the seat missing (never picked), its session and work kept: a seat idle between
    turns is not a dead one. Like (1), the silence counts from no earlier than the
    Desk's own start;
-5. queues again an item `next` handed a seat that the seat's next turn has not
-   acknowledged (it would be `working`) within ACK_AFTER: the brief never arrived.
+5. queues again an item `next` handed a seat, or the Desk assigned one (6), that the
+   seat's next turn has not acknowledged (it would be `working`) within ACK_AFTER: the
+   brief never arrived;
+6. assigns, in each lane, the oldest ready auto item queued for ASSIGN_AFTER to a seat
+   free that long (dispatch.auto_assign), unless the `autoassign` mark is `off`. The
+   seat's `next` delivers it. Like (5), it waits until the Desk has been up that long.
 
 After each run the timer runs triage's pass (`triage_pass`): the obvious cases (triage.auto_pass) and
 the stop rule (triage.stop_rule), which flags an auto item a seat holds past its size's envelope for
@@ -83,9 +87,10 @@ UNACKED = """
           SELECT e.source FROM events e
           WHERE e.item_id = i.id AND json_extract(e.patch, '$.state') = 'assigned'
           ORDER BY e.seq DESC LIMIT 1
-      ) = 'next'
+      ) IN ('next', 'autoassign')
 """
-"""Items a seat's `next` claimed whose turn never acknowledged them; an assign by Josui is his to chase."""
+"""Items a seat's `next` claimed, or the Desk assigned, whose turn never acknowledged them; an assign by
+Josui is his to chase."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -105,8 +110,8 @@ def _up(started: datetime | None, now: datetime, span: timedelta) -> bool:
 
 def run(db_path: str, settings: Settings, started: datetime | None = None) -> dict[str, int]:
     """One reconcile on its own connection: how many turns it ended, tasks it dropped, seats it flagged
-    silent, sessions it ended and claims it queued again. A silence is measured from no earlier than
-    `started`, when the Desk came up."""
+    silent, sessions it ended, claims it queued again and items it assigned. A silence is measured from
+    no earlier than `started`, when the Desk came up."""
     now = datetime.now(UTC)
     heard = now - HEARTBEAT
     quiet = now - settings.silent
@@ -139,13 +144,14 @@ def run(db_path: str, settings: Settings, started: datetime | None = None) -> di
                 if started is None or started <= quiet
                 else 0
             )
+            assigned = dispatch.auto_assign(conn, now) if _up(started, now, dispatch.ASSIGN_AFTER) else []
     finally:
         conn.close()
-    if ended or dropped or flagged or lapsed or unacked:
+    if ended or dropped or flagged or lapsed or unacked or assigned:
         LOG.info(
             "seat reconcile: %d turns ended, %d tasks dropped, %d seats silent, %d sessions ended,"
-            " %d claims queued",
-            ended, dropped, flagged, len(lapsed), len(unacked),
+            " %d claims queued, %d items assigned",
+            ended, dropped, flagged, len(lapsed), len(unacked), len(assigned),
         )  # fmt: skip
     return {
         "turns": ended,
@@ -153,6 +159,7 @@ def run(db_path: str, settings: Settings, started: datetime | None = None) -> di
         "silent": flagged,
         "lapsed": len(lapsed),
         "unacked": len(unacked),
+        "assigned": len(assigned),
     }
 
 

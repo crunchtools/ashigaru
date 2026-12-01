@@ -8,6 +8,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Prime is woken, not polled for (Scott, 2026-12-01): `next` for Josui Prime answers `{item: null, brief}` once a seat or Scott writes to an item through the API since the `wake` mark (a report, a note, Ask Prime, a UI button), naming items, writers and fields, never their text, and otherwise once an hour while auto work is open, so a Prime interrupted by mistake is started again. The brief ends with the Prime round.
+- `create` is back for Josui and Scott, so a finding reaches the Desk without filing an issue: the item lands in `triage` with no seat or subject; a `subject_key`, `seat` or `assign` in the same call is 422.
+
+### Changed
+
+- Josui's `assign` is delivered by the seat's own `next` hook as the Desk's fixed brief (its standing limits forbid filing any issue or ticket) within `ACK_AFTER`, so no hand-written brief is needed; after that, a quiet seat gets the stall nudge. The skill no longer tells Prime to file an issue to get work onto the Desk.
+
+- The Desk's web UI installs on Android as an app (a2112, crunchtools/ashigaru#315): a manifest ("Ashigaru Desk", short name "Desk", standalone, start_url and scope `/ui`), 192 and 512 icons plus a maskable 512, all the 足軽 mark in the header's accent on the dark ground, which is also the favicon (SVG and 32 px PNG). A service worker scoped to `/ui` caches only the hashed static files and an offline page ("Desk is unreachable; check WireGuard"); pages, fragments and actions stay `no-store` and go to the network. All of it is served through the `/ui/static` allowlist behind the front secret. `tools/desk_icons.py` draws the icons from the pinned Shippori Mincho B1 font, byte for byte.
+- A health light on every working card and Item page (a2108, crunchtools/ashigaru#311): `moving` (the turn is active, or the seat gave a sign of life on the work within 30 minutes: a turn start or end, what its stop hook said, its own report or push, the assign), `ci` (the PR's checks are running), `stalled` (amber: an auto item, the seat quiet 30 minutes; Prime's round nudges it), `stuck` (red: stalled 2 more hours) or `quiet` (Scott's manual work, never chased). Blocked work shows none. Board rows carry `health` and `heard_at`.
+- `blocked_on` (`scott`, `prime`, `seat`) on items (a2113, crunchtools/ashigaru#316): who a `blocked` item waits on. `ashigaru update --blocked-on`, `PATCH /v1/items/{id}` and `desk_update` set it, a seat on its own item; a move to `blocked` naming nobody records `prime`, leaving `blocked` clears it, and setting it on an item that is not blocked is 409 `not-blocked` (migration 20).
+- PRIME IS HANDLING, the `prime` list on `GET /v1/status` and a collapsed section of the web board with Ask Prime on each row: `unlinked`, `closed-upstream`, `reopened-shipped`, `over-envelope`, `silent`, auto `blocked` items not waiting on Scott, and the approval of a writer's own PR that names no item. A row Prime leaves 24 hours moves to NEEDS YOU with `escalated: true`.
+- A stall nudge: when an auto item's light turns `stalled`, the seat's next `hook next` poll is answered once per stall with `[aN] stalled Nm: ...` (event source `nudge`). It reaches only a seat whose hook is still polling.
+- A health light on every working card and Item page (a2108, crunchtools/ashigaru#311): `moving` (the turn is active, or the seat gave a sign of life on the work within 30 minutes: a turn start or end, what its stop hook said, its own report or push, the assign), `ci` (the PR's checks are running), `stalled` (amber: an auto item, the seat quiet 30 minutes; the Desk nudges it once), `stuck` (red: stalled 2 more hours) or `quiet` (Scott's manual work, never chased). Blocked work shows none. Board rows carry `health` and `heard_at`.
+- NEEDS YOU `stuck`: auto work whose seat is stuck, with Requeue, Ask Prime and Won't do.
+- A Now line on each working card: the newest of the item's last WORKING or BLOCKED report and what the seat's stop hook last said, its first sentence clipped to 140 characters, with its age (`now`, `now_at`). The web UI hides it for private items, as it hides the task; the API and CLI rows carry it.
+- The `stop` hook sends the lead sentence of the seat's last message as `said` (300 characters), retried once without it when an older Desk answers 422. The seat row gains `said`, `said_at` and `turn_ended_at` (migration 19); a `/clear` drops `said`.
+- The Desk assigns on its own: each reconcile pass, per lane, the oldest ready auto item queued 10 minutes goes to an unheld, idle, up seat free that long. The seat's `next` hook delivers it even with `autodispatch` off; unacknowledged in 10 minutes it returns to the queue. `ashigaru mark autoassign --set off` turns it off; on by default.
 - The Desk's web UI, phase 2 (a2098, crunchtools/ashigaru#305): Scott signs in once per device
   (`/ui/signin`, his own admin key; a session cookie holds a random id stored as its SHA-256 in the new
   `ui_sessions` table, migration 18) and acts from NEEDS YOU rows and the Item page: approve into a lane,
@@ -18,11 +35,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- NEEDS YOU keeps only Scott's rows (a2113, #316): triage approvals and holds, held subjects, outsiders, his own seats and manual work, blocks that wait on him, and `stuck`. The rest of what the board listed there is now Prime's.
+- The /ashigaru skill gives Prime the PRIME IS HANDLING rows each round and says the Desk nudges stalled seats itself.
+- The Desk name at the top of every web page links back to the board.
 - The web UI shows history times in the viewer's own time zone: the page carries each UTC instant, and the browser rewrites it as local time with the zone's name. Without the script, it reads "UTC".
 - Needs You lists every blocked item, a seat's included, so Scott can requeue or ask about one a seat holds.
-- Every Needs You row on the web board links somewhere: its item, the item whose release lease named the version, a version's release notes, the Seats page, or the subject's source. An untagged version reads "Version never published".
+- Every Needs You row on the web board links somewhere: its item, the Seats page, or the subject's source.
 - A Needs You card that links is tappable anywhere, with a chevron; its buttons stay their own targets.
 - The web UI's stylesheet and script URLs carry a hash of their content, so a deploy reaches a browser that cached the old ones.
+- A stranded release version (CHANGELOG heads it, no tag past the hour's grace) now opens an auto item in Prime's lane keyed `owner/repo@version` and closes itself once the tag appears, instead of an `untagged` card on NEEDS YOU (#309). An item whose subject closed at the source while its only wait is a release lease in flight no longer shows as `closed-upstream`: Prime's pipeline finishes it; one waiting on an open child, or on a release owed and not in flight, still does.
 - The /ashigaru skill says a seat restart is safe and needs no go-ahead: every seat resumes its conversation (`--resume`). It no longer says a restart ends a seat's conversation.
 - The /ashigaru skill says a finding is not work: Prime never files an issue or ticket to turn a finding, a test or its own fix into a Desk item.
 - CI: a release dispatch takes optional `item` and `includes` inputs (sdlc 0.23.0), so the release PR's
@@ -30,6 +51,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The web board reads again as soon as its tab is visible, since a phone freezes background tabs and the page came back with data from half an hour earlier. The live dot turns amber once the data is more than a minute old.
 - The el10 RPM build stage pins CentOS Stream 10's current index digest. Quay no longer serves the old one, so every PR's `check` failed creating the build container.
 - The web board's pipeline wraps its stations to a second row instead of clipping the last one on a narrow screen.
 - The web board no longer settles every subject on each load and 15-second refresh (`status(settle=False)`); the sweep and webhooks still do. A board render on production data went from about 500 ms to 20 ms.

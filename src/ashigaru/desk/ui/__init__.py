@@ -19,15 +19,20 @@ source.
 Scott's own sessions are his: a seat he holds (`owner`), and any item it holds, is manual, or sits in
 the Vertex lane, shows as "Your session" with its id, state and meter, never its task, prompt,
 question or history text. That keeps his Red Hat work off a page a browser renders.
+
+Work under way carries a health light (health.py) and a Now line, what its seat is doing and how long
+ago, on its card and its Item page. The light carries no text and shows for every item; the Now line
+follows the same privacy rule as the task and is left out for Scott's own work.
 """
 
 import hashlib
 import hmac
 import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -35,9 +40,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from .. import auth, catalogue, dispatch, releases, store, subjects
+from .. import auth, catalogue, dispatch, health, releases, store, subjects
 from .. import outcomes as served
-from ..model import CLOSED, Lane, Mode, SeatStatus, State, Wrap, size_label
+from ..model import CLOSED, Health, Lane, Mode, SeatStatus, State, Wrap, size_label
 from . import session
 
 HERE = Path(__file__).parent
@@ -49,8 +54,27 @@ HEADER = "X-Ashigaru-Front"
 STATIC = {
     "desk.css": (HERE / "static" / "desk.css", "text/css"),
     "desk.js": (HERE / "static" / "desk.js", "text/javascript"),
+    "sw.js": (HERE / "static" / "sw.js", "text/javascript"),
+    "manifest.webmanifest": (HERE / "static" / "manifest.webmanifest", "application/manifest+json"),
+    "offline.html": (HERE / "static" / "offline.html", "text/html"),
+    "icon.svg": (HERE / "static" / "icon.svg", "image/svg+xml"),
+    "icon-32.png": (HERE / "static" / "icon-32.png", "image/png"),
+    "icon-192.png": (HERE / "static" / "icon-192.png", "image/png"),
+    "icon-512.png": (HERE / "static" / "icon-512.png", "image/png"),
+    "icon-maskable-512.png": (HERE / "static" / "icon-maskable-512.png", "image/png"),
 }
-"""The UI's static files, by name: each one's fixed path and media type, so no request picks a path."""
+"""The UI's static files, by name: each one's fixed path and media type, so no request picks a path.
+The manifest, the service worker and the icons make the Desk installable on a phone (tools/desk_icons.py
+draws the icons)."""
+SCOPE = "/ui"
+"""The installed app's scope, and its service worker's: `/ui`, not `/ui/`, so it holds the board's own
+URL, its start_url."""
+FRESH = {
+    "sw.js": {"Cache-Control": "no-cache", "Service-Worker-Allowed": SCOPE},
+    "manifest.webmanifest": {"Cache-Control": "no-cache"},
+}
+"""Headers for the files a browser fetches by their bare name: it checks each time, so a deploy reaches
+an installed app. sw.js may claim `/ui`, above its own directory."""
 STAMP = hashlib.sha256(b"".join(path.read_bytes() for path, _ in STATIC.values())).hexdigest()[:10]
 TEMPLATES.globals["stamp"] = STAMP
 """The static files' hash, on their URLs, so a deploy that changes them reaches a browser that cached them."""
@@ -106,14 +130,14 @@ NEEDS_TITLE = {
     "stale": "Your seat went quiet",
     "silent": "A seat went silent",
     "unlinked": "A PR names no item",
-    "untagged": "Version never published",
     "closed-upstream": "Closed at the source",
     "reopened-shipped": "Shipped work reopened",
     "triage-approval": "Approve a size",
     "triage-held": "Held at triage",
     "over-envelope": "Past its estimate",
+    "stuck": "A seat is stuck",
 }
-BAD = frozenset({"blocked", "stale", "silent", "over-envelope"})
+BAD = frozenset({"blocked", "stale", "silent", "over-envelope", "stuck"})
 AI = frozenset({"waiting"})
 SPOKEN = ("blocked_reason", "result", "next", "note")
 """An event's free-text fields: the history quotes them, unless the item is private."""
@@ -128,9 +152,21 @@ ROW_ACTS = {
     "triage-approval": ("approve", "return"),
     "blocked": ("requeue", "ask", "wontdo"),
     "over-envelope": ("requeue", "ask", "wontdo"),
-    "untagged": ("release",),
+    "stuck": ("requeue", "ask", "wontdo"),
 }
 """The actions each NEEDS YOU row carries, of those its item allows (`actions`)."""
+PRIME_ACTS = ("ask",)
+"""The one action a PRIME IS HANDLING row carries: Scott's nudge to Prime."""
+LIGHTS = {
+    Health.MOVING: ("ok", "moving"),
+    Health.CI: ("ai", "waiting on CI"),
+    Health.STALLED: ("warn", "stalled"),
+    Health.STUCK: ("bad", "stuck"),
+    Health.QUIET: ("idle", "quiet"),
+}
+"""Each light's tone and label."""
+NOWABLE = frozenset({State.ASSIGNED, State.WORKING, State.BLOCKED})
+"""The states a Now line shows for."""
 REQUEUES = frozenset({State.ASSIGNED, State.WORKING, State.BLOCKED})
 REASSIGNS = frozenset({State.QUEUED, *REQUEUES})
 STALE = "It changed since you loaded it."
@@ -226,11 +262,11 @@ def fragment(
 
 @router.get("/ui/static/{name}")
 def static_file(who: Scott, name: str) -> FileResponse:
-    """desk.css and desk.js, behind the same front as the pages."""
+    """The CSS, the JS and what installs the Desk, behind the same front as the pages."""
     if name not in STATIC:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     path, media = STATIC[name]
-    return FileResponse(path, media_type=media)
+    return FileResponse(path, media_type=media, headers=FRESH.get(name))
 
 
 def _render(template: str, context: dict[str, Any], code: int = status.HTTP_200_OK) -> HTMLResponse:
@@ -274,17 +310,19 @@ SAID = {
 def board(conn: sqlite3.Connection) -> dict[str, Any]:
     """NEEDS YOU, a station per stage (the last, the done items of the last day, sealed), and the
     tally."""
-    found, owned = dispatch.status(conn, settle=False), _owned(conn)
+    found, roster = dispatch.status(conn, settle=False), _roster(conn)
+    owned = _owners(roster)
     held = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
     summary = found["summary"]
     return {
         "needs": [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)],
+        "prime": [_need(conn, need, owned, PRIME_ACTS) for need in found.get("prime", [])],
         "stations": [
             _station(
                 SHIPPED if State.DONE in states else label,
                 [row for row in held if row["state"] in states],
                 empty,
-                owned,
+                partial(_card, owned=owned, roster=roster, conn=conn),
             )
             for label, states, empty in STAGES
         ],
@@ -305,7 +343,9 @@ def _shipped(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [row for row in done if row["kind"] != "outcome" and (row["closed_at"] or "") >= since]
 
 
-def _station(label: str, rows: list[dict[str, Any]], empty: str, owned: set[str]) -> dict[str, Any]:
+def _station(
+    label: str, rows: list[dict[str, Any]], empty: str, card: Callable[..., dict[str, Any]]
+) -> dict[str, Any]:
     sealed = label == SHIPPED
     return {
         "label": label,
@@ -313,13 +353,20 @@ def _station(label: str, rows: list[dict[str, Any]], empty: str, owned: set[str]
         "hot": label in HOT and bool(rows),
         "quiet": not rows,
         "empty": empty,
-        "cards": [_card(row, owned, sealed) for row in rows],
+        "cards": [card(row, sealed=sealed) for row in rows],
     }
 
 
-def _card(row: dict[str, Any], owned: set[str], sealed: bool) -> dict[str, Any]:
+def _card(
+    row: dict[str, Any],
+    *,
+    owned: set[str],
+    sealed: bool,
+    roster: Mapping[str, Mapping[str, Any]],
+    conn: sqlite3.Connection,
+) -> dict[str, Any]:
     """A station's card: the task (or Your session), the seat, one pill (blocked, past its estimate,
-    waiting on triage or another item, else its size) and the burn meter."""
+    waiting on triage or another item, else its size), the light, the Now line and the burn meter."""
     meter = None if sealed else _meter(row)
     state, triage = row["state"], (row.get("extra") or {}).get("triage", {})
     sized = {"text": f"{size_label(row['size'])} · {row['size']}", "tone": ""} if row.get("size") else None
@@ -344,14 +391,49 @@ def _card(row: dict[str, Any], owned: set[str], sealed: bool) -> dict[str, Any]:
         "href": f"/ui/items/{row['id']}",
         "seat": _seat_label(row["seat"]) if row.get("seat") else None,
         "pill": pill,
+        "light": _light(conn, row, roster.get(row.get("seat") or "")),
+        "now": _now(conn, row, roster.get(row.get("seat") or ""), private(row, owned)),
         "meter": meter,
         "sealed": sealed,
     }
 
 
-def _owned(conn: sqlite3.Connection) -> set[str]:
+def _roster(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """Every seat row by name."""
+    return {seat["name"]: seat for seat in dispatch.seats(conn)}
+
+
+def _owners(roster: Mapping[str, Mapping[str, Any]]) -> set[str]:
     """The seats Scott holds."""
-    return {seat["name"] for seat in dispatch.seats(conn) if seat["owner"]}
+    return {name for name, seat in roster.items() if seat["owner"]}
+
+
+def _owned(conn: sqlite3.Connection) -> set[str]:
+    return _owners(_roster(conn))
+
+
+def _light(
+    conn: sqlite3.Connection, row: Mapping[str, Any], seat: Mapping[str, Any] | None
+) -> dict[str, str] | None:
+    """The item's health light, from its seat: tone, label and when the seat was last heard. None when
+    it is not under way on a seat the Desk knows. It carries no text, so private work shows it too."""
+    found = health.light(conn, dict(row), dict(seat)) if seat else None
+    if found is None:
+        return None
+    tone, label = LIGHTS[found["health"]]
+    heard = _age(found["heard_at"])
+    return {"tone": tone, "label": label, "title": f"Last heard {heard}" + ("" if heard == "now" else " ago")}
+
+
+def _now(
+    conn: sqlite3.Connection, row: Mapping[str, Any], seat: Mapping[str, Any] | None, hidden: bool
+) -> dict[str, str] | None:
+    """What the seat is doing and how long ago; None for private work, which shows no text, and for
+    work with nothing said yet."""
+    if hidden or row.get("state") not in NOWABLE:
+        return None
+    found = health.now_line(conn, dict(row), dict(seat) if seat else None)
+    return {"text": found["now"], "age": _age(found["now_at"])} if found["now"] else None
 
 
 def private(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
@@ -397,20 +479,21 @@ def _meter(row: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
-    """A NEEDS YOU row, with the actions that answer it: for an untagged version, a note to the item
-    whose release lease named it, when one did."""
+def _need(
+    conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str], acts: tuple[str, ...] | None = None
+) -> dict[str, Any]:
+    """A NEEDS YOU row, with the actions that answer it: `acts` where given (PRIME IS HANDLING's rows
+    all offer the same), else its reason's."""
     why, work = need["why"], need.get("work")
-    if why == "untagged":
-        work = releases.leased_by(conn, need.get("repo") or "", need.get("version") or "")
     row = store.get_item(conn, work) if work else None
-    order = ROW_ACTS.get(why, ())
+    order = ROW_ACTS.get(why, ()) if acts is None else acts
     asked = [a for a in offered(conn, row, owned, need) if a["verb"] in order] if row is not None else []
     return {
-        **_need_text(need, row if work == need.get("work") else None, owned),
+        **_need_text(need, row, owned),
         "title": NEEDS_TITLE.get(why, why),
         "ident": need.get("work") or (_seat_label(need["seat"]) if need.get("seat") else ""),
         "tone": "bad" if why in BAD else "ai" if why in AI else "",
+        "escalated": bool(need.get("escalated")),
         "href": _need_href(need, row),
         "target": {"id": row["id"], "version": row["version"]} if row is not None else None,
         "actions": sorted(asked, key=lambda a: order.index(a["verb"])),
@@ -418,12 +501,10 @@ def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) ->
 
 
 def _need_href(need: Mapping[str, Any], row: Mapping[str, Any] | None) -> str:
-    """Where a NEEDS YOU row leads: its item, else the item whose release lease named the version,
-    else the version's release notes, a seat's row on the Seats page, or the subject at its source."""
+    """Where a NEEDS YOU row leads: its item, else a seat's row on the Seats page, or the subject at
+    its source."""
     if row is not None:
         return f"/ui/items/{row['id']}"
-    if need["why"] == "untagged":
-        return f"https://github.com/{need.get('repo')}/blob/HEAD/CHANGELOG.md"
     if need.get("seat"):
         return "/ui/seats"
     ref = need.get("ref") or need.get("url") or ""
@@ -440,9 +521,6 @@ def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: se
         ref = row.get("ref") or ""
         source = {"text": row.get("subject_key") or ref, "href": ref} if ref.startswith("https://") else None
         return {"text": _clip(_title(row), TEXT_WIDTH), "source": source}
-    if need["why"] == "untagged":
-        told = f"{need.get('repo')} {need.get('version')} is in its release notes but was never published."
-        return {"text": told, "source": None}
     told = _clip(" ".join(part for part in (need.get("task"), need.get("text")) if part), TEXT_WIDTH)
     return {"text": told or None, "source": None}
 
@@ -464,7 +542,7 @@ def offered(
     awaiting = extra.get("triage", {}).get("awaiting") if state == State.TRIAGE else None
     auto = row.get("mode") == Mode.AUTO
     free = _free_seats(conn, row.get("lane")) if auto and state in REASSIGNS else []
-    untagged = need if need is not None and need["why"] == "untagged" else None
+    untagged = releases.stranded_by(conn, row["id"]) if need is None else None
     chosen = row.get("lane") or Lane.EXEDORE_MAX
     lanes = [{"value": value, "label": label, "selected": value == chosen} for value, label in LANES.items()]
     seats = [{"value": name, "label": _seat_label(name), "selected": False} for name in free]
@@ -526,8 +604,10 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item")
     (found,) = catalogue.annotate(conn, [found])
-    owned = _owned(conn)
+    roster = _roster(conn)
+    owned = _owners(roster)
     hidden = private(found, owned)
+    holder = roster.get(found.get("seat") or "")
     events = store.latest_events(conn, found["id"], HISTORY)
     return {
         "item": {
@@ -538,6 +618,8 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
             "title": _private_title(found) if hidden else _title(found),
             "pills": [pill for pill in (_state_pill(found), _size_pill(found)) if pill],
             "steps": _steps(found["state"]),
+            "light": _light(conn, found, holder),
+            "now": _now(conn, found, holder, hidden),
             "meter": _big_meter(conn, found),
             "facts": [] if hidden else _facts(conn, found),
             "history": [_event(event, hidden) for event in events],

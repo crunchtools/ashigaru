@@ -374,20 +374,25 @@ def with_outcome(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
 
 
-RETIRED_CREATE = (
-    "create is retired: an item's id comes from intake. File the work where it lives (an issue, a PR, or "
-    "an RT ticket); intake records it in triage, and triage moves it to queued for an assign"
-)
-
-
 @router.post(
-    "/v1/items", tags=["items"], status_code=status.HTTP_201_CREATED, responses=errors(401, 403, 410)
+    "/v1/items", tags=["items"], status_code=status.HTTP_201_CREATED, responses=errors(401, 403, 409, 422)
 )
 def create_item(conn: Conn, who: Admin, body: ItemCreate) -> Item:
-    """Retired: always 410 (`code` retired), so no id is minted outside intake and no work skips
-    triage (`ashigaru create`, and `ashigaru assign --task`, which sent `assign` here). The body is
-    still read as before, so a client sees the refusal, not a validation error."""
-    raise ProblemError(status.HTTP_410_GONE, RETIRED_CREATE, "retired")
+    """Josui or Scott records work that has no issue, PR or ticket behind it, a finding above all, so
+    nothing has to be filed to reach the Desk. It lands in `triage` whatever the body says, unassigned
+    and seatless: triage sizes and queues it, and `assign` hands it out. A subject_key is intake's."""
+    fields = body.model_dump(exclude_unset=True)
+    if fields.get("assign") is not None or fields.get("seat"):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "create records in triage; triage it, then assign it"
+        )
+    if fields.get("subject_key"):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "a subject_key comes from intake")
+    fields.pop("assign", None)
+    with store.transaction(conn):
+        fields = with_outcome(conn, {**fields, "state": State.TRIAGE}, who.name)
+        item_id = store.insert_item(conn, fields, who.name, "create")
+    return Item.model_validate(store.get_item(conn, item_id))
 
 
 @router.get("/v1/items/{item_id}", tags=["items"], responses=errors(401, 404))
@@ -631,15 +636,18 @@ def advance(
 def board(conn: Conn, who: Who) -> Board:
     """`ashigaru status`, the board a person reads: each busy seat with its work, how long it has held
     it, its last check-in and its whole task; the free and missing seats by name; how many seats are
-    up and items open; and NEEDS YOU: each manual seat idle on what it last said, Scott's blocked work,
-    and subjects held for his approval. A seat other than an admin sees only its own question."""
+    up and items open; NEEDS YOU: each manual seat idle on what it last said, Scott's blocked work,
+    and subjects held for his approval; and PRIME IS HANDLING (`prime`), the rows Prime acts on, until
+    a day without Prime acting brings one back to NEEDS YOU (`escalated`). A seat other than an admin
+    sees only its own question."""
     found = dispatch.status(conn)
-    needs = [
-        need
-        for need in found["needs_you"]
-        if need["why"] != "waiting" or who.admin or need["seat"] == who.name
-    ]
-    return Board.model_validate({**found, "needs_you": needs, "changes": changes.read(conn, who.name)})
+    needs, prime = (
+        [need for need in found[key] if need["why"] != "waiting" or who.admin or need["seat"] == who.name]
+        for key in ("needs_you", "prime")
+    )
+    return Board.model_validate(
+        {**found, "needs_you": needs, "prime": prime, "changes": changes.read(conn, who.name)}
+    )
 
 
 @router.get("/v1/changes", tags=["views"], responses=errors(401, 422))
@@ -829,8 +837,12 @@ async def next_item(
     listening, and a claim made as it left is handed back); 409 when the seat cannot take work, its
     `code` saying why: busy or held (for now: ask again later), unseen or no-lane, or stale-session for
     a session the Desk has ended. Asking renews the seat's lease. The seat's next turn acknowledges a
-    claim; one not acknowledged in ACK_AFTER goes back to the queue."""
+    claim; one not acknowledged in ACK_AFTER goes back to the queue. A busy seat whose auto item has
+    gone `stalled` is answered once per stall with that item and a nudge as its `brief`
+    (`dispatch.nudge`), which wakes the seat as a brief does; nothing is claimed."""
     own_seat(who, name)
+    if name == dispatch.PRIME_SEAT:
+        return await _prime_next(request, conn, query.wait)
     headers = request.headers
     own = _own(
         who, name, guard(epoch=headers.get("X-Ashigaru-Epoch"), session=headers.get("X-Ashigaru-Session"))
@@ -850,14 +862,35 @@ async def next_item(
         except store.Conflict as error:
             raise _conflict(error) from error
         if item is not None and await request.is_disconnected():
-            await run_in_threadpool(dispatch.unclaim, conn, item["id"], name)
+            await run_in_threadpool(dispatch.hand_back, conn, item, name)
             return Response(status_code=status.HTTP_204_NO_CONTENT)
         if item is not None:
-            fixed = store.get_item(conn, item["fixes"]) if item.get("fixes") else None
-            return NextItem(item=Item.model_validate(item), brief=dispatch.brief(item, fixed))
+            return _seat_brief(conn, item)
         if loop.time() + NEXT_TICK > until:
             return Response(status_code=status.HTTP_204_NO_CONTENT)
         await asyncio.sleep(NEXT_TICK)
+
+
+def _seat_brief(conn: Conn, item: dict[str, Any]) -> NextItem:
+    """What `next` hands the seat with the item: a nudge for a stall, else the Desk's brief."""
+    if item.get("nudge"):
+        return NextItem(item=Item.model_validate(item), brief=dispatch.nudge_brief(item))
+    fixed = store.get_item(conn, item["fixes"]) if item.get("fixes") else None
+    return NextItem(item=Item.model_validate(item), brief=dispatch.brief(item, fixed))
+
+
+async def _prime_next(request: Request, conn: Conn, wait: float) -> NextItem | Response:
+    """Prime's `next`: no work is claimed for Prime; it waits up to `wait` for a wake
+    (dispatch.prime_wake) and hands it back as the brief that rewakes Prime's session."""
+    loop = asyncio.get_running_loop()
+    until = loop.time() + wait
+    while not await request.is_disconnected():
+        if (brief := await run_in_threadpool(dispatch.prime_wake, conn)) is not None:
+            return NextItem(brief=brief)
+        if loop.time() + NEXT_TICK > until:
+            break
+        await asyncio.sleep(NEXT_TICK)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

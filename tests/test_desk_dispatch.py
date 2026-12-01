@@ -327,7 +327,7 @@ def test_one_long_poll_rides_out_a_wrap_and_claims_once_the_item_closes(
     client.post(f"/v1/items/{first}/wrap", headers=keys[JOSUI], json={"stage": "wrapping"})
     caller = auth.Caller(name=MINE, role=Role.SEAT, key_id="k")
     answer = asyncio.run(api.next_item(cast(Request, Wrapped()), conn, caller, MINE, NextWait(wait=WAIT)))
-    assert isinstance(answer, NextItem) and answer.item.id == second
+    assert isinstance(answer, NextItem) and answer.item is not None and answer.item.id == second
 
 
 def test_unclaim_leaves_work_that_moved_on_alone(

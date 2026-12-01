@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .model import CLOSED, State, Wrap
+from .model import CLOSED, BlockedOn, State, Wrap
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -393,13 +393,26 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX ui_sessions_expiry ON ui_sessions(expires_at);
     """,
+    # Additive: what a seat last said (its stop hook's lead sentence) and when, kept across turns for the
+    # board's Now line, and when its turn last went idle, which the health light reads.
+    """
+    ALTER TABLE seats ADD COLUMN said TEXT;
+    ALTER TABLE seats ADD COLUMN said_at TEXT;
+    ALTER TABLE seats ADD COLUMN turn_ended_at TEXT;
+    """,
+    # Additive: who a blocked item waits on (scott, prime or seat), which routes its row to NEEDS YOU or
+    # PRIME IS HANDLING. A block already recorded names nobody, which is Prime's.
+    """
+    ALTER TABLE items ADD COLUMN blocked_on TEXT;
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {
     "kind": "story", "parent": None, "subject_key": None, "task": "", "done_when": None, "ref": None,
     "repo": None, "lane": None, "seat": None, "mode": "auto", "after": [], "check_after": None,
-    "result": None, "next": None, "learned": None, "note": None, "blocked_reason": None, "memorized": False,
-    "verified_by": None, "priority": 0, "wrap": None, "filed_by": None, "filed_under": None,
+    "result": None, "next": None, "learned": None, "note": None, "blocked_reason": None,
+    "blocked_on": None, "memorized": False, "verified_by": None, "priority": 0, "wrap": None,
+    "filed_by": None, "filed_under": None,
     "assigned_at": None, "queued_at": None, "closed_at": None, "cleared_at": None, "expires_at": None,
     "extra": {}, "pr": None, "landed_at": None, "epoch": None, "size": None, "cost_usd": None,
     "source_closed_at": None, "fixes": None,
@@ -411,13 +424,13 @@ INSERT_ITEM = """
         id, kind, parent, subject_key, task, done_when, ref, repo, lane, seat, mode, state, after,
         check_after, result, next, learned, note, blocked_reason, memorized, verified_by, priority, wrap,
         filed_by, filed_under, created_at, updated_at, assigned_at, queued_at, closed_at, cleared_at,
-        expires_at, extra, pr, landed_at, epoch, size, cost_usd, source_closed_at, fixes
+        expires_at, extra, pr, landed_at, epoch, size, cost_usd, source_closed_at, fixes, blocked_on
     ) VALUES (
         :id, :kind, :parent, :subject_key, :task, :done_when, :ref, :repo, :lane, :seat, :mode, :state,
         :after, :check_after, :result, :next, :learned, :note, :blocked_reason, :memorized, :verified_by,
         :priority, :wrap, :filed_by, :filed_under, :created_at, :updated_at, :assigned_at, :queued_at,
         :closed_at, :cleared_at, :expires_at, :extra, :pr, :landed_at, :epoch, :size, :cost_usd,
-        :source_closed_at, :fixes
+        :source_closed_at, :fixes, :blocked_on
     )
 """
 
@@ -431,7 +444,8 @@ UPDATE_ITEM = """
         created_at = :created_at, updated_at = :updated_at, assigned_at = :assigned_at,
         queued_at = :queued_at, closed_at = :closed_at, cleared_at = :cleared_at,
         expires_at = :expires_at, extra = :extra, pr = :pr, landed_at = :landed_at, epoch = :epoch,
-        size = :size, cost_usd = :cost_usd, source_closed_at = :source_closed_at, fixes = :fixes
+        size = :size, cost_usd = :cost_usd, source_closed_at = :source_closed_at, fixes = :fixes,
+        blocked_on = :blocked_on
     WHERE id = :id
 """
 
@@ -544,11 +558,12 @@ UPSERT_SEAT = """
     INSERT INTO seats (
         name, lane, status, owner, turn, task, item, since, updated_at, model, billing, context_used,
         context_window, session_id, session_tokens, session_cost_usd, session_booked_usd, turn_started_at,
-        waiting_on, turn_reconciled_at, silent_since, epoch, lease_until
+        waiting_on, turn_reconciled_at, silent_since, epoch, lease_until, said, said_at, turn_ended_at
     ) VALUES (
         :name, :lane, :status, :owner, :turn, :task, :item, :since, :updated_at, :model, :billing,
         :context_used, :context_window, :session_id, :session_tokens, :session_cost_usd, :session_booked_usd,
-        :turn_started_at, :waiting_on, :turn_reconciled_at, :silent_since, :epoch, :lease_until
+        :turn_started_at, :waiting_on, :turn_reconciled_at, :silent_since, :epoch, :lease_until, :said,
+        :said_at, :turn_ended_at
     )
     ON CONFLICT (name) DO UPDATE SET
         lane = excluded.lane, status = excluded.status, owner = excluded.owner, turn = excluded.turn,
@@ -558,7 +573,8 @@ UPSERT_SEAT = """
         session_tokens = excluded.session_tokens, session_cost_usd = excluded.session_cost_usd,
         session_booked_usd = excluded.session_booked_usd, turn_started_at = excluded.turn_started_at,
         waiting_on = excluded.waiting_on, turn_reconciled_at = excluded.turn_reconciled_at,
-        silent_since = excluded.silent_since, epoch = excluded.epoch, lease_until = excluded.lease_until
+        silent_since = excluded.silent_since, epoch = excluded.epoch, lease_until = excluded.lease_until,
+        said = excluded.said, said_at = excluded.said_at, turn_ended_at = excluded.turn_ended_at
 """
 
 SEAT_DEFAULTS: dict[str, Any] = {
@@ -566,6 +582,7 @@ SEAT_DEFAULTS: dict[str, Any] = {
     "model": None, "billing": None, "context_used": None, "context_window": None, "session_id": None,
     "session_tokens": None, "session_cost_usd": 0.0, "session_booked_usd": 0.0, "turn_started_at": None,
     "waiting_on": None, "turn_reconciled_at": None, "silent_since": None, "epoch": 0, "lease_until": None,
+    "said": None, "said_at": None, "turn_ended_at": None,
 }  # fmt: skip
 
 # Scott's hold follows the mode of the item a seat holds: `manual` hands it to him, `auto` to Josui.
@@ -928,7 +945,7 @@ def update_item(
     current = {key: value for key, value in found.items() if key != "version"}
     at, patch = fields.get("at") or now(), {key: value for key, value in fields.items() if key != "at"}
     _unknown(patch)
-    patch = _stamp(_seated(current, patch), at)
+    patch = _stamp(_blocking(current, _seated(current, patch)), at)
     after = {**current, **patch, "id": item_id}
     _busy(conn, after)
     _seal(conn, current, patch)
@@ -941,6 +958,20 @@ def update_item(
     _link(conn, item_id, patch, actor)
     for seat in dict.fromkeys((current["seat"], after["seat"]) if set(patch) & OCCUPANCY_FIELDS else ()):
         occupy(conn, seat, at)
+
+
+def _blocking(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """Who the item waits on moves with its block: a move to blocked that names nobody waits on Prime,
+    and a move out of blocked waits on no one. Conflict (not-blocked) for a `blocked_on` on an item
+    that stays out of blocked."""
+    state = patch.get("state", current["state"])
+    if state != State.BLOCKED:
+        if patch.get("blocked_on") is not None:
+            raise Conflict(f"{current['id']} is {state}: only a blocked item waits on someone", "not-blocked")
+        return {**patch, "blocked_on": None} if current.get("blocked_on") is not None else patch
+    if patch.get("state") == State.BLOCKED and "blocked_on" not in patch:
+        return {**patch, "blocked_on": BlockedOn.PRIME}
+    return patch
 
 
 def expire_proposed(conn: sqlite3.Connection) -> list[str]:
@@ -1042,27 +1073,44 @@ def had_session(conn: sqlite3.Connection, seat: str, session_id: str) -> bool:
 def write_seat(conn: sqlite3.Connection, name: str, fields: dict[str, Any]) -> dict[str, Any]:
     """Create or patch a seat row; the caller holds the transaction.
 
-    `since` moves when `status` does, `turn_started_at` when the turn goes active; callers set neither.
-    A new turn or a /clear (task back to null) drops `waiting_on`, unless the same write sets it.
+    `since` moves when `status` does, `turn_started_at` when the turn goes active, `turn_ended_at` when it
+    goes idle, `said_at` when `said` is sent; callers set none of them. A new turn or a /clear (task back
+    to null) drops `waiting_on`, unless the same write sets it; only a /clear drops `said`.
     Any write clears `silent_since`, unless the same write sets it: a write proves the seat alive.
     """
     at = now()
     current = get_seat(conn, name) or {**SEAT_DEFAULTS, "status": None, "since": at}
-    stamps: dict[str, Any] = {}
-    if "status" in fields and fields["status"] != current["status"]:
-        stamps["since"] = at
-    if fields.get("turn") == "active" and current["turn"] != "active":
-        stamps["turn_started_at"] = at
-    active = fields.get("turn") == "active"
-    fresh = active or ("task" in fields and fields["task"] is None)
     seat = {
-        **SEAT_DEFAULTS, **current, **({"waiting_on": None} if fresh else {}),
-        **({"turn_reconciled_at": None} if active else {}), "silent_since": None, **fields, **stamps,
-        "name": name, "updated_at": at,
+        **SEAT_DEFAULTS, **current, **_seat_drops(fields), "silent_since": None, **fields,
+        **_seat_stamps(current, fields, at), "name": name, "updated_at": at,
     }  # fmt: skip
     seat["status"] = seat["status"] or SEAT_DEFAULTS["status"]
     conn.execute(UPSERT_SEAT, seat)
     return seat
+
+
+def _seat_drops(fields: dict[str, Any]) -> dict[str, Any]:
+    """What a seat write forgets: a new turn, `waiting_on` and the reconcile mark; a /clear (task back
+    to null), `waiting_on` and `said`."""
+    active = fields.get("turn") == "active"
+    cleared = "task" in fields and fields["task"] is None
+    return {
+        **({"waiting_on": None} if active or cleared else {}),
+        **({"said": None, "said_at": None} if cleared else {}),
+        **({"turn_reconciled_at": None} if active else {}),
+    }
+
+
+def _seat_stamps(current: dict[str, Any], fields: dict[str, Any], at: str) -> dict[str, Any]:
+    """The times a seat write moves: `since` with status, the turn's start and end, `said_at`."""
+    turn = fields.get("turn")
+    moved = (
+        ("since", "status" in fields and fields["status"] != current["status"]),
+        ("turn_started_at", turn == "active" and current["turn"] != "active"),
+        ("turn_ended_at", turn == "idle" and current["turn"] == "active"),
+        ("said_at", bool(fields.get("said"))),
+    )
+    return {key: at for key, applies in moved if applies}
 
 
 # Identities and keys

@@ -39,3 +39,31 @@ file = "src/ashigaru/desk/api.py"
 evidence = "row = dispatch.record_push(conn, item_id, who.name, body.model_dump(), _own(who, who.name, checked))"
 status = "not-a-bug"
 reason = "Accepted by design while CI is off (pipeline plan v5, section 1a): the row is the seat's own word, bound to the PR's real head sha and the seat's epoch, so it stops skipped hooks, stale seats and early DONE but not a seat that forges it on purpose. dispatch.unproven is the one seam where CI's check run replaces it when CI returns."
+
+[[findings]]
+agent = "bugs"
+category = "bug"
+file = "src/ashigaru/desk/releases.py"
+evidence = "if repo not in tagged or version in found.get(repo, {}):\n    continue\ntags = tagged[repo]\nwhy = \"tagged\" if f\"v{version}\" in tags or version in tags else \"superseded by a tagged release\"\nstore.update_item(conn, row[\"id\"], {\"state\": State.DONE, \"result\": why}, ACTOR, SOURCE)"
+status = "not-a-bug"
+reason = "The item exists only because a CHANGELOG heading claimed an untagged release; once a successful read of that repo no longer finds the version untagged, nothing claims it any more and there is nothing left to tag, so the work is settled. Re-heading the same version after removing it would not be filed again (the closed item keeps the key), which is the existing rule for a stranded version closed by hand."
+
+[[findings]]
+agent = "performance"
+category = "performance"
+file = "src/ashigaru/desk/ui/__init__.py"
+evidence = "\"light\": _light(conn, row, roster.get(row.get(\"seat\") or \"\")),\n\"now\": _now(conn, row, roster.get(row.get(\"seat\") or \"\"), private(row, owned)),"
+status = "not-a-bug"
+reason = "Bounded, not N+1 over the board: health.light returns before any query unless the card is assigned or working on its seat (one per seat, twelve seats), and the Now line reads only held and blocked cards; every other card costs two dict lookups. The CI lookup is now lazy, read only when the light depends on it."
+
+[[findings]]
+agent = "tests"
+category = "testing"
+file = "src/ashigaru/cli/__main__.py"
+evidence = "\"--blocked-on\": (\"scott\", \"prime\", \"seat\"),"
+status = "not-a-bug"
+reason = """
+argparse refuses a value outside `choices` itself, and test_skill.py's drift test holds the CLI's \
+choices for --blocked-on equal to the model's BlockedOn enum and its `--clear` list to the MCP tool's \
+fields, so a new or wrong value fails there. The API tests cover what each value does.
+"""
