@@ -221,7 +221,8 @@ class _Fields(BaseModel):
     note: str | None = None
     blocked_reason: str | None = None
     blocked_on: BlockedOn | None = Field(
-        None, description="Who the block waits on, with state blocked: scott, prime (the default) or seat."
+        default=None,
+        description="Who the block waits on, with state blocked: scott, prime (the default) or seat.",
     )
     memorized: bool | None = None
     verified_by: str | None = None

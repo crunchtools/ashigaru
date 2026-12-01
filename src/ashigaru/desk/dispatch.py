@@ -557,7 +557,7 @@ def nudge(
             return None
         item, heard_at = found
         store.update_item(conn, item["id"], {"extra": {**item["extra"], NUDGE: heard_at}}, "desk", NUDGE)
-        return {**store.get_item(conn, item["id"]), "nudge": heard_at}
+        return {**(store.get_item(conn, item["id"]) or item), "nudge": heard_at}
 
 
 def nudge_brief(item: dict[str, Any], at: datetime | None = None) -> str:
