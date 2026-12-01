@@ -212,7 +212,7 @@ def _release(
 ) -> str:
     """Ask Prime to release a merged, untagged version: a note on the item whose lease named it."""
     repo, version = fields.get("repo", ""), fields.get("release", "")
-    untagged = any(need["repo"] == repo and need["version"] == version for need in releases.needs(conn))
+    untagged = any(found["repo"] == repo and found["version"] == version for found in releases.stranded(conn))
     if not untagged or releases.leased_by(conn, repo, version) != row["id"]:
         raise api.ProblemError(status.HTTP_409_CONFLICT, f"{repo} {version} no longer waits for a tag", None)
     note = f"Scott asks: release {repo} {version}. Its CHANGELOG heads it, but it has no tag."

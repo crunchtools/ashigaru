@@ -159,9 +159,10 @@ Scott's blocked manual work, blocked items no seat holds (a seat was cleared
 before its wrap: its context is gone, so requeue or reassign the item), writers'
 PRs no item names (`unlinked`: link it with `ashigaru update a7 --pr owner/repo#N`),
 his holds on seats silent for a day (`stale`: the
-Desk never closes them; tell Scott), versions a repo's CHANGELOG heads with no
-tag for an hour (`untagged`: merged but not released; find why the release job
-did not tag it), and subjects intake holds for approval. A
+Desk never closes them; tell Scott), and subjects intake holds for approval. A stranded release version (CHANGELOG heads it, no tag
+past the hour) is no NEEDS YOU row but an auto item in Prime's lane (subject
+`owner/repo@version`): find why the release job did not tag it, then tag it or cut
+it again; the Desk closes the item itself once the tag appears. A
 turn whose `stop` hook never arrived is ended by the Desk after three hours of
 silence (`turn_reconciled_at`); a seat silent past its lease (60 minutes
 mid-turn, 10 idle) is `missing`, never picked, but keeps its session and work;

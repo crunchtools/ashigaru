@@ -12,7 +12,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import catalogue, intake, releases, store, subjects, sweep, writeback
+from . import catalogue, intake, store, subjects, sweep, writeback
 from . import outcomes as served
 from .model import (
     CLOSED,
@@ -1149,8 +1149,8 @@ def status(conn: sqlite3.Connection) -> dict[str, Any]:
     """`ashigaru status`, the board a person reads: each busy seat with its work in full, the free and
     missing seats by name, the tally, and NEEDS YOU: each manual seat idle on what it last said, then
     each busy seat gone silent, then blocked work (Scott's, and any no seat holds), then subjects held
-    for his approval, outsiders' subjects, writers' PRs that name no item (`unlinked`), and versions a
-    CHANGELOG heads that have no tag (`untagged`, releases.py)."""
+    for his approval, outsiders' subjects, and writers' PRs that name no item (`unlinked`). A version a
+    CHANGELOG heads with no tag is Prime's item, not his (releases.py)."""
     subjects.hygiene(conn)
     served.close_finished(conn)
     writeback.kick()  # what settling closed reaches its source now
@@ -1204,7 +1204,6 @@ def status(conn: sqlite3.Connection) -> dict[str, Any]:
         }
         for found in intake.unlinked(conn, QUEUE_LIMIT)
     ]
-    needs += releases.needs(conn)
     return {
         "busy": busy,
         "free": [row["name"] for row in idle if not row["missing"]],

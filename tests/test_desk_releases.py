@@ -1,4 +1,4 @@
-"""The sweep's release invariant: every version a CHANGELOG heads has a tag, else NEEDS YOU."""
+"""The sweep's release invariant: every version a CHANGELOG heads has a tag, else Prime gets an item."""
 
 import base64
 import dataclasses
@@ -60,11 +60,25 @@ def seen(conn: sqlite3.Connection, repo: str = REPO, at: str | None = None) -> N
 
 def untagged_rows(conn: sqlite3.Connection, hours: float = 2) -> list[dict[str, Any]]:
     later = datetime.now(UTC) + timedelta(hours=hours)
-    return releases.needs(conn, later)
+    return releases.stranded(conn, later)
 
 
 def board(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [row for row in dispatch.status(conn)["needs_you"] if row["why"] == "untagged"]
+
+
+def again(conn: sqlite3.Connection, db: Path, forge: "ReleasingForge", aged: bool = True) -> dict[str, Any]:
+    """Another check, due now; `aged` backdates every version it found to before the grace."""
+    if aged:
+        found = json.loads((store.get_mark(conn, releases.UNTAGGED) or {"value": "{}"})["value"])
+        old = {repo: dict.fromkeys(versions, "2000-01-01T00:00:00Z") for repo, versions in found.items()}
+        store.set_mark(conn, releases.UNTAGGED, json.dumps(old), "test")
+    store.set_mark(conn, releases.CHECKED, "2000-01-01T00:00:00Z", "test")
+    return sweeping(db, forge)
+
+
+def stranded(conn: sqlite3.Connection, version: str = "2.0.0") -> dict[str, Any] | None:
+    return store.item_by_subject(conn, releases.key(REPO, version))
 
 
 def test_a_version_is_tagged_by_v_or_bare_and_unreleased_is_no_version() -> None:
@@ -75,15 +89,62 @@ def test_a_version_is_tagged_by_v_or_bare_and_unreleased_is_no_version() -> None
     assert releases.untagged("## [1.0.0]\n## [1.0.0]\n", set()) == ["1.0.0"]
 
 
-def test_an_untagged_version_needs_you_only_after_the_grace(conn: sqlite3.Connection, db: Path) -> None:
+def test_an_untagged_version_is_primes_item_only_after_the_grace(conn: sqlite3.Connection, db: Path) -> None:
     seen(conn)
     forge = ReleasingForge(shelves={REPO: Releases(CHANGELOG, frozenset({"v1.1.0", "v1.0.0"}))})
     sweeping(db, forge)
     assert forge.read == [REPO]
-    assert board(conn) == [], "the release job may be about to tag it"
+    assert stranded(conn, "1.2.0") is None, "the release job may be about to tag it"
     (row,) = untagged_rows(conn)
-    assert row["text"].startswith(f"{REPO}: CHANGELOG heads 1.2.0 but no tag v1.2.0")
-    assert (row["work"], row["mode"], row["state"]) == (None, None, None)
+    assert (row["repo"], row["version"]) == (REPO, "1.2.0")
+    again(conn, db, forge)
+    item = stranded(conn, "1.2.0")
+    assert item is not None
+    assert (item["lane"], item["mode"], item["kind"], item["size"], item["state"]) == (
+        "prime",
+        "auto",
+        "story",
+        releases.SIZE,
+        "queued",
+    )
+    assert item["subject_key"] == "crunchtools/x@1.2.0" and item["repo"] == REPO
+    assert item["task"].startswith(f"Release {REPO} 1.2.0: its CHANGELOG heads it but no tag v1.2.0")
+    assert board(conn) == [], "Scott's NEEDS YOU never shows it"
+
+
+def test_one_item_per_version_however_often_it_checks(conn: sqlite3.Connection, db: Path) -> None:
+    seen(conn)
+    forge = ReleasingForge(shelves={REPO: Releases("## [2.0.0]\n", frozenset())})
+    sweeping(db, forge)
+    again(conn, db, forge)
+    again(conn, db, forge)
+    found = conn.execute("SELECT count(*) FROM items WHERE subject_key LIKE ?", (f"{REPO}@%",)).fetchone()
+    assert found[0] == 1
+
+
+def test_one_closed_by_hand_is_not_opened_again(conn: sqlite3.Connection, db: Path) -> None:
+    seen(conn)
+    forge = ReleasingForge(shelves={REPO: Releases("## [2.0.0]\n", frozenset())})
+    sweeping(db, forge)
+    again(conn, db, forge)
+    item = stranded(conn) or {}
+    with store.transaction(conn):
+        store.update_item(conn, item["id"], {"state": "wontdo"}, "Josui Prime")
+    again(conn, db, forge)
+    assert (stranded(conn) or {})["state"] == "wontdo"
+
+
+def test_its_task_names_the_release_that_leased_it(conn: sqlite3.Connection, db: Path) -> None:
+    seen(conn)
+    with store.transaction(conn):
+        parent = store.insert_item(conn, {"task": "ship it", "repo": REPO, "state": "done"}, "test")
+    releases.take(conn, {"repo": REPO, "version": "2.0.0", "item": parent}, "test")
+    forge = ReleasingForge(shelves={REPO: Releases("## [2.0.0]\n", frozenset())})
+    sweeping(db, forge)
+    again(conn, db, forge)
+    item = stranded(conn) or {}
+    assert f"the release {parent} leased" in item["task"]
+    assert item["extra"]["leased_by"] == parent
 
 
 def test_it_checks_once_an_hour_and_keeps_when_it_first_saw_a_version(
@@ -101,15 +162,28 @@ def test_it_checks_once_an_hour_and_keeps_when_it_first_saw_a_version(
     assert json.loads((store.get_mark(conn, releases.UNTAGGED) or {})["value"]) == first
 
 
-def test_a_tag_that_lands_clears_it(conn: sqlite3.Connection, db: Path) -> None:
+def test_a_tag_that_lands_closes_the_item(conn: sqlite3.Connection, db: Path) -> None:
     seen(conn)
     forge = ReleasingForge(shelves={REPO: Releases("## [2.0.0]\n", frozenset())})
     sweeping(db, forge)
-    assert untagged_rows(conn)
+    again(conn, db, forge)
+    assert (stranded(conn) or {})["state"] == "queued"
     forge.shelves[REPO] = Releases("## [2.0.0]\n", frozenset({"v2.0.0"}))
-    store.set_mark(conn, releases.CHECKED, "2000-01-01T00:00:00Z", "test")
-    sweeping(db, forge)
+    again(conn, db, forge, aged=False)
     assert untagged_rows(conn) == []
+    item = stranded(conn) or {}
+    assert (item["state"], item["result"]) == ("done", "tagged")
+
+
+def test_a_newer_tagged_release_supersedes_it(conn: sqlite3.Connection, db: Path) -> None:
+    seen(conn)
+    forge = ReleasingForge(shelves={REPO: Releases("## [2.0.0]\n", frozenset())})
+    sweeping(db, forge)
+    again(conn, db, forge)
+    forge.shelves[REPO] = Releases("## [2.0.1]\n## [2.0.0]\n", frozenset({"v2.0.1"}))
+    again(conn, db, forge, aged=False)
+    item = stranded(conn) or {}
+    assert (item["state"], item["result"]) == ("done", "superseded by a tagged release")
 
 
 def test_a_repo_it_cannot_read_keeps_what_it_had_and_is_the_runs_error(
@@ -120,9 +194,10 @@ def test_a_repo_it_cannot_read_keeps_what_it_had_and_is_the_runs_error(
     sweeping(db, forge)
     forge.shelves[REPO] = OSError("down")
     store.set_mark(conn, releases.CHECKED, "2000-01-01T00:00:00Z", "test")
-    run = sweeping(db, forge)
+    run = again(conn, db, forge)
     assert "releases of crunchtools/x: OSError" in (run["error"] or "")
     assert len(untagged_rows(conn)) == 1
+    assert (stranded(conn) or {})["state"] == "queued", "an unread repo neither opens nor closes on a guess"
 
 
 def test_only_repos_active_lately_are_read_and_one_gone_quiet_is_dropped(
@@ -197,11 +272,10 @@ def test_github_with_no_changelog_reads_none_and_another_error_raises(
         github.FORGE.releases(REPO, "token")
 
 
-def test_the_board_shows_it_under_needs_you(
+def test_the_board_never_shows_it_under_needs_you(
     conn: sqlite3.Connection, client: Any, keys: dict[str, dict[str, str]]
 ) -> None:
     stamp = "2026-01-01T00:00:00Z"
     store.set_mark(conn, releases.UNTAGGED, json.dumps({REPO: {"2.0.0": stamp}}), "test")
-    row = client.get("/v1/status", headers=keys["Josui Prime"]).json()["needs_you"][-1]
-    assert (row["why"], row["since"], row["work"]) == ("untagged", stamp, None)
-    assert row["text"].startswith(f"{REPO}: CHANGELOG heads 2.0.0 but no tag v2.0.0")
+    rows = client.get("/v1/status", headers=keys["Josui Prime"]).json()["needs_you"]
+    assert all(row["why"] != "untagged" for row in rows)
