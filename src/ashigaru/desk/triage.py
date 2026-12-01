@@ -259,17 +259,18 @@ def stop_rule(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str
                 kept = {key: value for key, value in extra.items() if key != "stop"}
                 store.update_item(conn, row["id"], {"extra": kept}, ACTOR, "stop")
             continue
-        mid_turn = row["turn"] == Turn.ACTIVE
-        if marked.get("since") == row["started"] and marked.get("level") == level:
+        mid_turn, label = row["turn"] == Turn.ACTIVE, size_label(row["size"])
+        checkpoint = level == STOPPED and label == "XL"
+        unchanged = (marked.get("since"), marked.get("level")) == (row["started"], level)
+        if unchanged and bool(marked.get("checkpoint")) == checkpoint:  # a resize across XL is news
             if marked.get("grace") and not mid_turn and dispatch.halt(conn, row["id"], ACTOR):
                 done["stopped"].append(row["id"])  # its turn ended, and no Stop hook said so
             continue
-        label = size_label(row["size"])
         mark: dict[str, Any] = {"level": level, "since": row["started"], **measured}
         if level == FLAGGED:
             note = "past its envelope: report BLOCKED, or return it to triage"
             kind = "over"
-        elif label == "XL":
+        elif checkpoint:
             mark["checkpoint"] = True
             note = "past 200% of its XL envelope: held for Scott until he approves a new envelope (its size)"
             kind = "held"

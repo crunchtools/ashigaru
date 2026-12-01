@@ -20,7 +20,7 @@ REPO = "crunchtools/trentina"
 FLOOR_REPO = "crunchtools/ashigaru"
 PLACEHOLDER = f"Triage {REPO}#7 (from github; read it at the ref)"
 TASK = "Retry PyPI timeouts in pip-audit"
-NOTHING = {"over": [], "grace": [], "stopped": [], "held": []}
+NOTHING: dict[str, list[str]] = {"over": [], "grace": [], "stopped": [], "held": []}
 
 
 def in_triage(client: TestClient, repo: str = REPO, **fields: Any) -> str:
@@ -324,6 +324,32 @@ def test_an_xl_past_twice_its_envelope_is_held_for_scott_with_its_seat(
         assert triage.stop_rule(conn) == NOTHING
     assert "stop" not in (store.get_item(conn, item) or {})["extra"]
     assert ("checkpoint", item) not in needs(client, keys)
+
+
+def test_an_xl_past_its_envelope_is_prime_s_and_one_resized_below_xl_is_stopped(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    per_hour, _ = catalogue.rate(conn)
+    assert per_hour is not None
+    item = held_for(conn, client, 13 * per_hour * 1.5, size=13)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == {"over": [item], "grace": [], "stopped": [], "held": []}
+    assert ("over-envelope", item) in primes(client, keys)
+    assert ("checkpoint", item) not in needs(client, keys)
+    with store.transaction(conn):
+        store.update_item(conn, item, {"size": 1}, JOSUI)  # past twice an XS envelope, and not an XL
+        assert triage.stop_rule(conn) == {"over": [], "grace": [], "stopped": [item], "held": []}
+    assert (store.get_item(conn, item) or {})["state"] == "triage"
+
+
+def test_an_xl_checkpoint_resized_below_xl_is_stopped(client: TestClient, conn: sqlite3.Connection) -> None:
+    per_hour, _ = catalogue.rate(conn)
+    assert per_hour is not None
+    item = held_for(conn, client, 13 * per_hour * 2.5, size=13)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn)["held"] == [item]
+        store.update_item(conn, item, {"size": 8}, JOSUI)
+        assert triage.stop_rule(conn)["stopped"] == [item], "past twice an L, and no longer a checkpoint"
 
 
 # Burn, and the push rows a seat reads back
