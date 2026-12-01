@@ -110,6 +110,15 @@ class Billing(StrEnum):
     OPENROUTER = "openrouter"
 
 
+class BlockedOn(StrEnum):
+    """Who a blocked item waits on (`--blocked-on`): Scott's rows are NEEDS YOU, Prime's and a seat's are
+    PRIME IS HANDLING. A block that names nobody waits on Prime."""
+
+    SCOTT = "scott"
+    PRIME = "prime"
+    SEAT = "seat"
+
+
 class Verb(StrEnum):
     """The report contract: the first word of a seat's report."""
 
@@ -139,6 +148,10 @@ class Item(BaseModel):
     learned: str | None = None
     note: str | None = None
     blocked_reason: str | None = None
+    blocked_on: BlockedOn | None = Field(
+        None,
+        description="Who a blocked item waits on; a block that names nobody is prime's. Null unless blocked.",
+    )
     memorized: bool = False
     verified_by: str | None = None
     priority: int = 0
@@ -212,6 +225,10 @@ class _Fields(BaseModel):
     learned: NoneIsNull = None
     note: str | None = None
     blocked_reason: str | None = None
+    blocked_on: BlockedOn | None = Field(
+        default=None,
+        description="Who the block waits on, with state blocked: scott, prime (the default) or seat.",
+    )
     memorized: bool | None = None
     verified_by: str | None = None
     priority: int | None = None
@@ -275,7 +292,18 @@ class ItemPatch(_Fields):
 
 
 SEAT_FIELDS = frozenset(
-    {"state", "result", "next", "learned", "note", "blocked_reason", "memorized", "check_after", "pr"}
+    {
+        "state",
+        "result",
+        "next",
+        "learned",
+        "note",
+        "blocked_reason",
+        "blocked_on",
+        "memorized",
+        "check_after",
+        "pr",
+    }
 )
 
 
@@ -914,7 +942,12 @@ class NeedsYou(BaseModel):
     (`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M
     or L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's
     envelope (`over-envelope`: past 200% it is back in triage), or auto work whose seat has been stalled
-    for STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it)."""
+    for STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it).
+
+    The same rows make PRIME IS HANDLING, routed by who acts on them (dispatch.WHO_ACTS): Prime's are
+    `unlinked`, `closed-upstream`, `reopened-shipped`, `over-envelope`, `silent`, a block that waits on
+    Prime or a seat, and the approval of a writer's own PR that names no item. One of Prime's older than
+    ESCALATE_AFTER comes back to NEEDS YOU, `escalated`, saying Prime hasn't acted."""
 
     why: Literal[
         "blocked",
@@ -945,6 +978,11 @@ class NeedsYou(BaseModel):
     step: str | None = Field(None, description="NEXT: the one next step.")
     size: int | None = Field(None, description="Points, set at triage.")
     burn: float | None = Field(None, description="Points burned so far, at the catalogue's rate.")
+    blocked_on: BlockedOn | None = Field(None, description="Who a `blocked` row waits on.")
+    escalated: bool = Field(
+        False,
+        description="Prime's row, past ESCALATE_AFTER: it is under NEEDS YOU because Prime hasn't acted.",
+    )
 
 
 class Outsider(BaseModel):
@@ -986,13 +1024,17 @@ class Sweep(BaseModel):
 
 
 class Board(BaseModel):
-    """`ashigaru status`: the busy seats in full, the free ones, the tally, and what needs Scott."""
+    """`ashigaru status`: the busy seats in full, the free ones, the tally, what needs Scott, and what
+    Prime is handling."""
 
     busy: list[BoardRow]
     free: list[str] = Field(description="Free seats that are up, by name.")
     missing: list[str] = Field(description="Free seats that never checked in or went quiet for a day.")
     summary: SeatSummary
-    needs_you: list[NeedsYou]
+    needs_you: list[NeedsYou] = Field(description="What only Scott can move, and Prime's rows gone stale.")
+    prime: list[NeedsYou] = Field(
+        default_factory=list, description="PRIME IS HANDLING: the rows Prime acts on, for a day at most."
+    )
     sweep: SweepRun | None = Field(None, description="The last sweep, so a person sees the fallback alive.")
     changes: Changes | None = Field(None, description="CHANGED SINCE YOU LOOKED, without moving the mark.")
 
@@ -1138,9 +1180,11 @@ class NextWait(BaseModel):
 
 
 class NextItem(BaseModel):
-    """What a free seat claimed: the item, and the brief its hook hands Claude Code."""
+    """What a free seat claimed: the item, and the brief its hook hands Claude Code. For a stalled seat,
+    once per stall, the item it holds and a nudge as the brief (dispatch.nudge). For Josui Prime, no
+    item and a wake as the brief (dispatch.prime_wake)."""
 
-    item: Item
+    item: Item | None = None
     brief: str
 
 

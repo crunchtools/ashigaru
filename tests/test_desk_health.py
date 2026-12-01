@@ -281,7 +281,7 @@ def test_stuck_manual_work_is_not_listed(client: TestClient, conn: sqlite3.Conne
     assert [row["why"] for row in board["needs_you"] if row["why"] in ("stuck", "silent")] == []
 
 
-def test_a_stuck_seat_that_is_also_silent_is_listed_once_as_stuck(
+def test_a_stuck_seat_that_is_also_silent_is_listed_once_as_stuck_and_the_other_silent_is_primes(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:
     seat(conn)
@@ -290,9 +290,10 @@ def test_a_stuck_seat_that_is_also_silent_is_listed_once_as_stuck(
     age(conn, work, hours=3)
     quiet = hold(client, OTHER)
     conn.execute("UPDATE seats SET silent_since = ?", (ago(hours=1),))
-    needs = dispatch.status(conn, settle=False)["needs_you"]
-    assert [(row["why"], row["seat"]) for row in needs] == [("stuck", MINE), ("silent", OTHER)]
-    assert {row["work"] for row in needs} == {work, quiet}
+    board = dispatch.status(conn, settle=False)
+    assert [(row["why"], row["seat"]) for row in board["needs_you"]] == [("stuck", MINE)]
+    assert [(row["why"], row["seat"]) for row in board["prime"]] == [("silent", OTHER)]
+    assert {row["work"] for row in board["needs_you"] + board["prime"]} == {work, quiet}
 
 
 # The stamps on a seat
@@ -490,9 +491,13 @@ def test_next_will_not_redeliver_once_the_seat_started_a_turn(
         dispatch.next_item(conn, MINE)
 
 
-def test_next_does_not_deliver_josuis_assign_as_a_claim(client: TestClient, conn: sqlite3.Connection) -> None:
+def test_next_delivers_josuis_assign_as_the_desks_brief_until_it_is_acknowledged_or_old(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
     seat(conn)
-    hold(client)
+    work = hold(client)
+    assert (dispatch.next_item(conn, MINE) or {}).get("id") == work
+    age(conn, work, minutes=11)
     with pytest.raises(store.Conflict, match="busy"):
         dispatch.next_item(conn, MINE)
 

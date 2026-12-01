@@ -55,3 +55,15 @@ file = "src/ashigaru/desk/ui/__init__.py"
 evidence = "\"light\": _light(conn, row, roster.get(row.get(\"seat\") or \"\")),\n\"now\": _now(conn, row, roster.get(row.get(\"seat\") or \"\"), private(row, owned)),"
 status = "not-a-bug"
 reason = "Bounded, not N+1 over the board: health.light returns before any query unless the card is assigned or working on its seat (one per seat, twelve seats), and the Now line reads only held and blocked cards; every other card costs two dict lookups. The CI lookup is now lazy, read only when the light depends on it."
+
+[[findings]]
+agent = "tests"
+category = "testing"
+file = "src/ashigaru/cli/__main__.py"
+evidence = "\"--blocked-on\": (\"scott\", \"prime\", \"seat\"),"
+status = "not-a-bug"
+reason = """
+argparse refuses a value outside `choices` itself, and test_skill.py's drift test holds the CLI's \
+choices for --blocked-on equal to the model's BlockedOn enum and its `--clear` list to the MCP tool's \
+fields, so a new or wrong value fails there. The API tests cover what each value does.
+"""

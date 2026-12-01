@@ -16,7 +16,7 @@ import pytest
 from conftest import up_seat
 from fastapi.testclient import TestClient
 
-from ashigaru.desk import auth, releases, store
+from ashigaru.desk import auth, dispatch, releases, store
 from ashigaru.desk import ui as ui_module
 from ashigaru.desk.api import create_app
 
@@ -180,7 +180,8 @@ def test_without_the_front_secret_every_ui_path_is_404(
         ui.headers["X-Ashigaru-Front"] = header
     for path in (
         "/ui", "/ui/seats", f"/ui/items/{seeded['working']}", "/ui/fragment/board",
-        "/ui/static/desk.css", "/ui/static/desk.js",
+        "/ui/static/desk.css", "/ui/static/desk.js", "/ui/static/sw.js", "/ui/static/manifest.webmanifest",
+        "/ui/static/icon-192.png", "/ui/static/offline.html",
     ):  # fmt: skip
         response = ui.get(path)
         assert response.status_code == HTTPStatus.NOT_FOUND, path
@@ -451,11 +452,12 @@ def test_history_times_carry_their_utc_instant_for_the_browser_to_localize(
 
 
 def test_the_static_files_carry_their_hash_so_a_deploy_reaches_a_cached_browser(signed: TestClient) -> None:
-    files = b"".join((ui_module.HERE / "static" / name).read_bytes() for name in ("desk.css", "desk.js"))
+    files = b"".join(path.read_bytes() for path, _ in ui_module.STATIC.values())
     stamp = hashlib.sha256(files).hexdigest()[:10]
     page = body(signed, "/ui")
     assert f'href="/ui/static/desk.css?v={stamp}"' in page
     assert f'src="/ui/static/desk.js?v={stamp}"' in page
+    assert f'data-sw="/ui/static/sw.js?v={stamp}"' in page, "a deploy installs a new service worker"
 
 
 def test_asking_for_a_release_notes_the_item_that_leased_it(
@@ -751,6 +753,51 @@ def test_a_stuck_item_asks_for_a_requeue_an_ask_or_a_close(
     assert "A seat is stuck" in needs and 'class="light bad"' in page
     for verb in ("requeue", "ask", "wontdo"):
         assert f'action="/ui/items/{work}/{verb}"' in needs
+
+
+def test_a_row_prime_acts_on_sits_under_prime_is_handling_with_an_ask(
+    signed: TestClient, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(
+        conn,
+        task="Wire the audit",
+        state="blocked",
+        mode="auto",
+        lane=WORKING_LANE,
+        seat=HOLDER,
+        blocked_reason="needs a rebase",
+        blocked_on="prime",
+    )
+    page = body(signed, "/ui")
+    needs, handled = page.split("Prime is handling", 1)
+    assert f'/ui/items/{work}"' not in needs
+    handled = handled.split('class="pipe"', 1)[0]
+    assert f'href="/ui/items/{work}"' in handled
+    assert f'action="/ui/items/{work}/ask"' in handled
+    assert f'action="/ui/items/{work}/requeue"' not in handled
+
+
+def test_a_row_prime_left_for_a_day_returns_to_needs_you_marked(
+    signed: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatch, "ESCALATE_AFTER", timedelta(0))
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(
+        conn,
+        task="Wire the audit",
+        state="blocked",
+        mode="auto",
+        lane=WORKING_LANE,
+        seat=HOLDER,
+        blocked_reason="needs a rebase",
+        blocked_on="prime",
+    )
+    page = body(signed, "/ui")
+    assert "Prime is handling" not in page
+    needs = page.split("Needs you", 1)[1].split("Intake", 1)[0]
+    assert f'href="/ui/items/{work}"' in needs
+    assert "Prime hasn&#39;t acted" in needs
 
 
 # About, Where it is, and the quieter history

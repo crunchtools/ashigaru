@@ -66,8 +66,27 @@ HEADER = "X-Ashigaru-Front"
 STATIC = {
     "desk.css": (HERE / "static" / "desk.css", "text/css"),
     "desk.js": (HERE / "static" / "desk.js", "text/javascript"),
+    "sw.js": (HERE / "static" / "sw.js", "text/javascript"),
+    "manifest.webmanifest": (HERE / "static" / "manifest.webmanifest", "application/manifest+json"),
+    "offline.html": (HERE / "static" / "offline.html", "text/html"),
+    "icon.svg": (HERE / "static" / "icon.svg", "image/svg+xml"),
+    "icon-32.png": (HERE / "static" / "icon-32.png", "image/png"),
+    "icon-192.png": (HERE / "static" / "icon-192.png", "image/png"),
+    "icon-512.png": (HERE / "static" / "icon-512.png", "image/png"),
+    "icon-maskable-512.png": (HERE / "static" / "icon-maskable-512.png", "image/png"),
 }
-"""The UI's static files, by name: each one's fixed path and media type, so no request picks a path."""
+"""The UI's static files, by name: each one's fixed path and media type, so no request picks a path.
+The manifest, the service worker and the icons make the Desk installable on a phone (tools/desk_icons.py
+draws the icons)."""
+SCOPE = "/ui"
+"""The installed app's scope, and its service worker's: `/ui`, not `/ui/`, so it holds the board's own
+URL, its start_url."""
+FRESH = {
+    "sw.js": {"Cache-Control": "no-cache", "Service-Worker-Allowed": SCOPE},
+    "manifest.webmanifest": {"Cache-Control": "no-cache"},
+}
+"""Headers for the files a browser fetches by their bare name: it checks each time, so a deploy reaches
+an installed app. sw.js may claim `/ui`, above its own directory."""
 STAMP = hashlib.sha256(b"".join(path.read_bytes() for path, _ in STATIC.values())).hexdigest()[:10]
 TEMPLATES.globals["stamp"] = STAMP
 """The static files' hash, on their URLs, so a deploy that changes them reaches a browser that cached them."""
@@ -172,6 +191,8 @@ ROW_ACTS = {
     "stuck": ("requeue", "ask", "wontdo"),
 }
 """The actions each NEEDS YOU row carries, of those its item allows (`actions`)."""
+PRIME_ACTS = ("ask",)
+"""The one action a PRIME IS HANDLING row carries: Scott's nudge to Prime."""
 LIGHTS = {
     Health.MOVING: ("ok", "moving"),
     Health.CI: ("ai", "waiting on CI"),
@@ -277,11 +298,11 @@ def fragment(
 
 @router.get("/ui/static/{name}")
 def static_file(who: Scott, name: str) -> FileResponse:
-    """desk.css and desk.js, behind the same front as the pages."""
+    """The CSS, the JS and what installs the Desk, behind the same front as the pages."""
     if name not in STATIC:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     path, media = STATIC[name]
-    return FileResponse(path, media_type=media)
+    return FileResponse(path, media_type=media, headers=FRESH.get(name))
 
 
 def _render(template: str, context: dict[str, Any], code: int = status.HTTP_200_OK) -> HTMLResponse:
@@ -331,6 +352,7 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     summary = found["summary"]
     return {
         "needs": [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)],
+        "prime": [_need(conn, need, owned, PRIME_ACTS) for need in found.get("prime", [])],
         "stations": [
             _station(
                 SHIPPED if State.DONE in states else label,
@@ -498,17 +520,21 @@ def _meter(row: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
-    """A NEEDS YOU row, with the actions that answer it."""
+def _need(
+    conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str], acts: tuple[str, ...] | None = None
+) -> dict[str, Any]:
+    """A NEEDS YOU row, with the actions that answer it: `acts` where given (PRIME IS HANDLING's rows
+    all offer the same), else its reason's."""
     why, work = need["why"], need.get("work")
     row = store.get_item(conn, work) if work else None
-    order = ROW_ACTS.get(why, ())
+    order = ROW_ACTS.get(why, ()) if acts is None else acts
     asked = [a for a in offered(conn, row, owned, need) if a["verb"] in order] if row is not None else []
     return {
         **_need_text(need, row, owned),
         "title": NEEDS_TITLE.get(why, why),
         "ident": need.get("work") or (_seat_label(need["seat"]) if need.get("seat") else ""),
         "tone": "bad" if why in BAD else "ai" if why in AI else "",
+        "escalated": bool(need.get("escalated")),
         "href": _need_href(need, row),
         "target": {"id": row["id"], "version": row["version"]} if row is not None else None,
         "actions": sorted(asked, key=lambda a: order.index(a["verb"])),

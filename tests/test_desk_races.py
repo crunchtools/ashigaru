@@ -69,7 +69,7 @@ def epoch(keys: Keys, name: str, value: int) -> dict[str, str]:
 # R3: a /clear on a seat holding Prime's item left the seat busy with nothing in its context.
 
 
-def test_r3_a_clear_before_the_wrap_blocks_the_auto_item_and_frees_the_seat(
+def test_r3_a_clear_before_the_wrap_blocks_the_auto_item_goes_to_prime_and_frees_the_seat(
     client: TestClient, keys: Keys
 ) -> None:
     up(client, keys, MINE)
@@ -80,8 +80,9 @@ def test_r3_a_clear_before_the_wrap_blocks_the_auto_item_and_frees_the_seat(
     assert (found["state"], found["seat"]) == ("blocked", None)
     assert "cleared" in found["blocked_reason"]
     assert seat_row(client, keys, MINE)["status"] == "free"
-    needs = client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]
-    assert [need["work"] for need in needs if need["why"] == "blocked"] == [work]
+    board = client.get("/v1/status", headers=keys[JOSUI]).json()
+    assert [need["work"] for need in board["prime"] if need["why"] == "blocked"] == [work]
+    assert [need for need in board["needs_you"] if need["why"] == "blocked"] == []
 
 
 def test_r3_a_clear_on_a_wrapping_item_waits_for_the_wrap(client: TestClient, keys: Keys) -> None:
@@ -285,7 +286,9 @@ def test_r4_a_4x_seat_resuming_across_the_upgrade_joins_with_a_first_epoch(
 def test_r2_next_says_why_it_refuses_so_a_hook_can_wait_out_busy(client: TestClient, keys: Keys) -> None:
     up(client, keys, MINE)
     switch_on(client, keys)
-    assign(client, keys, item(client, keys, lane="exedore-max"), seat=MINE)
+    work = item(client, keys, lane="exedore-max")
+    assign(client, keys, work, seat=MINE)
+    client.post(f"/v1/items/{work}/report", headers=keys[MINE], json={"verb": "WORKING", "text": "on it"})
     busy = client.post(f"/v1/seats/{MINE}/next?wait=0", headers=keys[MINE])
     assert busy.status_code == CONFLICT and busy.json()["code"] == "busy"
     client.patch(f"/v1/seats/{OTHER}", headers=keys[OTHER], json={"turn": "idle"})

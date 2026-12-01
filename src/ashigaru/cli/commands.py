@@ -101,7 +101,7 @@ def _seat_board(desk: Desk) -> dict[str, Any]:
     board: dict[str, Any] = desk.get("/v1/status")
     for row in board["busy"]:
         row["id"] = row["work"]
-    for need in board["needs_you"]:
+    for need in [*board["needs_you"], *board.get("prime", [])]:
         need["id"] = need.get("work")
         need["step"] = need.get("text") or need.get("step") or need["why"]
     return {**board, "board": True}
@@ -212,8 +212,9 @@ def update(
 ) -> dict[str, Any]:
     """Set the fields given; each name in `clear` is set to null; with `if_version`, only if the item
     is still at that version (else the Desk answers 412). A seat may set only state
-    (working, review, blocked), result, next, learned, note, blocked_reason, memorized and
-    check_after on its own open item. The MCP tool is desk_update."""
+    (working, review, blocked), result, next, learned, note, blocked_reason, blocked_on, memorized and
+    check_after on its own open item. `blocked_on` (scott, prime or seat) says who a block waits on: a
+    block that names nobody waits on Prime. The MCP tool is desk_update."""
     body = {key: value for key, value in fields.items() if value is not None}
     body |= dict.fromkeys(clear)
     if not body:

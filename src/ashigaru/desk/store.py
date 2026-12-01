@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .model import CLOSED, State, Wrap
+from .model import CLOSED, BlockedOn, State, Wrap
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -400,8 +400,13 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE seats ADD COLUMN said_at TEXT;
     ALTER TABLE seats ADD COLUMN turn_ended_at TEXT;
     """,
+    # Additive: who a blocked item waits on (scott, prime or seat), which routes its row to NEEDS YOU or
+    # PRIME IS HANDLING. A block already recorded names nobody, which is Prime's.
+    """
+    ALTER TABLE items ADD COLUMN blocked_on TEXT;
+    """,
     # Additive: the item's plain-language summary, two or three sentences on what the work achieves and why,
-    # written once when it is assigned or triaged.
+    # written at triage or from the seat's first WORKING report.
     """
     ALTER TABLE items ADD COLUMN summary TEXT;
     """,
@@ -410,8 +415,9 @@ MIGRATIONS: tuple[str, ...] = (
 ITEM_DEFAULTS: dict[str, Any] = {
     "kind": "story", "parent": None, "subject_key": None, "task": "", "done_when": None, "ref": None,
     "repo": None, "lane": None, "seat": None, "mode": "auto", "after": [], "check_after": None,
-    "result": None, "next": None, "learned": None, "note": None, "blocked_reason": None, "memorized": False,
-    "verified_by": None, "priority": 0, "wrap": None, "filed_by": None, "filed_under": None,
+    "result": None, "next": None, "learned": None, "note": None, "blocked_reason": None,
+    "blocked_on": None, "memorized": False, "verified_by": None, "priority": 0, "wrap": None,
+    "filed_by": None, "filed_under": None,
     "assigned_at": None, "queued_at": None, "closed_at": None, "cleared_at": None, "expires_at": None,
     "extra": {}, "pr": None, "landed_at": None, "epoch": None, "size": None, "cost_usd": None,
     "source_closed_at": None, "fixes": None, "summary": None,
@@ -423,13 +429,13 @@ INSERT_ITEM = """
         id, kind, parent, subject_key, task, done_when, ref, repo, lane, seat, mode, state, after,
         check_after, result, next, learned, note, blocked_reason, memorized, verified_by, priority, wrap,
         filed_by, filed_under, created_at, updated_at, assigned_at, queued_at, closed_at, cleared_at,
-        expires_at, extra, pr, landed_at, epoch, size, cost_usd, source_closed_at, fixes, summary
+        expires_at, extra, pr, landed_at, epoch, size, cost_usd, source_closed_at, fixes, blocked_on, summary
     ) VALUES (
         :id, :kind, :parent, :subject_key, :task, :done_when, :ref, :repo, :lane, :seat, :mode, :state,
         :after, :check_after, :result, :next, :learned, :note, :blocked_reason, :memorized, :verified_by,
         :priority, :wrap, :filed_by, :filed_under, :created_at, :updated_at, :assigned_at, :queued_at,
         :closed_at, :cleared_at, :expires_at, :extra, :pr, :landed_at, :epoch, :size, :cost_usd,
-        :source_closed_at, :fixes, :summary
+        :source_closed_at, :fixes, :blocked_on, :summary
     )
 """
 
@@ -444,7 +450,7 @@ UPDATE_ITEM = """
         queued_at = :queued_at, closed_at = :closed_at, cleared_at = :cleared_at,
         expires_at = :expires_at, extra = :extra, pr = :pr, landed_at = :landed_at, epoch = :epoch,
         size = :size, cost_usd = :cost_usd, source_closed_at = :source_closed_at, fixes = :fixes,
-        summary = :summary
+        blocked_on = :blocked_on, summary = :summary
     WHERE id = :id
 """
 
@@ -944,7 +950,7 @@ def update_item(
     current = {key: value for key, value in found.items() if key != "version"}
     at, patch = fields.get("at") or now(), {key: value for key, value in fields.items() if key != "at"}
     _unknown(patch)
-    patch = _stamp(_seated(current, patch), at)
+    patch = _stamp(_blocking(current, _seated(current, patch)), at)
     after = {**current, **patch, "id": item_id}
     _busy(conn, after)
     _seal(conn, current, patch)
@@ -957,6 +963,20 @@ def update_item(
     _link(conn, item_id, patch, actor)
     for seat in dict.fromkeys((current["seat"], after["seat"]) if set(patch) & OCCUPANCY_FIELDS else ()):
         occupy(conn, seat, at)
+
+
+def _blocking(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """Who the item waits on moves with its block: a move to blocked that names nobody waits on Prime,
+    and a move out of blocked waits on no one. Conflict (not-blocked) for a `blocked_on` on an item
+    that stays out of blocked."""
+    state = patch.get("state", current["state"])
+    if state != State.BLOCKED:
+        if patch.get("blocked_on") is not None:
+            raise Conflict(f"{current['id']} is {state}: only a blocked item waits on someone", "not-blocked")
+        return {**patch, "blocked_on": None} if current.get("blocked_on") is not None else patch
+    if patch.get("state") == State.BLOCKED and "blocked_on" not in patch:
+        return {**patch, "blocked_on": BlockedOn.PRIME}
+    return patch
 
 
 def expire_proposed(conn: sqlite3.Connection) -> list[str]:

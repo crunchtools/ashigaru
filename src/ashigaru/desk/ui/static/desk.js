@@ -1,5 +1,10 @@
 (function () {
   "use strict";
+  // Chrome offers to install the Desk only with a service worker (sw.js); every page registers it.
+  var sw = document.currentScript && document.currentScript.dataset.sw;
+  if (sw && "serviceWorker" in navigator) {
+    navigator.serviceWorker.register(sw, { scope: "/ui" }).catch(function (err) { console.warn("desk: no service worker", err); });
+  }
   var main = document.getElementById("live");
   var fresh = document.getElementById("fresh");
   if (!main || !fresh) return;

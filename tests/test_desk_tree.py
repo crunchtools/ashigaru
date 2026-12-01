@@ -150,7 +150,7 @@ def test_a_child_that_opens_again_opens_its_closed_parent(
     assert (store.get_item(conn, parent["id"]) or {})["state"] == "working"
 
 
-def test_settling_keeps_a_parent_with_an_open_child_open_and_shows_it(
+def test_settling_keeps_a_parent_with_an_open_child_open_and_shows_it_to_prime(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     key = f"{REPO}#7"
@@ -159,8 +159,9 @@ def test_settling_keeps_a_parent_with_an_open_child_open_and_shows_it(
     assert settle(conn, subject(7)) == [parent["id"]]
     held = store.get_item(conn, parent["id"]) or {}
     assert held["state"] == "working" and held["source_closed_at"]
-    needs = client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]
-    assert [(n["why"], n["work"]) for n in needs] == [("closed-upstream", parent["id"])]
+    board = client.get("/v1/status", headers=keys[JOSUI]).json()
+    assert board["needs_you"] == []
+    assert [(n["why"], n["work"]) for n in board["prime"]] == [("closed-upstream", parent["id"])]
     version = (store.get_item(conn, parent["id"]) or {})["version"]
     client.get("/v1/work", headers=keys[JOSUI])
     assert (store.get_item(conn, parent["id"]) or {})["version"] == version, "a read writes nothing more"
@@ -170,12 +171,13 @@ def test_settling_keeps_a_parent_with_an_open_child_open_and_shows_it(
 
 
 def upstream(client: TestClient, keys: Keys) -> list[str]:
-    """The items NEEDS YOU lists as closed at the source."""
-    needs = client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]
-    return [n["work"] for n in needs if n["why"] == "closed-upstream"]
+    """The items PRIME IS HANDLING lists as closed at the source (none of them on NEEDS YOU)."""
+    board = client.get("/v1/status", headers=keys[JOSUI]).json()
+    assert not [n for n in board["needs_you"] if n["why"] == "closed-upstream"]
+    return [n["work"] for n in board["prime"] if n["why"] == "closed-upstream"]
 
 
-def test_an_open_child_keeps_it_on_needs_you(
+def test_an_open_child_keeps_it_on_primes_list(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     parent = made(client, subject_key=f"{REPO}#7", state="triage")["id"]
@@ -314,7 +316,7 @@ def test_an_unmerged_release_keeps_the_parent_from_closing_done(
     assert wontdo.status_code == OK, "abandoning the release is still an admin's call"
 
 
-def test_settling_holds_a_parent_with_a_release_owed(
+def test_settling_holds_a_parent_with_a_release_owed_for_prime(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     parent = made(client, subject_key=f"{REPO}#7", state="triage")["id"]
@@ -322,9 +324,9 @@ def test_settling_holds_a_parent_with_a_release_owed(
     assert settle(conn, subject(7)) == [parent]
     assert (store.get_item(conn, parent) or {})["source_closed_at"], "held for its release, not closed"
     assert subjects.hygiene(conn) == [], "and not marked again"
-    assert upstream(client, keys) == [parent], "a release owed and none in flight is Scott's"
+    assert upstream(client, keys) == [parent], "a release owed and none in flight is Prime's"
     lease(client, keys, parent)
-    assert upstream(client, keys) == [], "only Prime's release in flight is left: not on NEEDS YOU"
+    assert upstream(client, keys) == [], "Prime's release in flight is not a row"
     link(conn, 40, parent)
     settle(conn, subject(40, state="merged", title=f"release 1.2.3 ({parent})", kind=Kind.STORY))
     assert (store.get_item(conn, parent) or {})["state"] == "done", "the release PR closes it"
@@ -367,19 +369,20 @@ def test_an_item_closed_with_no_merged_release_opens_again(
     assert again.status_code == OK, again.text
 
 
-def test_a_shipped_items_subject_reopening_is_shown_not_requeued(
+def test_a_shipped_items_subject_reopening_is_shown_to_prime_not_requeued(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     parent, _ = released(client, keys, conn)
     assert settle(conn, subject(7, state="open")) == []
     found = store.get_item(conn, parent) or {}
     assert found["state"] == "done" and found["extra"]["reopened_shipped"]["release"] == f"{REPO} 1.2.3"
-    needs = client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]
-    assert [(n["why"], n["work"]) for n in needs] == [("reopened-shipped", parent)]
-    assert f"shipped in {REPO} 1.2.3" in needs[0]["text"]
+    board = client.get("/v1/status", headers=keys[JOSUI]).json()
+    assert board["needs_you"] == []
+    assert [(n["why"], n["work"]) for n in board["prime"]] == [("reopened-shipped", parent)]
+    assert f"shipped in {REPO} 1.2.3" in board["prime"][0]["text"]
     settle(conn, subject(7))
-    needs = client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]
-    assert needs == [], "closed again at the source, it needs nobody"
+    board = client.get("/v1/status", headers=keys[JOSUI]).json()
+    assert board["needs_you"] == [] and board["prime"] == [], "closed again at the source, it needs nobody"
 
 
 def link(conn: sqlite3.Connection, number: int, item: str) -> None:
@@ -469,7 +472,8 @@ def test_the_migration_is_additive_so_the_desk_before_it_still_runs(tmp_path: Pa
     assert set(after) - set(before) == {"releases", "ui_sessions"}, (
         "the web UI's sign-ins, a table of their own"
     )
-    added, fixes, summary = after["items"][len(before["items"]) :]
+    added, fixes, blocked_on, summary = after["items"][len(before["items"]) :]
+    assert (blocked_on[1], blocked_on[3], blocked_on[4]) == ("blocked_on", 0, None), "who a block waits on"
     assert (added[1], added[3], added[4]) == ("source_closed_at", 0, None)  # nullable, no default
     assert (fixes[1], fixes[3], fixes[4]) == ("fixes", 0, None), "Phase 6's link, additive too"
     assert (summary[1], summary[3], summary[4]) == ("summary", 0, None), "the Item page's About"

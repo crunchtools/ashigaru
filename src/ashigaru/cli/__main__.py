@@ -24,6 +24,7 @@ CHOICES = {
     "--kind": ("outcome", "story"),
     "--lane": ("vertex", "dolza-max", "exedore-max", "prime", "rule"),
     "--mode": ("auto", "manual"),
+    "--blocked-on": ("scott", "prime", "seat"),
     "--state": (
         "proposed", "triage", "queued", "assigned", "working",
         "review", "done", "blocked", "wontdo", "abandoned",
@@ -62,12 +63,14 @@ UPDATE_ONLY = (
     ("--next", None),
     ("--learned", "the Learned: line"),
     ("--blocked-reason", None),
+    ("--blocked-on", "who the block waits on: scott (NEEDS YOU), prime (the default) or seat"),
     ("--check-after", "when to look again"),
     ("--verified-by", None),
 )
 CLEARABLE = (
     "kind", "parent", "subject_key", "done_when", "summary", "ref", "repo", "lane", "note", "filed_by",
-    "result", "next", "learned", "blocked_reason", "check_after", "verified_by", "wrap", "after", "pr",
+    "result", "next", "learned", "blocked_reason", "blocked_on", "check_after", "verified_by", "wrap",
+    "after", "pr",
 )  # fmt: skip
 
 
