@@ -169,6 +169,22 @@ def test_settling_keeps_a_parent_with_an_open_child_open_and_shows_it(
     assert (store.get_item(conn, parent["id"]) or {})["state"] == "done"
 
 
+def upstream(client: TestClient, keys: Keys) -> list[str]:
+    """The items NEEDS YOU lists as closed at the source."""
+    needs = client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]
+    return [n["work"] for n in needs if n["why"] == "closed-upstream"]
+
+
+def test_an_open_child_keeps_it_on_needs_you(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    parent = made(client, subject_key=f"{REPO}#7", state="triage")["id"]
+    split(client, keys, parent, "a")
+    settle(conn, subject(7))
+    assert lease(client, keys, parent).json()["code"] == "children-open", "no release flies past a child"
+    assert upstream(client, keys) == [parent], "the open child is what it waits on"
+
+
 def test_a_reopened_subject_clears_the_mark(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
     parent = made(client, subject_key=f"{REPO}#7", state="triage")
     split(client, keys, parent["id"], "a")
@@ -306,7 +322,9 @@ def test_settling_holds_a_parent_with_a_release_owed(
     assert settle(conn, subject(7)) == [parent]
     assert (store.get_item(conn, parent) or {})["source_closed_at"], "held for its release, not closed"
     assert subjects.hygiene(conn) == [], "and not marked again"
+    assert upstream(client, keys) == [parent], "a release owed and none in flight is Scott's"
     lease(client, keys, parent)
+    assert upstream(client, keys) == [], "only Prime's release in flight is left: not on NEEDS YOU"
     link(conn, 40, parent)
     settle(conn, subject(40, state="merged", title=f"release 1.2.3 ({parent})", kind=Kind.STORY))
     assert (store.get_item(conn, parent) or {})["state"] == "done", "the release PR closes it"

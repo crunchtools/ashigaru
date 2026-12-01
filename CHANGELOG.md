@@ -18,7 +18,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- A stranded release version (CHANGELOG heads it, no tag past the hour's grace) now opens an auto item in Prime's lane keyed `owner/repo@version` and closes itself once the tag appears, instead of an `untagged` card on NEEDS YOU (#309).
+- A stranded release version (CHANGELOG heads it, no tag past the hour's grace) now opens an auto item in Prime's lane keyed `owner/repo@version` and closes itself once the tag appears, instead of an `untagged` card on NEEDS YOU (#309). An item whose subject closed at the source while its only wait is a release lease in flight no longer shows as `closed-upstream`: Prime's pipeline finishes it; one waiting on an open child, or on a release owed and not in flight, still does.
 - The /ashigaru skill says a seat restart is safe and needs no go-ahead: every seat resumes its conversation (`--resume`). It no longer says a restart ends a seat's conversation.
 - The /ashigaru skill says a finding is not work: Prime never files an issue or ticket to turn a finding, a test or its own fix into a Desk item.
 - CI: a release dispatch takes optional `item` and `includes` inputs (sdlc 0.23.0), so the release PR's

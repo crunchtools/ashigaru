@@ -1062,6 +1062,14 @@ def _upstream(item: dict[str, Any]) -> tuple[str, str] | None:
     return "closed-upstream", f"{subject} closed at the source; it waits on open children or releases"
 
 
+def _releasing(need: dict[str, Any], conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
+    """A `closed-upstream` row whose item waits only on a release lease in flight: Prime's pipeline
+    finishes it, so it is not Scott's. One waiting on an open child, or a release owed and not in
+    flight, stays."""
+    refused = store.unshipped(conn, item) if need["why"] == "closed-upstream" else None
+    return refused is not None and refused.code == "release-in-flight"
+
+
 def _held(item: dict[str, Any]) -> tuple[str, str]:
     subject = item["subject_key"] or item["ref"] or item["task"]
     author = item["extra"].get("author")
@@ -1181,7 +1189,7 @@ def status(conn: sqlite3.Connection) -> dict[str, Any]:
     ]
     blocked = [store.decode(item) for item in conn.execute(NEEDS_YOU, {"limit": QUEUE_LIMIT})]
     served.attach(conn, catalogue.annotate(conn, blocked))
-    needs += [_needs(item) for item in blocked]
+    needs += [row for item in blocked if not _releasing((row := _needs(item)), conn, item)]
     needs += [
         {
             "why": "outsider",
