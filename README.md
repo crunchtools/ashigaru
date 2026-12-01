@@ -61,9 +61,11 @@ A delivery that fails is a warning in RT's log and never holds up the ticket.
 
 ## Web UI
 
-The Desk serves a read-only board for Scott at `/ui`, through a WireGuard-only vhost that sets
+The Desk serves Scott's board, Item and Seats pages at `/ui`, through a WireGuard-only vhost that sets
 `X-Ashigaru-Front` to the secret in `ASHIGARU_UI_FRONT_SECRET`. Without the setting, or without the
-header, `/ui` answers 404. [docs/desk-api.md](docs/desk-api.md#web-ui) has the routes and the check.
+header, `/ui` answers 404. Reading needs nothing more; acting (approve, requeue, reassign, won't do, ask
+Prime) needs Scott's sign-in at `/ui/signin`. Each Item page says what the work is for (About) and where
+it stands (Where it is). [docs/desk-api.md](docs/desk-api.md#web-ui) has the routes and the check.
 
 ## Development
 
