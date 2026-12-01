@@ -251,6 +251,29 @@
             "description": "The work's done-when.",
             "title": "Done When"
           },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Health"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The work's light; null for blocked work or none."
+          },
+          "heard_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seat's last sign of life on the work, health's clock.",
+            "title": "Heard At"
+          },
           "missing": {
             "default": false,
             "title": "Missing",
@@ -259,6 +282,30 @@
           "mode": {
             "$ref": "#/components/schemas/Mode",
             "description": "manual for Scott's hold, else the work's mode."
+          },
+          "now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the seat is doing: its newest WORKING or BLOCKED text, or what it last said.",
+            "title": "Now"
+          },
+          "now_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When `now` was said.",
+            "title": "Now At"
           },
           "outcome_label": {
             "anyOf": [
@@ -1213,6 +1260,18 @@
         },
         "title": "HTTPValidationError",
         "type": "object"
+      },
+      "Health": {
+        "description": "The light on a working card (health.py): moving, waiting on CI, stalled (amber: an auto item's\nseat quiet for STALLED_AFTER) or stuck (red: stalled for STUCK_AFTER more), else quiet (manual work\nwhose seat is idle, which no one chases).",
+        "enum": [
+          "moving",
+          "ci",
+          "stalled",
+          "stuck",
+          "quiet"
+        ],
+        "title": "Health",
+        "type": "string"
       },
       "Holder": {
         "description": "GET /v1/items/{id}/holder: the calling seat holds the item, open, in the session that took it,\nso a push of its is evidence.",
@@ -2636,7 +2695,7 @@
         "type": "string"
       },
       "NeedsYou": {
-        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nparent whose subject closed at the source while a child is open (`closed-upstream`: finish or close\nits children), or an item shipped in a merged release whose subject reopened at the source\n(`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M\nor L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's\nenvelope (`over-envelope`: past 200% it is back in triage).",
+        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nparent whose subject closed at the source while a child is open (`closed-upstream`: finish or close\nits children), or an item shipped in a merged release whose subject reopened at the source\n(`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M\nor L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's\nenvelope (`over-envelope`: past 200% it is back in triage), or auto work whose seat has been stalled\nfor STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it).",
         "properties": {
           "burn": {
             "anyOf": [
@@ -2802,7 +2861,8 @@
               "reopened-shipped",
               "triage-approval",
               "triage-held",
-              "over-envelope"
+              "over-envelope",
+              "stuck"
             ],
             "title": "Why",
             "type": "string"
@@ -3899,6 +3959,30 @@
             "description": "Who holds a manual seat (Scott), else null.",
             "title": "Owner"
           },
+          "said": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lead sentence of the seat's last message before it went idle, for the Now line; kept across turns, null after a /clear.",
+            "title": "Said"
+          },
+          "said_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the seat sent `said`.",
+            "title": "Said At"
+          },
           "session_cost_usd": {
             "default": 0.0,
             "title": "Session Cost Usd",
@@ -3970,6 +4054,18 @@
           "turn": {
             "$ref": "#/components/schemas/Turn",
             "default": "idle"
+          },
+          "turn_ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the turn last went idle.",
+            "title": "Turn Ended At"
           },
           "turn_reconciled_at": {
             "anyOf": [
@@ -4062,6 +4158,18 @@
               }
             ],
             "title": "Owner"
+          },
+          "said": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Said"
           },
           "status": {
             "anyOf": [

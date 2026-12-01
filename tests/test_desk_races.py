@@ -236,7 +236,7 @@ def test_r4_a_desk_just_up_lapses_and_hands_back_nothing_its_outage_silenced(
     conn.execute("UPDATE items SET assigned_at = ? WHERE id = ?", (ago(minutes=30), claimed))
     just_up = datetime.now(UTC) - timedelta(minutes=2)
     assert reconcile.run(str(db), reconcile.Settings(), just_up) == {
-        "turns": 0, "tasks": 0, "silent": 0, "lapsed": 0, "unacked": 0
+        "turns": 0, "tasks": 0, "silent": 0, "lapsed": 0, "unacked": 0, "assigned": 0
     }  # fmt: skip
     assert get(client, keys, claimed)["seat"] == MINE
     long_up = datetime.now(UTC) - timedelta(hours=25)

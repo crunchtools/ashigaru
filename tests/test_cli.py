@@ -1045,8 +1045,8 @@ def test_stop_reports_the_final_message_as_waiting_on(seat: FakeDesk) -> None:
     hook("stop", {"hook_event_name": "Stop", "last_assistant_message": "  Merge it?\n"})
     hook("stop", {"last_assistant_message": "ok"})
     assert patches(seat) == [
-        {"turn": "idle", "waiting_on": "Merge it?"},
-        {"turn": "idle", "waiting_on": "ok"},
+        {"turn": "idle", "waiting_on": "Merge it?", "said": "Merge it?"},
+        {"turn": "idle", "waiting_on": "ok", "said": "ok"},
     ]
 
 
@@ -1060,7 +1060,7 @@ def test_stop_falls_back_to_the_last_text_in_the_transcript(seat: FakeDesk, tmp_
         + entry({"type": "thinking", "thinking": "hm"})
     )
     hook("stop", {"hook_event_name": "Stop", "transcript_path": str(transcript)})
-    assert patches(seat) == [{"turn": "idle", "waiting_on": "Ship it?\n\nYes or no?"}]
+    assert patches(seat) == [{"turn": "idle", "waiting_on": "Ship it?\n\nYes or no?", "said": "Ship it?"}]
 
 
 def test_stop_reads_only_the_tail_of_a_transcript(seat: FakeDesk, tmp_path: Path) -> None:
@@ -1075,6 +1075,35 @@ def test_stop_keeps_the_end_of_a_long_message(seat: FakeDesk) -> None:
     waiting = patches(seat)[0]["waiting_on"]
     assert waiting == "…" + "a" * 489 + "\nQuestion?"
     assert len(waiting) == hooks.WAITING_LENGTH
+
+
+def test_stop_sends_the_lead_sentence_as_said(seat: FakeDesk) -> None:
+    hook(
+        "stop", {"hook_event_name": "Stop", "last_assistant_message": "Pushed the fix.\nTests\n pass. Next?"}
+    )
+    body = patches(seat)[0]
+    assert body["said"] == "Pushed the fix."
+    assert body["waiting_on"] == "Pushed the fix.\nTests\n pass. Next?"
+
+
+def test_stop_clips_a_long_said_and_keeps_waiting_on_the_end(seat: FakeDesk) -> None:
+    hook("stop", {"hook_event_name": "Stop", "last_assistant_message": "a" * 600 + "\nQuestion?"})
+    body = patches(seat)[0]
+    assert body["said"] == "a" * (hooks.SAID_LENGTH - 1) + "…"
+    assert body["waiting_on"] == "…" + "a" * 489 + "\nQuestion?"
+
+
+def test_stop_retries_without_said_when_the_desk_refuses_it(seat: FakeDesk) -> None:
+    seat.on(
+        "PATCH",
+        "/v1/seats/Max%201",
+        lambda seen: (422, {"detail": "extra fields"}) if "said" in seen.body else (200, SEAT),
+    )
+    assert hook("stop", {"hook_event_name": "Stop", "last_assistant_message": "Done. Ship?"}) == 0
+    assert patches(seat) == [
+        {"turn": "idle", "waiting_on": "Done. Ship?", "said": "Done."},
+        {"turn": "idle", "waiting_on": "Done. Ship?"},
+    ]
 
 
 @pytest.mark.parametrize("kind", ["StopFailure", "Notification"])

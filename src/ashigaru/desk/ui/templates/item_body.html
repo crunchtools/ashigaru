@@ -3,6 +3,8 @@
   <div class="row"><span class="id">{{ item.id }}{% if item.repo %} · {{ item.repo }}{% endif %}</span>{% for p in item.pills %}<span class="pill {{ p.tone }}">{{ p.text }}</span>{% endfor %}</div>
   <h2>{{ item.title }}</h2>
   {% if item.private %}<p class="note">This is your own work: its text stays off this page.</p>{% endif %}
+  {% if item.light %}<div class="light {{ item.light.tone }}" title="{{ item.light.title }}"><i></i>{{ item.light.label }}</div>{% endif %}
+  {% if item.now %}<div class="now">Now: {{ item.now.text }}{% if item.now.age %} · {{ item.now.age }}{% endif %}</div>{% endif %}
   <div class="steps" aria-label="Phase">
     {% for s in item.steps %}<div class="step{% if s.status %} {{ s.status }}{% endif %}"><b></b>{{ s.label }}</div>{% endfor %}
   </div>
