@@ -27,7 +27,7 @@
   <div><span class="label">History</span>
     {% if item.history %}
     <ol class="timeline">
-      {% for h in item.history %}<li><time>{{ h.at }}</time>{{ h.text }}</li>
+      {% for h in item.history %}<li><time datetime="{{ h.iso }}">{{ h.at }}</time>{{ h.text }}</li>
       {% endfor %}
     </ol>
     {% else %}

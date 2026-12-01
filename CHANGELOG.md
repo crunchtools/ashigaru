@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The web UI shows history times in the viewer's own time zone: the page carries each UTC instant, and the browser rewrites it as local time with the zone's name. Without the script, it reads "UTC".
 - Needs You lists every blocked item, a seat's included, so Scott can requeue or ask about one a seat holds.
 - Every Needs You row on the web board links somewhere: its item, the Seats page, or the subject's source.
 - A Needs You card that links is tappable anywhere, with a chevron; its buttons stay their own targets.

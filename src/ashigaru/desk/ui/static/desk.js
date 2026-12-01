@@ -34,6 +34,7 @@
         main.replaceChildren.apply(main, Array.prototype.slice.call(parsed.body.childNodes));
         if (res.stamp) fresh.dataset.updated = res.stamp;
         if (dot) dot.classList.remove("stale");
+        localize();
         tick();
       })
       .catch(function (err) {
@@ -41,6 +42,21 @@
         console.warn("desk: poll failed", err);
       })
       .then(function () { busy = false; });
+  }
+
+  // The server writes each time in UTC; the viewer's own browser knows their zone, so it rewrites
+  // every <time datetime> as local "MM-DD HH:MM TZ".
+  var zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" });
+  function localize() {
+    var times = main.querySelectorAll("time[datetime]");
+    for (var i = 0; i < times.length; i++) {
+      var d = new Date(times[i].getAttribute("datetime"));
+      if (isNaN(d)) continue;
+      var name = (zone.formatToParts(d).filter(function (p) { return p.type === "timeZoneName"; })[0] || {}).value || "";
+      var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+      times[i].textContent = pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + (name ? " " + name : "");
+      times[i].title = times[i].getAttribute("datetime");
+    }
   }
 
   function tick() {
@@ -56,6 +72,7 @@
     if (open) open.open = false;
   });
 
+  localize();
   setInterval(poll, 15000);
   setInterval(tick, 1000);
   document.addEventListener("visibilitychange", function () { if (!document.hidden) poll(); });

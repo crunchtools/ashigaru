@@ -635,7 +635,8 @@ def _event(event: Mapping[str, Any], hidden: bool) -> dict[str, str]:
         named = [("changed " + ", ".join(rest)) if rest else "touched"]
     when = re.match(r"\d{4}-(\d\d-\d\d)T(\d\d:\d\d)", event["at"])
     return {
-        "at": f"{when[1]} {when[2]}" if when else event["at"],
+        "at": f"{when[1]} {when[2]} UTC" if when else event["at"],
+        "iso": event["at"],
         "text": f"{event['actor']}: " + " · ".join([*named, *spoken]),
     }
 
