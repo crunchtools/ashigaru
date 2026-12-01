@@ -180,7 +180,8 @@ def test_without_the_front_secret_every_ui_path_is_404(
         ui.headers["X-Ashigaru-Front"] = header
     for path in (
         "/ui", "/ui/seats", f"/ui/items/{seeded['working']}", "/ui/fragment/board",
-        "/ui/static/desk.css", "/ui/static/desk.js",
+        "/ui/static/desk.css", "/ui/static/desk.js", "/ui/static/sw.js", "/ui/static/manifest.webmanifest",
+        "/ui/static/icon-192.png", "/ui/static/offline.html",
     ):  # fmt: skip
         response = ui.get(path)
         assert response.status_code == HTTPStatus.NOT_FOUND, path
@@ -451,11 +452,12 @@ def test_history_times_carry_their_utc_instant_for_the_browser_to_localize(
 
 
 def test_the_static_files_carry_their_hash_so_a_deploy_reaches_a_cached_browser(signed: TestClient) -> None:
-    files = b"".join((ui_module.HERE / "static" / name).read_bytes() for name in ("desk.css", "desk.js"))
+    files = b"".join(path.read_bytes() for path, _ in ui_module.STATIC.values())
     stamp = hashlib.sha256(files).hexdigest()[:10]
     page = body(signed, "/ui")
     assert f'href="/ui/static/desk.css?v={stamp}"' in page
     assert f'src="/ui/static/desk.js?v={stamp}"' in page
+    assert f'data-sw="/ui/static/sw.js?v={stamp}"' in page, "a deploy installs a new service worker"
 
 
 def test_asking_for_a_release_notes_the_item_that_leased_it(

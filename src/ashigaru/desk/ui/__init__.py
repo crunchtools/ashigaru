@@ -54,8 +54,27 @@ HEADER = "X-Ashigaru-Front"
 STATIC = {
     "desk.css": (HERE / "static" / "desk.css", "text/css"),
     "desk.js": (HERE / "static" / "desk.js", "text/javascript"),
+    "sw.js": (HERE / "static" / "sw.js", "text/javascript"),
+    "manifest.webmanifest": (HERE / "static" / "manifest.webmanifest", "application/manifest+json"),
+    "offline.html": (HERE / "static" / "offline.html", "text/html"),
+    "icon.svg": (HERE / "static" / "icon.svg", "image/svg+xml"),
+    "icon-32.png": (HERE / "static" / "icon-32.png", "image/png"),
+    "icon-192.png": (HERE / "static" / "icon-192.png", "image/png"),
+    "icon-512.png": (HERE / "static" / "icon-512.png", "image/png"),
+    "icon-maskable-512.png": (HERE / "static" / "icon-maskable-512.png", "image/png"),
 }
-"""The UI's static files, by name: each one's fixed path and media type, so no request picks a path."""
+"""The UI's static files, by name: each one's fixed path and media type, so no request picks a path.
+The manifest, the service worker and the icons make the Desk installable on a phone (tools/desk_icons.py
+draws the icons)."""
+SCOPE = "/ui"
+"""The installed app's scope, and its service worker's: `/ui`, not `/ui/`, so it holds the board's own
+URL, its start_url."""
+FRESH = {
+    "sw.js": {"Cache-Control": "no-cache", "Service-Worker-Allowed": SCOPE},
+    "manifest.webmanifest": {"Cache-Control": "no-cache"},
+}
+"""Headers for the files a browser fetches by their bare name: it checks each time, so a deploy reaches
+an installed app. sw.js may claim `/ui`, above its own directory."""
 STAMP = hashlib.sha256(b"".join(path.read_bytes() for path, _ in STATIC.values())).hexdigest()[:10]
 TEMPLATES.globals["stamp"] = STAMP
 """The static files' hash, on their URLs, so a deploy that changes them reaches a browser that cached them."""
@@ -241,11 +260,11 @@ def fragment(
 
 @router.get("/ui/static/{name}")
 def static_file(who: Scott, name: str) -> FileResponse:
-    """desk.css and desk.js, behind the same front as the pages."""
+    """The CSS, the JS and what installs the Desk, behind the same front as the pages."""
     if name not in STATIC:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     path, media = STATIC[name]
-    return FileResponse(path, media_type=media)
+    return FileResponse(path, media_type=media, headers=FRESH.get(name))
 
 
 def _render(template: str, context: dict[str, Any], code: int = status.HTTP_200_OK) -> HTMLResponse:

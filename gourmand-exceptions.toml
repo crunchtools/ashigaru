@@ -78,6 +78,13 @@ item = "table"
 justification = "matched against seat_board, which builds the board's sections and calls table; table's column fitting shares only a run of assignments with it"
 classification = "gourmand_bug"
 
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/ui/__init__.py"
+item = "offered"
+justification = "matched against tools/desk_icons.py's render (draws an icon with Pillow) on statement shape alone: a run of assignments, no shared logic"
+classification = "gourmand_bug"
+
 # _combine is GitHub's rule for several reports of one check (pending wins,
 # then a failure, then a pass). `reported` applies it per name and App and
 # `GitHub.required` per requirement; Gourmand misses the call in `reported`'s
