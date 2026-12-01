@@ -77,6 +77,9 @@ Volume={{ kc.gatehouse_env }}:/etc/josui/mcp-env/gatehouse.env:ro{{ own }}
 {% for v in kc.volumes | default([]) %}
 Volume={{ v }}
 {% endfor %}
+{% for h in kc.add_hosts | default([]) %}
+AddHost={{ h }}
+{% endfor %}
 PodmanArgs=--memory={{ kc.memory | default('4g') }} --memory-swap={{ kc.memory | default('4g') }}
 
 [Service]

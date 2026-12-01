@@ -242,6 +242,12 @@
   loop_control:
     label: "{{ item.dest }}"
 
+- name: Host keys pinned for every seat of this host
+  ansible.builtin.lineinfile:
+    path: "{{ seat_ssh_config_dir }}/known_hosts"
+    line: "{{ item }}"
+  loop: "{{ seat_known_hosts | default([]) }}"
+
 - name: The units' copies of the loader and the registry GC
   ansible.builtin.copy:
     src: "{{ item }}"

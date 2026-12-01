@@ -158,3 +158,62 @@ class BoundaryThroughAnsibleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeatHostsTest(unittest.TestCase):
+    """A kind's add_hosts become its seats' AddHost lines (a2134): seats have no
+    DNS, so a host they ssh to by name is in their /etc/hosts or nowhere."""
+
+    def render(self, kinds: dict) -> str:
+        import jinja2
+
+        # A quadlet, not HTML: select_autoescape leaves .j2 unescaped, as Ansible does.
+        env = jinja2.Environment(
+            loader=jinja2.FileSystemLoader(WORKER / "roles" / "seat" / "templates"),
+            autoescape=jinja2.select_autoescape(),
+        )
+        return env.get_template("seat.container.j2").render(
+            ansible_managed="managed",
+            seat={
+                "desk": "D 1 - Vertex",
+                "kind": "vertex",
+                "class": "vertex",
+                "name": "vertex1",
+                "address": "198.51.100.40",
+                "slot": 5,
+            },
+            seat_kinds=kinds,
+            seat_image="img",
+            seat_network="seats",
+            seat_gateway="198.51.100.55",
+            seat_gateway_unit="trentina.service",
+            seat_services_dir="/s",
+            seat_agents_dir="/s/a",
+            seat_identity_dir="/s/i",
+            seat_skills_dir="/s/k",
+            seat_ssh_config_dir="/s/ssh",
+            ashigaru_url="http://desk",
+        )
+
+    def test_a_kinds_add_hosts_are_its_seats_addhost_lines(self) -> None:
+        out = self.render(
+            {
+                "vertex": {
+                    "profile": "p",
+                    "add_hosts": ["git.example.com:203.0.113.7", "git.example.com:203.0.113.8"],
+                }
+            }
+        )
+        self.assertEqual(
+            re.findall(r"^AddHost=.*$", out, re.M),
+            ["AddHost=git.example.com:203.0.113.7", "AddHost=git.example.com:203.0.113.8"],
+        )
+
+    def test_a_kind_without_add_hosts_gets_none(self) -> None:
+        self.assertNotIn("AddHost=", self.render({"vertex": {"profile": "p"}}))
+
+    def test_seat_known_hosts_are_kept_in_the_seats_known_hosts(self) -> None:
+        tasks = (WORKER / "roles" / "seat_host" / "tasks" / "main.yml").read_text()
+        block = next(b for b in re.split(r"\n(?=- name:)", tasks) if "seat_known_hosts" in b)
+        self.assertIn("lineinfile", block)
+        self.assertIn('path: "{{ seat_ssh_config_dir }}/known_hosts"', block)

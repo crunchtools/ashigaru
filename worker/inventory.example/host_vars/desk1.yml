@@ -29,11 +29,18 @@ seat_ssh_from:
 # both lists reach every desktop in seat_desktops; a server's never reach one.
 seat_fence_ssh:
   max: ["192.0.2.1 . 22", "192.0.2.20 . 22"]
-  vertex: ["192.0.2.1 . 22", "192.0.2.20 . 22"]
+  vertex: ["192.0.2.1 . 22", "192.0.2.20 . 22", "203.0.113.7 . 22"]
+
+# Optional: host keys every seat of this host trusts, as known_hosts lines,
+# kept in seat_ssh_config_dir/known_hosts. Seats have no DNS, so a name they
+# ssh to by name also needs its kind's add_hosts.
+seat_known_hosts:
+  - "git.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExampl"
 
 # What each kind is. profile: its gateway profile (the seat's address joins its
 # egress grant; grant: false skips that). env_files are under
-# %t/srv-secrets; secret_services are srv-secrets@ units it waits on.
+# %t/srv-secrets; secret_services are srv-secrets@ units it waits on;
+# add_hosts are its /etc/hosts entries (quadlet AddHost, "name:address").
 seat_kinds:
   max:
     class: max
@@ -54,6 +61,7 @@ seat_kinds:
       GOOGLE_APPLICATION_CREDENTIALS: /etc/gcloud/adc.json
     volumes:
       - "%h/.config/gcloud/application_default_credentials.json:/etc/gcloud/adc.json:ro"
+    add_hosts: ["git.example.com:203.0.113.7"]
   prime:
     profile: prime
     env_files: [prime/prime.env]
