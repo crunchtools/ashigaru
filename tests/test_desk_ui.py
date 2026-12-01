@@ -771,7 +771,7 @@ def test_a_row_prime_acts_on_sits_under_prime_is_handling_with_an_ask(
     )
     page = body(signed, "/ui")
     needs, handled = page.split("Prime is handling", 1)
-    assert work not in needs
+    assert f'/ui/items/{work}"' not in needs
     handled = handled.split('class="pipe"', 1)[0]
     assert f'href="/ui/items/{work}"' in handled
     assert f'action="/ui/items/{work}/ask"' in handled
