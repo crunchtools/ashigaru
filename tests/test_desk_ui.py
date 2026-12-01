@@ -430,10 +430,11 @@ def untagged(conn: sqlite3.Connection, desk: dict[str, str]) -> dict[str, str]:
     return {"id": item_id, "repo": "o/r", "version": "1.4.0"}
 
 
-def test_an_untagged_version_shows_the_release_button_when_signed_in(
+def test_an_untagged_version_shows_the_release_button_on_its_item_not_the_board(
     signed: TestClient, https: TestClient, untagged: dict[str, str]
 ) -> None:
-    page = body(signed, "/ui")
+    assert "Ask Prime to release" not in body(signed, "/ui"), "Prime's item, not Scott's NEEDS YOU"
+    page = body(signed, f"/ui/items/{untagged['id']}")
     assert "Ask Prime to release" in page
     assert f'action="/ui/items/{untagged["id"]}/release"' in page
     assert 'name="repo" value="o/r"' in page and 'name="release" value="1.4.0"' in page
@@ -445,17 +446,6 @@ def test_the_static_files_carry_their_hash_so_a_deploy_reaches_a_cached_browser(
     page = body(signed, "/ui")
     assert f'href="/ui/static/desk.css?v={stamp}"' in page
     assert f'src="/ui/static/desk.js?v={stamp}"' in page
-
-
-def test_an_untagged_version_no_lease_named_links_to_its_release_notes(
-    signed: TestClient, conn: sqlite3.Connection
-) -> None:
-    first_seen = (datetime.now(UTC) - releases.GRACE - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with store.transaction(conn):
-        store.set_mark(conn, releases.UNTAGGED, json.dumps({"o/r": {"2.0.0": first_seen}}), "desk")
-    page = body(signed, "/ui")
-    assert 'href="https://github.com/o/r/blob/HEAD/CHANGELOG.md"' in page
-    assert "o/r 2.0.0 is in its release notes but was never published." in page
 
 
 def test_asking_for_a_release_notes_the_item_that_leased_it(

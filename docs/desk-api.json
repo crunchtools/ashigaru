@@ -2636,7 +2636,7 @@
         "type": "string"
       },
       "NeedsYou": {
-        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nversion a repo's CHANGELOG heads that has had no tag for an hour (`untagged`: merged, not released),\nor a parent whose subject closed at the source while a child is open (`closed-upstream`: finish or\nclose its children), or an item shipped in a merged release whose subject reopened at the source\n(`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M\nor L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's\nenvelope (`over-envelope`: past 200% it is back in triage).",
+        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nparent whose subject closed at the source while a child is open (`closed-upstream`: finish or close\nits children), or an item shipped in a merged release whose subject reopened at the source\n(`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M\nor L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's\nenvelope (`over-envelope`: past 200% it is back in triage).",
         "properties": {
           "burn": {
             "anyOf": [
@@ -2798,7 +2798,6 @@
               "stale",
               "silent",
               "unlinked",
-              "untagged",
               "closed-upstream",
               "reopened-shipped",
               "triage-approval",

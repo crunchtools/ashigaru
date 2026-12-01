@@ -106,7 +106,6 @@ NEEDS_TITLE = {
     "stale": "Your seat went quiet",
     "silent": "A seat went silent",
     "unlinked": "A PR names no item",
-    "untagged": "Version never published",
     "closed-upstream": "Closed at the source",
     "reopened-shipped": "Shipped work reopened",
     "triage-approval": "Approve a size",
@@ -128,7 +127,6 @@ ROW_ACTS = {
     "triage-approval": ("approve", "return"),
     "blocked": ("requeue", "ask", "wontdo"),
     "over-envelope": ("requeue", "ask", "wontdo"),
-    "untagged": ("release",),
 }
 """The actions each NEEDS YOU row carries, of those its item allows (`actions`)."""
 REQUEUES = frozenset({State.ASSIGNED, State.WORKING, State.BLOCKED})
@@ -398,16 +396,13 @@ def _meter(row: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
-    """A NEEDS YOU row, with the actions that answer it: for an untagged version, a note to the item
-    whose release lease named it, when one did."""
+    """A NEEDS YOU row, with the actions that answer it."""
     why, work = need["why"], need.get("work")
-    if why == "untagged":
-        work = releases.leased_by(conn, need.get("repo") or "", need.get("version") or "")
     row = store.get_item(conn, work) if work else None
     order = ROW_ACTS.get(why, ())
     asked = [a for a in offered(conn, row, owned, need) if a["verb"] in order] if row is not None else []
     return {
-        **_need_text(need, row if work == need.get("work") else None, owned),
+        **_need_text(need, row, owned),
         "title": NEEDS_TITLE.get(why, why),
         "ident": need.get("work") or (_seat_label(need["seat"]) if need.get("seat") else ""),
         "tone": "bad" if why in BAD else "ai" if why in AI else "",
@@ -418,12 +413,10 @@ def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) ->
 
 
 def _need_href(need: Mapping[str, Any], row: Mapping[str, Any] | None) -> str:
-    """Where a NEEDS YOU row leads: its item, else the item whose release lease named the version,
-    else the version's release notes, a seat's row on the Seats page, or the subject at its source."""
+    """Where a NEEDS YOU row leads: its item, else a seat's row on the Seats page, or the subject at
+    its source."""
     if row is not None:
         return f"/ui/items/{row['id']}"
-    if need["why"] == "untagged":
-        return f"https://github.com/{need.get('repo')}/blob/HEAD/CHANGELOG.md"
     if need.get("seat"):
         return "/ui/seats"
     ref = need.get("ref") or need.get("url") or ""
@@ -440,9 +433,6 @@ def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: se
         ref = row.get("ref") or ""
         source = {"text": row.get("subject_key") or ref, "href": ref} if ref.startswith("https://") else None
         return {"text": _clip(_title(row), TEXT_WIDTH), "source": source}
-    if need["why"] == "untagged":
-        told = f"{need.get('repo')} {need.get('version')} is in its release notes but was never published."
-        return {"text": told, "source": None}
     told = _clip(" ".join(part for part in (need.get("task"), need.get("text")) if part), TEXT_WIDTH)
     return {"text": told or None, "source": None}
 
@@ -464,7 +454,7 @@ def offered(
     awaiting = extra.get("triage", {}).get("awaiting") if state == State.TRIAGE else None
     auto = row.get("mode") == Mode.AUTO
     free = _free_seats(conn, row.get("lane")) if auto and state in REASSIGNS else []
-    untagged = need if need is not None and need["why"] == "untagged" else None
+    untagged = releases.stranded_by(conn, row["id"]) if need is None else None
     chosen = row.get("lane") or Lane.EXEDORE_MAX
     lanes = [{"value": value, "label": label, "selected": value == chosen} for value, label in LANES.items()]
     seats = [{"value": name, "label": _seat_label(name), "selected": False} for name in free]

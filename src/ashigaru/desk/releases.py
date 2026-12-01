@@ -21,13 +21,15 @@ the merge `v1.2.3`. When the tag never comes (the job refused with an `::error::
 version is merged but not released. Once every CHECK_EVERY, a sweep run reads each repo the Desk saw
 in the last ACTIVE (a subject, or an item's repo) back from the forge: its default branch CHANGELOG.md
 and its tags. A version heading above the newest tagged one, with neither `v<version>` nor
-`<version>` as a tag, is untagged; a gap below a tagged release is history. It shows
-under NEEDS YOU (`untagged`) once it has been untagged for GRACE, so a tag the release job is about
-to push is not flagged; it leaves as soon as a check finds the tag.
+`<version>` as a tag, is untagged; a gap below a tagged release is history. Once it has been untagged
+for GRACE, so a tag the release job is about to push is not flagged, the check opens Prime's work
+item for it (`_strand`): auto, in the `prime` lane, size S, keyed `owner/repo@version` so there is
+one per version. A later check that finds the tag closes it done (`tagged`), and one that finds a
+newer version tagged instead closes it done too (`superseded`): there is nothing left to finish.
 
 What it found lives in the UNTAGGED mark, `{repo: {version: first seen}}`: a repo the forge could not
 read keeps what it had, and a repo no longer active is dropped. The forge is only read, never
-written: the fix (tag it, or cut the release again) is Scott's or Prime's.
+written: the fix (tag it, or cut the release again) is Prime's.
 """
 
 import json
@@ -40,7 +42,7 @@ from typing import Any
 
 from . import store
 from .forges import Releases
-from .model import State
+from .model import Kind, Lane, Mode, State
 
 UNTAGGED = "changelog-untagged"
 """The mark holding the untagged versions, `{repo: {version: first seen}}`."""
@@ -49,7 +51,16 @@ CHECKED = "sweep-releases"
 CHECK_EVERY = timedelta(hours=1)
 """How often a sweep run checks: each check reads every active repo's CHANGELOG and tags."""
 GRACE = timedelta(hours=1)
-"""How long a version may be untagged before NEEDS YOU shows it: the release job tags in minutes."""
+"""How long a version may be untagged before Prime gets an item for it: the release job tags in minutes."""
+SIZE = 3
+"""A stranded version's item is an S: find why the job did not tag, then tag it or cut it again."""
+SOURCE = "releases"
+"""The events' source, and the item's `extra.source`: what `_settled` closes."""
+STRANDED = f"""
+    SELECT id, subject_key FROM items
+    WHERE json_extract(extra, '$.source') = '{SOURCE}' AND state NOT IN ('done', 'wontdo', 'abandoned')
+"""
+"""Prime's open items for stranded versions."""
 ACTIVE = timedelta(days=30)
 """A repo the Desk saw a subject or an item of in this long is checked."""
 REPOS_CHECKED = 100
@@ -279,6 +290,7 @@ def check(conn: sqlite3.Connection, read: Read, started: datetime, errors: list[
         reads = {repo: pool.submit(read, repo) for repo in repos}
     kept, stamp = _kept(conn), _stamp(started)
     found: dict[str, dict[str, str]] = {}
+    tagged: dict[str, frozenset[str]] = {}
     for repo, answer in reads.items():
         try:
             releases = answer.result()
@@ -287,36 +299,97 @@ def check(conn: sqlite3.Connection, read: Read, started: datetime, errors: list[
             if repo in kept:
                 found[repo] = kept[repo]
             continue
+        tagged[repo] = frozenset(releases.tags)
         before = kept.get(repo) or {}
         if missing := untagged(releases.changelog, releases.tags):
             found[repo] = {version: before.get(version, stamp) for version in missing}
     with store.transaction(conn):
         store.set_mark(conn, UNTAGGED, json.dumps(found, sort_keys=True), "desk")
         store.set_mark(conn, CHECKED, stamp, "desk")
+        _settled(conn, found, tagged, errors)
+        for repo, version, _first in _past_grace(found, started):
+            _strand(conn, repo, version)
 
 
-def needs(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[str, Any]]:
-    """NEEDS YOU's rows: each version untagged for GRACE, the oldest first."""
-    since = _stamp((now or datetime.now(UTC)) - GRACE)
+def key(repo: str, version: str) -> str:
+    """A stranded version's subject_key, `owner/repo@version`."""
+    return f"{repo.lower()}@{version}"
+
+
+def _past_grace(found: dict[str, dict[str, str]], now: datetime) -> list[tuple[str, str, str]]:
+    """`(repo, version, first seen)` of each version untagged for GRACE, the oldest first."""
+    since = _stamp(now - GRACE)
     rows = [
         (first, repo, version)
-        for repo, versions in _kept(conn).items()
+        for repo, versions in found.items()
         for version, first in versions.items()
         if first <= since
     ]
+    return [(repo, version, first) for first, repo, version in sorted(rows)]
+
+
+def _strand(conn: sqlite3.Connection, repo: str, version: str) -> None:
+    """Open Prime's item for a version untagged past GRACE, unless one has its key already (open, or
+    closed by hand); the caller holds the transaction."""
+    subject = key(repo, version)
+    if store.item_by_subject(conn, subject) is not None:
+        return
+    leased = leased_by(conn, repo, version)
+    shipped = f", the release {leased} leased" if leased else ""
+    fields = {
+        "kind": Kind.STORY,
+        "state": State.QUEUED,
+        "subject_key": subject,
+        "task": (
+            f"Release {repo} {version}{shipped}: its CHANGELOG heads it but no tag v{version} exists. "
+            "Find why the release job did not tag it, then tag it or cut it again."
+        ),
+        "done_when": f"{repo} has the tag v{version}",
+        "repo": repo,
+        "lane": Lane.PRIME,
+        "mode": Mode.AUTO,
+        "size": SIZE,
+        "extra": {"source": SOURCE, "version": version, "leased_by": leased},
+    }
+    store.insert_item(conn, fields, ACTOR, SOURCE)
+
+
+def _settled(
+    conn: sqlite3.Connection,
+    found: dict[str, dict[str, str]],
+    tagged: dict[str, frozenset[str]],
+    errors: list[str],
+) -> None:
+    """Close each open stranded-version item whose repo this check read and no longer finds the version
+    untagged: done, `tagged` when the tag is there, else `superseded` (a newer one is tagged). The
+    caller holds the transaction."""
+    for row in conn.execute(STRANDED).fetchall():
+        repo, _, version = (row["subject_key"] or "").rpartition("@")
+        if repo not in tagged or version in found.get(repo, {}):
+            continue
+        tags = tagged[repo]
+        why = "tagged" if f"v{version}" in tags or version in tags else "superseded by a tagged release"
+        try:
+            store.update_item(conn, row["id"], {"state": State.DONE, "result": why}, ACTOR, SOURCE)
+        except store.Conflict as refused:
+            errors.append(f"closing {row['id']}: {refused}")
+
+
+def stranded(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[str, str]]:
+    """Each version untagged for GRACE, the oldest first, as `{repo, version, since}`."""
     return [
-        {
-            "why": "untagged",
-            "work": None,
-            "mode": None,
-            "state": None,
-            "text": f"{repo}: CHANGELOG heads {version} but no tag v{version}: tag it or cut it again",
-            "since": first,
-            "repo": repo,
-            "version": version,
-        }
-        for first, repo, version in sorted(rows)
+        {"repo": repo, "version": version, "since": first}
+        for repo, version, first in _past_grace(_kept(conn), now or datetime.now(UTC))
     ]
+
+
+def stranded_by(conn: sqlite3.Connection, item_id: str) -> dict[str, str] | None:
+    """The first stranded version whose release lease the item last held: what its Item page offers to
+    ask Prime to release."""
+    return next(
+        (found for found in stranded(conn) if leased_by(conn, found["repo"], found["version"]) == item_id),
+        None,
+    )
 
 
 LEASED = "SELECT item FROM releases WHERE repo = ? AND version = ? ORDER BY id DESC LIMIT 1"

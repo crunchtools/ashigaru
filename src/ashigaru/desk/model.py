@@ -868,9 +868,8 @@ class NeedsYou(BaseModel):
     idle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),
     an outsider's subject the sweep found and did not store, or a writer's PR intake did not queue
     because it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a
-    version a repo's CHANGELOG heads that has had no tag for an hour (`untagged`: merged, not released),
-    or a parent whose subject closed at the source while a child is open (`closed-upstream`: finish or
-    close its children), or an item shipped in a merged release whose subject reopened at the source
+    parent whose subject closed at the source while a child is open (`closed-upstream`: finish or close
+    its children), or an item shipped in a merged release whose subject reopened at the source
     (`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M
     or L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's
     envelope (`over-envelope`: past 200% it is back in triage)."""
@@ -883,7 +882,6 @@ class NeedsYou(BaseModel):
         "stale",
         "silent",
         "unlinked",
-        "untagged",
         "closed-upstream",
         "reopened-shipped",
         "triage-approval",
