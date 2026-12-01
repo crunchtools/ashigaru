@@ -63,6 +63,7 @@
     var t = Date.parse(fresh.dataset.updated);
     if (isNaN(t)) { fresh.textContent = "Live"; return; }
     var s = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (dot) dot.classList.toggle("stale", s > 60);
     fresh.textContent = "Live · updated " + (s > 90 ? Math.round(s / 60) + " min" : s + " s") + " ago";
   }
 
@@ -72,6 +73,10 @@
     if (open) open.open = false;
   });
 
+  // A phone freezes a background tab, so the page could come back showing data from hours ago
+  // behind a green dot. Read again the moment it is visible.
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) poll(); });
+  window.addEventListener("pageshow", function (e) { if (e.persisted) poll(); });
   localize();
   setInterval(poll, 15000);
   setInterval(tick, 1000);
