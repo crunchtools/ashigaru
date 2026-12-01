@@ -459,8 +459,13 @@ def items(conn: sqlite3.Connection) -> int:
 
 @pytest.mark.parametrize(
     "fields",
-    [{}, {"head_ref": "main", "title": "Release v1.2.3"}, {"author": "fatherlinux", "links": True}],
-    ids=["branch", "title", "writer"],
+    [
+        {},
+        {"title": "chore: cut the next one"},
+        {"head_ref": "main", "title": "Release v1.2.3"},
+        {"author": "ada-example", "author_writes": False, "links": True},
+    ],
+    ids=["branch-and-title", "branch", "title", "linked-author"],
 )
 def test_the_bots_release_pr_is_the_leases_and_its_merge_closes_the_item_done(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, fields: dict[str, Any]
