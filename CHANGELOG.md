@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The Worker can give a seat kind `/etc/hosts` entries and pin host keys for every seat of a host (a2134): a `seat_kinds` entry's `add_hosts` (`"name:address"`) become its quadlet's `AddHost=` lines, and the host var `seat_known_hosts` lines are kept in `seat_ssh_config_dir/known_hosts`. Seats have no DNS, so this is how Vertex seats reach Red Hat GitLab over ssh by name.
 - The Item page says what the work is and where it stands, in plain words (a2115, crunchtools/ashigaru#317). **About** is the item's new `summary` (migration 21): two or three sentences for a PM, set by `triage --summary` or an admin's `update --summary` (and `desk_triage`, `desk_update`), or else by the seat's first WORKING report. **Where it is** is composed from what the Desk holds: the state, the PR (open, draft, merged, closed unmerged), its checks on the last head seen (not started, running, green, or red with the failing ones named), a release in flight, the health light with its age, and the seat's last report. Private items (manual, and Red Hat work) show neither.
 - A seat ending a turn on Josui's auto work wakes Prime through its `next`, whether or not it reported, so finished work never sits waiting for a sweep (Scott, 2026-12-01).
 - Briefs ask for a WORKING report every 10 minutes, which Scott reads on the item page.
