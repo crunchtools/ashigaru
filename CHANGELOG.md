@@ -64,6 +64,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `.sdlc/bin/sdlc` is sdlc's current bootstrap again: cosign comes from Red Hat's hardened image on registry.access.redhat.com, never ghcr.io (a2130). `SDLC_IMAGE=main` is now refused, since `:main` stopped at 0.15.8; use `latest`, a release `X.Y.Z` or `@sha256:<digest>`, or a python-sdlc clone's `bin/sdlc` with `SDLC_IMAGE=localhost/sdlc:dev` to try unreleased sdlc.
 - Every wake from `ashigaru hook next` and `hook stop` opens with the line `Claude-Supervisor-Wake: 1`, so claude-supervisor's wake loop can deliver only text the Desk sent and log any other exit 2, such as a usage error, instead of typing it into the session (a2125).
 - A seat restarted into a session the Desk ended is told it is stale by its Stop hook once, not on every turn (a2126). The Stop that tells it leaves a mark on tmpfs (`told-<session>`, dropped after a day like the hooks' other state), so later Stops of that session go idle quietly, and the seat shows missing on the board until a /clear starts a new session.
 - The web board reads again as soon as its tab is visible, since a phone freezes background tabs and the page came back with data from half an hour earlier. The live dot turns amber once the data is more than a minute old.
