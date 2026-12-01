@@ -158,3 +158,10 @@ pattern = "FilterModule"
 justification = "Ansible's filter plugin loader instantiates FilterModule from filter_plugins/ (ansible.cfg filter_plugins); no repo code constructs it, by contract"
 classification = "by_design"
 
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/sweep.py"
+item = "_found"
+justification = "matched against dispatch.prime_wake and other read-then-guard functions on statement shape alone: a read, a guard and a return, no shared logic"
+classification = "gourmand_bug"
