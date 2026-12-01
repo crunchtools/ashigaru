@@ -245,6 +245,11 @@ def test_only_the_bound_queue_is_taken(adapter: rt.RT) -> None:
     assert rt.FORGE.parse({}, json.dumps(scrip(7)).encode()).intake == (), "unbound takes nothing"
 
 
+def test_a_ticket_rts_scheduler_opened_is_not_taken(adapter: rt.RT) -> None:
+    for account in ("root@rt.example.com", "root", "RT_System"):
+        assert adapter.parse({}, json.dumps(scrip(7, creator=account)).encode()).intake == ()
+
+
 def test_an_unreadable_delivery_is_a_value_error(adapter: rt.RT) -> None:
     for body in (b"not json", b"[]", json.dumps({**scrip(7), "id": "x"}).encode()):
         with pytest.raises(ValueError):
@@ -340,7 +345,9 @@ def test_the_sweep_searches_the_queue_from_its_own_mark(
     store.set_mark(conn, sweep.MARK, "2020-01-01T00:00:00Z", "test")
     fake_rt.add(7, LastUpdated=LATE)
     fake_rt.add(8, creator=STRANGER, LastUpdated=LATE)
+    fake_rt.add(9, creator="root@rt.example.com", LastUpdated=LATE)
     run = sweeping(db, adapter, mark=EARLY)
+    assert store.item_by_subject(conn, "RT#9") is None, "RT's scheduler opened it"
     (query,) = fake_rt.queries
     assert query["query"] == [f"Queue = '{QUEUE}' AND LastUpdated >= '2026-11-29T00:50:00Z'"]
     assert query["orderby"] == ["LastUpdated"] and query["fields[Creator]"] == ["Name,EmailAddress"]
