@@ -389,3 +389,15 @@ def test_only_an_admin_and_the_seat_itself_read_what_it_is_waiting_on(
 def test_needs_you_lists_blocked_work_no_seat_holds(client: TestClient, keys: Keys) -> None:
     orphan = create(client, keys, state="blocked", blocked_reason="cleared before its wrap")["id"]
     assert [(need["why"], need["work"]) for need in board(client, keys)["needs_you"]] == [("blocked", orphan)]
+
+
+def test_status_settles_subjects_only_when_asked(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The web board polls status with settle=False: the sweep and webhooks settle, a read does not."""
+    settled: list[sqlite3.Connection] = []
+    monkeypatch.setattr(dispatch, "_settle", settled.append)
+    dispatch.status(conn, settle=False)
+    assert settled == []
+    dispatch.status(conn)
+    assert settled == [conn]

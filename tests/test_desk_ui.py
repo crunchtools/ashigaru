@@ -1,6 +1,7 @@
 """The web UI at /ui: each page renders from a seeded Desk, Scott's own sessions never show their
 text, and nothing is served without the front secret the WireGuard vhost sets."""
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -439,8 +440,11 @@ def test_an_untagged_version_shows_the_release_button_when_signed_in(
 
 
 def test_the_static_files_carry_their_hash_so_a_deploy_reaches_a_cached_browser(signed: TestClient) -> None:
+    files = b"".join((ui_module.HERE / "static" / name).read_bytes() for name in ("desk.css", "desk.js"))
+    stamp = hashlib.sha256(files).hexdigest()[:10]
     page = body(signed, "/ui")
-    assert f'href="/ui/static/desk.css?v={ui_module.STAMP}"' in page
+    assert f'href="/ui/static/desk.css?v={stamp}"' in page
+    assert f'src="/ui/static/desk.js?v={stamp}"' in page
 
 
 def test_an_untagged_version_no_lease_named_links_to_its_release_notes(
