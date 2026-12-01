@@ -751,3 +751,216 @@ def test_a_stuck_item_asks_for_a_requeue_an_ask_or_a_close(
     assert "A seat is stuck" in needs and 'class="light bad"' in page
     for verb in ("requeue", "ask", "wontdo"):
         assert f'action="/ui/items/{work}/{verb}"' in needs
+
+
+# About, Where it is, and the quieter history
+
+PR = "crunchtools/ashigaru#42"
+HEAD = "a" * 40
+ABOUT = "Scott can read what a piece of work is for without asking anyone. It saves a round trip to Prime."
+
+
+def where(page: str) -> str:
+    """The Where it is paragraph's text, tags stripped."""
+    found = re.search(r'<div class="where">.*?<p>(.*?)</p>', page, re.S)
+    assert found, "the page has a Where it is paragraph"
+    return unescape(re.sub(r"<[^>]+>", "", found[1]))
+
+
+def with_pr(conn: sqlite3.Connection, item_id: str, state: str = "open", *, draft: bool = False) -> None:
+    conn.execute("UPDATE items SET pr = ? WHERE id = ?", (PR, item_id))
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, draft, source, seen_at)"
+        " VALUES (?, 'crunchtools/ashigaru', 'story', ?, ?, ?, 'test', 'x')",
+        (PR, state, HEAD, int(draft)),
+    )
+
+
+def check(conn: sqlite3.Connection, name: str, verdict: str) -> None:
+    with store.transaction(conn):
+        store.write_check(
+            conn,
+            {
+                "repo": "crunchtools/ashigaru",
+                "sha": HEAD,
+                "key": f"workflow:{name}",
+                "name": name,
+                "verdict": verdict,
+                "run": "1",
+                "url": None,
+                "source": "github",
+                "updated_at": ago(minutes=1),
+            },
+        )
+
+
+@pytest.fixture
+def working(conn: sqlite3.Connection) -> str:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    return put(conn, task="Wire the audit", state="working", mode="auto", lane=WORKING_LANE, seat=HOLDER)
+
+
+def test_the_item_page_says_what_the_work_is_above_the_facts(
+    ui: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = put(conn, task="Wire the audit", mode="auto", summary=ABOUT, done_when="the PR is green")
+    page = body(ui, f"/ui/items/{work}")
+    assert "About" in page and "Scott can read what a piece of work is for" in page
+    assert page.index("Scott can read what") < page.index('<dl class="facts">')
+    assert "About" not in body(ui, f"/ui/items/{put(conn, task='No summary yet', mode='auto')}")
+
+
+@pytest.mark.parametrize(
+    ("fields", "said"),
+    [
+        ({"state": "triage"}, "Waiting for triage"),
+        ({"state": "queued"}, "Waiting for a seat"),
+        ({"state": "review"}, "The seat says it is finished; Prime is checking it · no PR yet"),
+        ({"state": "done"}, "Done"),
+        ({"state": "wontdo"}, "Closed: won't do"),
+    ],
+)
+def test_where_it_is_starts_with_the_state_in_words(
+    ui: TestClient, conn: sqlite3.Connection, fields: dict[str, Any], said: str
+) -> None:
+    assert where(body(ui, f"/ui/items/{put(conn, task='Some work', mode='auto', **fields)}")) == said
+
+
+def test_a_queued_item_says_how_many_it_waits_on(ui: TestClient, conn: sqlite3.Connection) -> None:
+    first, second = put(conn, task="One", mode="auto"), put(conn, task="Two", mode="auto")
+    waits = put(conn, task="Three", mode="auto", after=[first, second])
+    assert where(body(ui, f"/ui/items/{waits}")) == "Waiting for a seat, after 2 other items"
+
+
+def test_working_with_no_pr_says_so_with_the_light_and_its_age(
+    ui: TestClient, conn: sqlite3.Connection, working: str
+) -> None:
+    quiet_for(conn, working, HOLDER, minutes=5)
+    assert (
+        where(body(ui, f"/ui/items/{working}")) == "A seat is working on it · no PR yet · moving, 5 min ago"
+    )
+
+
+@pytest.mark.parametrize(
+    ("pr", "said"),
+    [
+        (("open", False), "PR open · checks not started"),
+        (("open", True), "draft PR open · checks not started"),
+        (("merged", False), "PR merged"),
+        (("closed", False), "PR closed unmerged"),
+    ],
+)
+def test_where_it_is_names_the_pr_state(
+    ui: TestClient, conn: sqlite3.Connection, working: str, pr: tuple[str, bool], said: str
+) -> None:
+    state, draft = pr
+    with_pr(conn, working, state, draft=draft)
+    assert f"A seat is working on it · {said}" in where(body(ui, f"/ui/items/{working}"))
+
+
+def test_a_pr_the_desk_has_not_seen_says_so(ui: TestClient, conn: sqlite3.Connection, working: str) -> None:
+    conn.execute("UPDATE items SET pr = ? WHERE id = ?", (PR, working))
+    assert "PR named, not yet seen by the Desk" in where(body(ui, f"/ui/items/{working}"))
+
+
+@pytest.mark.parametrize(
+    ("checks", "said"),
+    [
+        ({"CI (push)": "pending", "Gatehouse": "success"}, "checks running (1 of 2 left)"),
+        ({"CI (push)": "success", "Gatehouse": "skipped"}, "checks green"),
+        ({"CI (push)": "success", "Gatehouse": "failure"}, "checks red: Gatehouse"),
+        (
+            {"a": "failure", "b": "cancelled", "c": "failure", "d": "failure"},
+            "checks red: a, b, c and 1 more",
+        ),
+    ],
+)
+def test_where_it_is_reads_the_checks_on_the_head_the_desk_saw(
+    ui: TestClient, conn: sqlite3.Connection, working: str, checks: dict[str, str], said: str
+) -> None:
+    with_pr(conn, working)
+    for name, verdict in checks.items():
+        check(conn, name, verdict)
+    assert f"PR open · {said}" in where(body(ui, f"/ui/items/{working}"))
+
+
+def test_a_merged_pr_says_nothing_of_its_checks(
+    ui: TestClient, conn: sqlite3.Connection, working: str
+) -> None:
+    with_pr(conn, working, "merged")
+    check(conn, "CI (push)", "failure")
+    assert "checks" not in where(body(ui, f"/ui/items/{working}"))
+
+
+def test_where_it_is_says_nothing_of_findings_the_desk_does_not_hold(
+    ui: TestClient, conn: sqlite3.Connection, working: str
+) -> None:
+    """The Desk stores no review findings: it neither counts them nor guesses. A failing reviewer
+    check is named with the other checks."""
+    with_pr(conn, working)
+    check(conn, "Gatehouse", "failure")
+    said = where(body(ui, f"/ui/items/{working}"))
+    assert "checks red: Gatehouse" in said
+    assert "raised" not in said and "answered" not in said and "finding" not in said
+
+
+def test_where_it_is_names_the_release_in_flight(ui: TestClient, conn: sqlite3.Connection) -> None:
+    work = put(conn, task="Ship it", mode="auto", state="review")
+    with store.transaction(conn):
+        releases.start(conn, "o/r", "1.4.0", work, "Josui Prime")
+    assert "release o/r 1.4.0 in flight" in where(body(ui, f"/ui/items/{work}"))
+
+
+def test_where_it_is_carries_the_seats_last_report(
+    ui: TestClient, conn: sqlite3.Connection, working: str
+) -> None:
+    reported(conn, working, "Answering the reviewer's last two points")
+    page = body(ui, f"/ui/items/{working}")
+    section = page.split('<div class="where">', 1)[1].split('<div class="steps"', 1)[0]
+    assert "Now: Answering the reviewer&#39;s last two points" in section
+
+
+def test_bookkeeping_is_behind_show_all(ui: TestClient, conn: sqlite3.Connection, working: str) -> None:
+    with store.transaction(conn):
+        store.update_item(conn, working, {"check_after": ago(minutes=-30)}, "Josui Prime")
+        store.update_item(conn, working, {"verified_by": "Josui Prime", "extra": {"k": 1}}, "Josui Prime")
+    reported(conn, working, "Wiring the audit step")
+    page = body(ui, f"/ui/items/{working}")
+    shown, everything = page.split('<details class="all-history">', 1)
+    assert "Wiring the audit step" in shown and "Josui Prime: created" in shown
+    assert "changed check_after" not in shown and "verified_by" not in shown
+    assert "Show all" in everything
+    assert "changed check_after" in everything and "changed extra, verified_by" in everything
+
+
+def test_a_history_with_no_bookkeeping_has_no_show_all(ui: TestClient, conn: sqlite3.Connection) -> None:
+    page = body(ui, f"/ui/items/{put(conn, task='Plain', mode='auto')}")
+    assert "Josui Prime: created" in page and "Show all" not in page
+
+
+def test_a_history_of_only_bookkeeping_says_so(ui: TestClient, conn: sqlite3.Connection) -> None:
+    work = put(conn, task="Plain", mode="auto")
+    with store.transaction(conn):
+        store.update_item(conn, work, {"check_after": ago(minutes=-30)}, "Josui Prime")
+    conn.execute(
+        "DELETE FROM events WHERE item_id = ? AND json_extract(patch, '$.created_at') IS NOT NULL", (work,)
+    )
+    page = body(ui, f"/ui/items/{work}")
+    assert "Only bookkeeping so far." in page and "Show all 1" in page
+
+
+def test_a_private_item_shows_no_about_and_no_where_it_is(ui: TestClient, conn: sqlite3.Connection) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    up_seat(conn, "Dolza 1 - Vertex", lane="vertex")
+    manual = put(conn, task="Mine", state="working", mode="manual", seat=HOLDER, summary="SECRET-ABOUT-RH")
+    red_hat = put(
+        conn, task="Theirs", state="working", mode="auto", lane="vertex", seat="Dolza 1 - Vertex",
+        summary="SECRET-ABOUT-RH",
+    )  # fmt: skip
+    for work in (manual, red_hat):
+        conn.execute("UPDATE items SET pr = ? WHERE id = ?", (PR, work))
+        for path in (f"/ui/items/{work}", f"/ui/fragment/item?id={work}"):
+            page = body(ui, path)
+            assert "SECRET-ABOUT-RH" not in page and "About" not in page
+            assert "Where it is" not in page and "PR open" not in page and "no PR yet" not in page
+        assert 'class="light' in body(ui, f"/ui/items/{work}"), "the light carries no text"

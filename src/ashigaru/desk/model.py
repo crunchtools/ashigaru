@@ -168,6 +168,11 @@ class Item(BaseModel):
     fixes: str | None = Field(
         None, description="The shipped item this one fixes, set at triage: its cost counts against that one."
     )
+    summary: str | None = Field(
+        None,
+        description="Two or three plain sentences on what the work achieves and why it matters, written "
+        "at triage (or from the seat's first WORKING report).",
+    )
     burn: float | None = Field(
         None,
         description="Points burned so far: its hours since a seat took it and its seat cost, at the "
@@ -214,6 +219,9 @@ class _Fields(BaseModel):
     filed_by: str | None = None
     pr: str | None = None
     size: int | None = Field(default=None, ge=0, description="Points, set at triage.")
+    summary: str | None = Field(
+        default=None, description="Two or three plain sentences: what the work achieves and why."
+    )
     outcome: str | None = Field(
         default=None,
         description="The outcome it serves: an outcome's id, RT#N or an issue (recorded as an outcome if "
@@ -470,6 +478,9 @@ class TriageRequest(BaseModel):
     review: ReviewTier | None = Field(None, description="Default gatehouse below M, gatehouse+ai from M.")
     duplicate_of: str | None = Field(None, description="The item it duplicates: it closes wontdo.")
     fixes: str | None = Field(None, description="The shipped item it fixes.")
+    summary: str | None = Field(
+        None, description="Two or three plain sentences on what the work achieves and why: set on the item."
+    )
     approve: bool = Field(False, description="Scott approved an M or L: queue it.")
 
 

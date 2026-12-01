@@ -400,6 +400,11 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE seats ADD COLUMN said_at TEXT;
     ALTER TABLE seats ADD COLUMN turn_ended_at TEXT;
     """,
+    # Additive: the item's plain-language summary, two or three sentences on what the work achieves and why,
+    # written once when it is assigned or triaged.
+    """
+    ALTER TABLE items ADD COLUMN summary TEXT;
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {
@@ -409,7 +414,7 @@ ITEM_DEFAULTS: dict[str, Any] = {
     "verified_by": None, "priority": 0, "wrap": None, "filed_by": None, "filed_under": None,
     "assigned_at": None, "queued_at": None, "closed_at": None, "cleared_at": None, "expires_at": None,
     "extra": {}, "pr": None, "landed_at": None, "epoch": None, "size": None, "cost_usd": None,
-    "source_closed_at": None, "fixes": None,
+    "source_closed_at": None, "fixes": None, "summary": None,
 }  # fmt: skip
 """Every column but the four insert_item always sets: id, state, created_at, updated_at."""
 
@@ -418,13 +423,13 @@ INSERT_ITEM = """
         id, kind, parent, subject_key, task, done_when, ref, repo, lane, seat, mode, state, after,
         check_after, result, next, learned, note, blocked_reason, memorized, verified_by, priority, wrap,
         filed_by, filed_under, created_at, updated_at, assigned_at, queued_at, closed_at, cleared_at,
-        expires_at, extra, pr, landed_at, epoch, size, cost_usd, source_closed_at, fixes
+        expires_at, extra, pr, landed_at, epoch, size, cost_usd, source_closed_at, fixes, summary
     ) VALUES (
         :id, :kind, :parent, :subject_key, :task, :done_when, :ref, :repo, :lane, :seat, :mode, :state,
         :after, :check_after, :result, :next, :learned, :note, :blocked_reason, :memorized, :verified_by,
         :priority, :wrap, :filed_by, :filed_under, :created_at, :updated_at, :assigned_at, :queued_at,
         :closed_at, :cleared_at, :expires_at, :extra, :pr, :landed_at, :epoch, :size, :cost_usd,
-        :source_closed_at, :fixes
+        :source_closed_at, :fixes, :summary
     )
 """
 
@@ -438,7 +443,8 @@ UPDATE_ITEM = """
         created_at = :created_at, updated_at = :updated_at, assigned_at = :assigned_at,
         queued_at = :queued_at, closed_at = :closed_at, cleared_at = :cleared_at,
         expires_at = :expires_at, extra = :extra, pr = :pr, landed_at = :landed_at, epoch = :epoch,
-        size = :size, cost_usd = :cost_usd, source_closed_at = :source_closed_at, fixes = :fixes
+        size = :size, cost_usd = :cost_usd, source_closed_at = :source_closed_at, fixes = :fixes,
+        summary = :summary
     WHERE id = :id
 """
 

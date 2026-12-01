@@ -271,6 +271,20 @@ TRIAGE_EXITS = frozenset({State.TRIAGE, State.QUEUED, *CLOSED})
 """Where an item in triage may go: the queue once sized, or closed; never straight to a seat."""
 
 
+FIRST_SUMMARY = "first_summary"
+"""A report's note that becomes the item's `summary` while it has none: not a field a seat may set."""
+
+
+def _seat_checked(who: auth.Caller, item: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
+    """`fields` once `seat_may` has passed them, with the report's FIRST_SUMMARY turned into a `summary`
+    when the item has none: derived after the check, so a seat still cannot set it by patch."""
+    asked = {key: value for key, value in fields.items() if key != FIRST_SUMMARY}
+    seat_may(who, asked)
+    if fields.get(FIRST_SUMMARY) and not item["summary"]:
+        asked["summary"] = fields[FIRST_SUMMARY]
+    return asked
+
+
 def _patch_item(
     conn: sqlite3.Connection, item_id: str, fields: dict[str, Any], who: auth.Caller, checked: Guard
 ) -> Item:
@@ -281,7 +295,7 @@ def _patch_item(
     done has committed, the write-back wakes to close the item's subject at its source (writeback.kick)."""
     with store.transaction(conn):
         item = writable_item(conn, item_id, who, checked)
-        seat_may(who, fields)
+        fields = _seat_checked(who, item, fields)
         if item["state"] == State.TRIAGE:
             leaving = fields.get("state", State.TRIAGE)
             if leaving not in TRIAGE_EXITS or fields.get("seat"):
@@ -409,8 +423,11 @@ def report(conn: Conn, who: Who, item_id: str, body: Report, checked: Guarded = 
     PR head has a passing push from the seat holding it, in the session that took it (`POST
     .../pushes`); else 409 unproven, saying why, and the item stays as it was (working). BLOCKED moves
     to blocked, WORKING to working; CC-DONE marks the learnings memorized. Learned: none is not
-    recorded."""
-    return _patch_item(conn, item_id, report_fields(body), who, checked)
+    recorded. A WORKING report's text is also the item's `summary` when it has none."""
+    fields = report_fields(body)
+    if body.verb == Verb.WORKING:
+        fields[FIRST_SUMMARY] = body.text
+    return _patch_item(conn, item_id, fields, who, checked)
 
 
 @router.post(

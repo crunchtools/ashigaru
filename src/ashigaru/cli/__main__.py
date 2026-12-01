@@ -36,6 +36,7 @@ FIELDS = (
     ("--parent", "the outcome this story serves"),
     ("--subject-key", "dedup key, owner/repo#N or RT#N, as the Desk stores it"),
     ("--done-when", None),
+    ("--summary", "two or three plain sentences: what the work achieves and why"),
     ("--ref", "the issue or RT URL"),
     ("--repo", None),
     ("--lane", None),
@@ -65,8 +66,8 @@ UPDATE_ONLY = (
     ("--verified-by", None),
 )
 CLEARABLE = (
-    "kind", "parent", "subject_key", "done_when", "ref", "repo", "lane", "note", "filed_by", "result",
-    "next", "learned", "blocked_reason", "check_after", "verified_by", "wrap", "after", "pr",
+    "kind", "parent", "subject_key", "done_when", "summary", "ref", "repo", "lane", "note", "filed_by",
+    "result", "next", "learned", "blocked_reason", "check_after", "verified_by", "wrap", "after", "pr",
 )  # fmt: skip
 
 
@@ -249,6 +250,7 @@ TRIAGE_FLAGS = (
     ("--review", {"choices": ("gatehouse", "gatehouse+ai"), "help": "default gatehouse below M"}),
     ("--duplicate-of", {"dest": "duplicate_of", "help": "close it wontdo as a duplicate of this item"}),
     ("--fixes", {"help": "the shipped item it fixes"}),
+    ("--summary", {"help": "two or three plain sentences: what the work achieves and why"}),
     ("--approve", {"action": "store_true", "help": "Scott approved an M or L: queue it"}),
 )
 """triage's arguments, in order: desk_triage's."""

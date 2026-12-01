@@ -584,7 +584,10 @@ Commit and push only through the sdlc hooks; never skip them (no --no-verify, no
 them). A failing hook is part of the work: fix it, or report BLOCKED. Done means a PR titled ({id}) \
 whose head passed the push hook.
 Fan out with Sonnet subagents (Agent tool, model sonnet) wherever the work splits; you stay the integrator.
-Report with `ashigaru report {id} <verb>`, and SendMessage to Josui Prime "DONE {id}: <result, PR link>" \
+Report with `ashigaru report {id} <verb>`. Scott reads these reports on the Desk: write each one for a \
+PM, outcome first, in plain words, with no item ids, shas, paths or codenames. Your first WORKING report \
+becomes the item's About when it has none: say in two or three sentences what the work achieves and \
+why it matters. Then SendMessage to Josui Prime "DONE {id}: <result, PR link>" \
 or "BLOCKED {id}: <what you need>", then "Findings: <one line per symptom: what broke, where, the \
 evidence>" or "Findings: none", then "Learned: <gotcha>" or "Learned: none". If you stop partway, \
 report what is finished and what is left.

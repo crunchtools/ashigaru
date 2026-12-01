@@ -3,8 +3,14 @@
   <div class="row"><span class="id">{{ item.id }}{% if item.repo %} · {{ item.repo }}{% endif %}</span>{% for p in item.pills %}<span class="pill {{ p.tone }}">{{ p.text }}</span>{% endfor %}</div>
   <h2>{{ item.title }}</h2>
   {% if item.private %}<p class="note">This is your own work: its text stays off this page.</p>{% endif %}
-  {% if item.light %}<div class="light {{ item.light.tone }}" title="{{ item.light.title }}"><i></i>{{ item.light.label }}</div>{% endif %}
-  {% if item.now %}<div class="now">Now: {{ item.now.text }}{% if item.now.age %} · {{ item.now.age }}{% endif %}</div>{% endif %}
+  {% if item.about %}<div class="about"><span class="label">About</span><p class="note">{{ item.about }}</p></div>{% endif %}
+  {% if item.where %}
+  <div class="where"><span class="label">Where it is</span>
+    <p>{{ item.where }}{% if item.light %} · <span class="light {{ item.light.tone }}" title="{{ item.light.title }}"><i></i>{{ item.light.label }}{% if item.light.heard %}, {{ item.light.heard }}{% endif %}</span>{% endif %}</p>
+    {% if item.now %}<div class="now">Now: {{ item.now.text }}{% if item.now.age %} · {{ item.now.age }}{% endif %}</div>{% endif %}
+  </div>
+  {% elif item.light %}<div class="light {{ item.light.tone }}" title="{{ item.light.title }}"><i></i>{{ item.light.label }}</div>
+  {% endif %}
   <div class="steps" aria-label="Phase">
     {% for s in item.steps %}<div class="step{% if s.status %} {{ s.status }}{% endif %}"><b></b>{{ s.label }}</div>{% endfor %}
   </div>
@@ -33,7 +39,15 @@
       {% endfor %}
     </ol>
     {% else %}
-    <p class="empty">No history.</p>
+    <p class="empty">{% if item.all_history %}Only bookkeeping so far.{% else %}No history.{% endif %}</p>
+    {% endif %}
+    {% if item.all_history %}
+    <details class="all-history"><summary>Show all {{ item.all_history | length }}, bookkeeping included</summary>
+      <ol class="timeline">
+        {% for h in item.all_history %}<li><time datetime="{{ h.iso }}">{{ h.at }}</time>{{ h.text }}</li>
+        {% endfor %}
+      </ol>
+    </details>
     {% endif %}
   </div>
 </div>

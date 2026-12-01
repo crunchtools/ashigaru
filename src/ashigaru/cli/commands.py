@@ -387,6 +387,7 @@ class Verdict(TypedDict, total=False):
     review: str | None
     duplicate_of: str | None
     fixes: str | None
+    summary: str | None
 
 
 def triage(

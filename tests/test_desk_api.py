@@ -378,6 +378,27 @@ def test_a_learned_line_of_none_is_no_line(client: TestClient, keys: Keys, conn:
     assert client.get("/v1/items?learned=true", headers=keys["ci"]).json() == []
 
 
+def test_a_new_column_is_added_by_the_summary_migration(conn: sqlite3.Connection) -> None:
+    assert "summary" in {row["name"] for row in conn.execute("PRAGMA table_info(items)")}
+
+
+def test_the_first_working_report_sets_the_summary_and_a_later_one_keeps_it(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, SEAT, lane="exedore-max")
+    own = started(client, keys, SEAT)
+    item = record(client, {"task": "t", "lane": "exedore-max"}).json()
+    path = f"/v1/items/{item['id']}"
+    client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
+    first = client.post(f"{path}/report", headers=own, json={"verb": "WORKING", "text": "Fixes the retry."})
+    assert first.status_code == OK and first.json()["summary"] == "Fixes the retry."
+    later = client.post(f"{path}/report", headers=own, json={"verb": "WORKING", "text": "Tests next."})
+    assert (later.json()["note"], later.json()["summary"]) == ("Tests next.", "Fixes the retry.")
+    refused = client.patch(path, headers=own, json={"summary": "mine"})
+    assert refused.status_code == FORBIDDEN and "summary" in refused.json()["detail"]
+    assert client.patch(path, headers=keys[JOSUI], json={"summary": "Josui's"}).json()["summary"] == "Josui's"
+
+
 def test_wrap_force_keeps_a_closed_state(client: TestClient, keys: Keys) -> None:
     item = record(client, {"task": "t", "state": "wontdo"}).json()
     path = f"/v1/items/{item['id']}/wrap"
