@@ -98,6 +98,13 @@ nav.tabs a[aria-current="page"] { background: var(--ai); color: var(--sheet); }
 .pill.warn { background: var(--warn-wash); color: var(--warn); }
 .pill.bad { background: var(--bad-wash); color: var(--bad); }
 .pill.idle { background: var(--paper); color: var(--idle); }
+.light { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.light i { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); }
+.light.ok i { background: var(--ok); }
+.light.ai i { background: var(--ai); }
+.light.warn i { background: var(--warn); }
+.light.bad i { background: var(--bad); }
+.now { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 .meter { height: 6px; background: var(--paper); border-radius: 3px; position: relative; overflow: visible; }
 .meter i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--ai); }
 .meter.warn i { background: var(--warn); }

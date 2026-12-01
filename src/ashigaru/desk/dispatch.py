@@ -12,7 +12,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import catalogue, intake, store, subjects, sweep, writeback
+from . import catalogue, health, intake, store, subjects, sweep, writeback
 from . import outcomes as served
 from .model import (
     CLOSED,
@@ -20,6 +20,7 @@ from .model import (
     LEASE_ACTIVE,
     SEAT_ROW_FIELDS,
     Billing,
+    Health,
     Lane,
     Mode,
     Role,
@@ -106,6 +107,24 @@ NEXT_READY = f"""
 """
 """What a free seat in the lane claims: the oldest queued auto item, not being wrapped, whose `after`
 items are done. A wrapping item `_ready` refuses must not head the lane, or no item behind it is claimed."""
+AUTOASSIGN = "autoassign"
+"""The mark that turns the Desk's own assign off (`off`); on by default. Also the source of its events."""
+ASSIGN_AFTER = timedelta(minutes=10)
+"""How long ready work and a free seat in its lane may both wait before the Desk assigns it itself."""
+FREE_SEAT = """
+    SELECT name FROM seats
+    WHERE lane = :lane AND status = 'free' AND owner IS NULL AND turn = 'idle' AND lease_until >= :now
+      AND since <= :before
+    ORDER BY since, name
+    LIMIT 1
+"""
+"""PICK_SEAT's seat, free since `before`."""
+HANDED = """
+    SELECT e.source FROM events e
+    WHERE e.item_id = :item AND json_extract(e.patch, '$.state') = 'assigned'
+    ORDER BY e.seq DESC LIMIT 1
+"""
+"""How the item last came to be assigned: `autoassign` when the Desk gave it, which `next` delivers."""
 CATCH_UP_DEFAULT = timedelta(days=1)
 
 NEEDS_YOU = f"""
@@ -472,12 +491,54 @@ def _waiting_seat(conn: sqlite3.Connection, seat: str, own: Own | None = None) -
     return found
 
 
+def _handed(conn: sqlite3.Connection, name: str, own: Own | None) -> dict[str, Any] | None:
+    """The auto item the Desk assigned the idle seat (`auto_assign`) that its turn has not started:
+    `next` delivers it as it would a claim, whatever the switch says. Stale-session as `fence`."""
+    seat = store.get_seat(conn, name)
+    fence(seat, name, own)
+    if not seat or seat["owner"] or not seat["item"] or seat["turn"] != Turn.IDLE:
+        return None
+    item = store.get_item(conn, seat["item"])
+    if item is None or item["state"] != State.ASSIGNED or item["mode"] != Mode.AUTO or item["wrap"]:
+        return None
+    how = conn.execute(HANDED, {"item": item["id"]}).fetchone()
+    return item if how is not None and how[0] == AUTOASSIGN else None
+
+
+def auto_assign(conn: sqlite3.Connection, at: datetime | None = None) -> list[tuple[str, str]]:
+    """The Desk's own assign, the caller holding the transaction: in each lane where the oldest ready
+    auto item (NEXT_READY, as a claim takes it) has been queued for ASSIGN_AFTER and an unheld seat
+    that is up and idle has been free that long, the seat gets the item. The seat's `next` delivers it
+    (`_handed`); unacknowledged in ACK_AFTER it goes back to the queue. Off while the AUTOASSIGN mark
+    is `off`. Returns the (item, seat) pairs."""
+    mark = store.get_mark(conn, AUTOASSIGN)
+    if mark is not None and mark["value"] == "off":
+        return []
+    when = at or datetime.now(UTC)
+    before, given = stamp(when - ASSIGN_AFTER), []
+    for lane in Lane:
+        found = conn.execute(NEXT_READY, {"lane": lane}).fetchone()
+        if found is None or (found["queued_at"] or found["created_at"]) > before:
+            continue
+        picked = conn.execute(FREE_SEAT, {"lane": lane, "now": stamp(when), "before": before}).fetchone()
+        if picked is None:
+            continue
+        item = store.decode(found)
+        _ready(conn, item)
+        _take(conn, item, _free(store.get_seat(conn, picked[0]), picked[0]), "desk", AUTOASSIGN)
+        given.append((item["id"], picked[0]))
+    return given
+
+
 def next_item(conn: sqlite3.Connection, seat: str, own: Own | None = None) -> dict[str, Any] | None:
     """`POST /seats/{name}/next`: the free, idle seat claims the oldest queued auto item in its lane
     whose `after` items are done, or None to keep waiting. Raises Conflict when the seat cannot take
     work at all, so its hook stops asking. Reads first and takes the write lock only to claim, so a
     waiting seat's looks cost no lock while the switch is off or the lane is empty. The claim waits
-    for the seat's next turn to acknowledge it (ACK_AFTER)."""
+    for the seat's next turn to acknowledge it (ACK_AFTER). An item the Desk assigned the seat itself
+    (`_handed`) comes first, already the seat's."""
+    if (handed := _handed(conn, seat, own)) is not None:
+        return handed
     if _waiting_seat(conn, seat, own) is None:
         return None
     with store.transaction(conn):
@@ -1094,9 +1155,10 @@ def _needs(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _busy(seat: dict[str, Any], work: dict[str, Any]) -> dict[str, Any]:
+def _busy(conn: sqlite3.Connection, seat: dict[str, Any], work: dict[str, Any]) -> dict[str, Any]:
     """A busy seat as a board row, with its work item (`{}` for none) and that work's outcome: Scott's
-    hold is manual, else the work's mode."""
+    hold is manual, else the work's mode. Its light and Now line are health.py's."""
+    lit = health.light(conn, work, seat) if work else None
     return {
         "seat": seat["name"],
         "mode": "manual" if seat["owner"] else work.get("mode", "auto"),
@@ -1109,6 +1171,24 @@ def _busy(seat: dict[str, Any], work: dict[str, Any]) -> dict[str, Any]:
         "missing": seat["missing"],
         "outcome_label": work.get("outcome_label"),
         **_detail(work),
+        **(lit or {"health": None, "heard_at": None}),
+        **(health.now_line(conn, work, seat) if work else {"now": None, "now_at": None}),
+    }
+
+
+def _stuck_seat(row: dict[str, Any]) -> dict[str, Any]:
+    """A NEEDS YOU row for auto work whose seat has been stalled for STUCK_AFTER (health.py)."""
+    return {
+        "why": "stuck",
+        "work": row["work"],
+        "seat": row["seat"],
+        "mode": row["mode"],
+        "state": row["state"],
+        "text": f"no sign of life since {row['heard_at']}: requeue it, ask Prime, or close it",
+        "task": row["task"],
+        "outcome_label": row.get("outcome_label"),
+        "since": row["heard_at"],
+        **{key: row.get(key) for key in ("pr", "done_when", "check_after", "step", "size", "burn")},
     }
 
 
@@ -1162,10 +1242,11 @@ def _settle(conn: sqlite3.Connection) -> None:
 
 
 def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
-    """`ashigaru status`, the board a person reads: each busy seat with its work in full, the free and
-    missing seats by name, the tally, and NEEDS YOU: each manual seat idle on what it last said, then
-    each busy seat gone silent, then every blocked item, then subjects held for his approval, outsiders'
-    subjects, and writers' PRs that name no item (`unlinked`). A version a CHANGELOG heads with no tag
+    """`ashigaru status`, the board a person reads: each busy seat with its work in full, its light and
+    Now line (health.py), the free and missing seats by name, the tally, and NEEDS YOU: each manual seat
+    idle on what it last said, then auto work stuck on its seat, then each other busy seat gone silent,
+    then every blocked item, then subjects held for his approval, outsiders' subjects, and writers' PRs
+    that name no item (`unlinked`). A version a CHANGELOG heads with no tag
     is Prime's item, not his (releases.py). `settle` runs the subjects' hygiene first; the web board,
     which polls, leaves that to the sweep and the webhooks."""
     if settle:
@@ -1176,7 +1257,7 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
         row["item"]: found for row in working if row["item"] and (found := store.get_item(conn, row["item"]))
     }
     served.attach(conn, catalogue.annotate(conn, list(items.values())))
-    busy = [_busy(row, items.get(row["item"], {})) for row in working]
+    busy = [_busy(conn, row, items.get(row["item"], {})) for row in working]
     idle = [row for row in roster if row["status"] != SeatStatus.BUSY]
     held = {row["work"]: row for row in busy}
     needs = [
@@ -1190,6 +1271,8 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
         if row["owner"] and row["turn"] == Turn.IDLE and (row["waiting_on"] or row["missing"])
     ]
     listed = {row["seat"] for row in needs}
+    needs += [_stuck_seat(row) for row in busy if row["health"] == Health.STUCK and row["seat"] not in listed]
+    listed |= {row["seat"] for row in needs}
     needs += [
         _silent_seat(row, found)
         for row, found in zip(working, busy, strict=True)

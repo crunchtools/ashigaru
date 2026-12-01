@@ -24,6 +24,8 @@
     {% for card in station.cards %}
     <a class="card" href="{{ card.href }}"><span class="t">{{ card.title }}</span>
       <div class="meta"><span>{% if card.seat %}{{ card.seat }}{% endif %}</span><span class="r">{% if card.sealed %}<span class="seal">封</span>{% elif card.pill %}<span class="pill {{ card.pill.tone }}">{{ card.pill.text }}</span>{% endif %}<span class="id">{{ card.id }}</span></span></div>
+      {% if card.light %}<div class="light {{ card.light.tone }}" title="{{ card.light.title }}"><i></i>{{ card.light.label }}</div>{% endif %}
+      {% if card.now %}<div class="now">Now: {{ card.now.text }}{% if card.now.age %} · {{ card.now.age }}{% endif %}</div>{% endif %}
       {% if card.meter %}<div class="meter {{ card.meter.tone }}" title="{{ card.meter.title }}"><i style="width:{{ card.meter.width }}%"></i></div>{% endif %}
     </a>
     {% else %}

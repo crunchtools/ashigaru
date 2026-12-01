@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A health light on every working card and Item page (a2108, crunchtools/ashigaru#311): `moving` (the turn is active, or the seat gave a sign of life on the work within 30 minutes: a turn start or end, what its stop hook said, its own report or push, the assign), `ci` (the PR's checks are running), `stalled` (amber: an auto item, the seat quiet 30 minutes; Prime's round nudges it), `stuck` (red: stalled 2 more hours) or `quiet` (Scott's manual work, never chased). Blocked work shows none. Board rows carry `health` and `heard_at`.
+- NEEDS YOU `stuck`: auto work whose seat is stuck, with Requeue, Ask Prime and Won't do.
+- A Now line on each working card: the newest of the item's last WORKING or BLOCKED report and what the seat's stop hook last said, its first sentence clipped to 140 characters, with its age (`now`, `now_at`). The web UI hides it for private items, as it hides the task; the API and CLI rows carry it.
+- The `stop` hook sends the lead sentence of the seat's last message as `said` (300 characters), retried once without it when an older Desk answers 422. The seat row gains `said`, `said_at` and `turn_ended_at` (migration 19); a `/clear` drops `said`.
+- The Desk assigns on its own: each reconcile pass, per lane, the oldest ready auto item queued 10 minutes goes to an unheld, idle, up seat free that long. The seat's `next` hook delivers it even with `autodispatch` off; unacknowledged in 10 minutes it returns to the queue. `ashigaru mark autoassign --set off` turns it off; on by default.
 - The Desk's web UI, phase 2 (a2098, crunchtools/ashigaru#305): Scott signs in once per device
   (`/ui/signin`, his own admin key; a session cookie holds a random id stored as its SHA-256 in the new
   `ui_sessions` table, migration 18) and acts from NEEDS YOU rows and the Item page: approve into a lane,

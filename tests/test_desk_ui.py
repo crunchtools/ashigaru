@@ -665,3 +665,79 @@ def test_the_session_cookie_is_locked_down_and_stored_only_as_a_hash(
     assert value not in "".join(str(cell) for cell in stored[0])
     assert stored[0][0] == auth.digest(value)
     assert keys.scott not in "".join(str(cell) for cell in stored[0])
+
+
+# The health light and the Now line
+
+WORKING_LANE = "exedore-max"
+
+
+def ago(**delta: int) -> str:
+    return (datetime.now(UTC) - timedelta(**delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def quiet_for(conn: sqlite3.Connection, item_id: str, seat: str, **delta: int) -> None:
+    """Age everything the seat said on the item, so its last sign of life is `delta` ago."""
+    when = ago(**delta)
+    conn.execute("UPDATE items SET assigned_at = ? WHERE id = ?", (when, item_id))
+    conn.execute("UPDATE events SET at = ? WHERE item_id = ?", (when, item_id))
+    conn.execute(
+        "UPDATE seats SET turn = 'idle', turn_started_at = ?, turn_ended_at = ?, said_at = ? WHERE name = ?",
+        (when, when, when, seat),
+    )
+
+
+def reported(conn: sqlite3.Connection, item_id: str, note: str) -> None:
+    with store.transaction(conn):
+        store.update_item(conn, item_id, {"state": "working", "note": note}, HOLDER)
+
+
+def test_a_working_card_shows_its_light_and_now_line(ui: TestClient, conn: sqlite3.Connection) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(conn, task="Wire the audit", state="working", mode="auto", lane=WORKING_LANE, seat=HOLDER)
+    reported(conn, work, "Wiring the audit step. More to come.")
+    quiet_for(conn, work, HOLDER, minutes=45)
+    page = body(ui, "/ui")
+    assert 'class="light warn"' in page and "stalled" in page
+    assert "Now: Wiring the audit step." in page and "More to come" not in page
+    assert "Now: Wiring the audit step. · 45 min" in page
+
+
+def test_a_private_item_shows_no_now_text_on_the_card_or_the_page(
+    ui: TestClient, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    up_seat(conn, "Dolza 1 - Vertex", lane="vertex")
+    manual = put(conn, task="Mine", state="working", mode="manual", seat=HOLDER)
+    red_hat = put(conn, task="Theirs", state="working", mode="auto", lane="vertex", seat="Dolza 1 - Vertex")
+    for work, seat in ((manual, HOLDER), (red_hat, "Dolza 1 - Vertex")):
+        with store.transaction(conn):
+            store.update_item(conn, work, {"state": "working", "note": "SECRET-NOW-RH"}, seat)
+    for path in ("/ui", f"/ui/items/{manual}", f"/ui/items/{red_hat}"):
+        page = body(ui, path)
+        assert "SECRET-NOW-RH" not in page and "Now:" not in page
+    assert 'class="light' in body(ui, "/ui")
+
+
+def test_the_item_page_shows_the_light_and_now_line(ui: TestClient, conn: sqlite3.Connection) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(conn, task="Wire the audit", state="working", mode="auto", lane=WORKING_LANE, seat=HOLDER)
+    reported(conn, work, "Wiring the audit step")
+    quiet_for(conn, work, HOLDER, minutes=5)
+    page = body(ui, f"/ui/items/{work}")
+    assert 'class="light ok"' in page and "moving" in page
+    assert "Now: Wiring the audit step · 5 min" in page
+    assert "Now:" in body(ui, f"/ui/fragment/item?id={work}")
+
+
+def test_a_stuck_item_asks_for_a_requeue_an_ask_or_a_close(
+    signed: TestClient, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(conn, task="Wire the audit", state="working", mode="auto", lane=WORKING_LANE, seat=HOLDER)
+    quiet_for(conn, work, HOLDER, hours=3)
+    page = body(signed, "/ui")
+    needs = page.split("Needs you", 1)[1].split("Intake", 1)[0]
+    assert "A seat is stuck" in needs and 'class="light bad"' in page
+    for verb in ("requeue", "ask", "wontdo"):
+        assert f'action="/ui/items/{work}/{verb}"' in needs

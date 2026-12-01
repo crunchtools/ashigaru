@@ -19,7 +19,9 @@ seat-state.json hooks and keep their rules.
   stop            Stop, StopFailure and the idle_prompt Notification: turn
                   idle. idle_prompt leaves alone a turn that started too
                   recently to be the one it reports on. Stop also sends the
-                  seat's final message as waiting_on, trimmed to WAITING_LENGTH.
+                  seat's final message as waiting_on, trimmed to WAITING_LENGTH, and
+                  its lead sentence as said, clipped to SAID_LENGTH (a Desk
+                  that 422s said gets the PATCH again without it).
                   A Stop answered 409 stale-session (the Desk ended this
                   session, as when an assign took its item from it) prints
                   the stale notice on stderr and exits 2, which tells the
@@ -119,6 +121,10 @@ WAKE = 2
 TASK_LENGTH = 120
 # The most of the seat's final message kept as waiting_on; the end, where the question is.
 WAITING_LENGTH = 500
+# The most of the seat's final message kept as said; its lead sentence, under the Desk's 500.
+SAID_LENGTH = 300
+# Where a sentence ends: terminal punctuation, then whitespace.
+SENTENCE = re.compile(r"(?<=[.!?])\s")
 # The most of a transcript's tail a Stop reads to find that message.
 WAITING_TAIL = 256 << 10
 # Claude Code's messageIdleNotifThresholdMs: idle_prompt comes at least this
@@ -271,9 +277,8 @@ def _last_message(transcript: str) -> str | None:
     return None
 
 
-def _waiting_on(event: dict[str, Any]) -> str | None:
-    """What the seat said last, trimmed to WAITING_LENGTH from the front, or None when unknown or
-    unreadable."""
+def _final_message(event: dict[str, Any]) -> str:
+    """What the seat said last, stripped, or "" when unknown or unreadable."""
     text = event.get("last_assistant_message")
     transcript = event.get("transcript_path")
     if not isinstance(text, str) and isinstance(transcript, str):
@@ -282,10 +287,28 @@ def _waiting_on(event: dict[str, Any]) -> str | None:
         except OSError:
             # Best effort: a transcript it cannot read costs the question, never the idle report.
             text = None
-    text = (text or "").strip() if isinstance(text, str) else ""
-    if not text:
-        return None
+    return text.strip() if isinstance(text, str) else ""
+
+
+def _waiting_on(text: str) -> str:
+    """The end of `text`, trimmed to WAITING_LENGTH from the front."""
     return text if len(text) <= WAITING_LENGTH else "…" + text[-(WAITING_LENGTH - 1) :]
+
+
+def _said(text: str) -> str:
+    """The lead sentence of `text` on one line, at most SAID_LENGTH characters."""
+    first = SENTENCE.split(" ".join(text.split()), maxsplit=1)[0]
+    return first if len(first) <= SAID_LENGTH else first[: SAID_LENGTH - 1].rstrip() + "…"
+
+
+def _idle(desk: Desk, path: str, body: dict[str, Any]) -> None:
+    """PATCH the seat idle. A Desk older than `said` refuses the field (422): the rest goes once more."""
+    try:
+        desk.request("PATCH", path, body=body)
+    except DeskError as refused:
+        if refused.status != HTTPStatus.UNPROCESSABLE_ENTITY or "said" not in body:
+            raise refused
+        desk.request("PATCH", path, body={key: value for key, value in body.items() if key != "said"})
 
 
 def _stop(event: dict[str, Any], desk: Desk, path: str) -> str | None:
@@ -298,10 +321,11 @@ def _stop(event: dict[str, Any], desk: Desk, path: str) -> str | None:
         if seat["turn"] == "idle" or _started_within(seat, IDLE_NOTICE_AFTER):
             return None
     body: dict[str, Any] = {"turn": "idle"}
-    if kind in (None, "Stop") and (waiting := _waiting_on(event)) is not None:
-        body["waiting_on"] = waiting
+    if kind in (None, "Stop") and (text := _final_message(event)):
+        body["waiting_on"] = _waiting_on(text)
+        body["said"] = _said(text)
     try:
-        desk.request("PATCH", path, body=body)
+        _idle(desk, path, body)
     except DeskError as error:
         if error.status != HTTPStatus.CONFLICT or error.code != STALE or kind not in (None, "Stop"):
             raise

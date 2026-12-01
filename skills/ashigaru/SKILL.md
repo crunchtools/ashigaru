@@ -169,6 +169,13 @@ mid-turn, 10 idle) is `missing`, never picked, but keeps its session and work;
 silent a day, its session is ended and Josui's work requeued. Show it
 for "show the board" or "what needs me"; `work` is the round that acts.
 
+Each busy seat's row carries a light and a Now line (`health`, `now` in the JSON).
+Read the light: `moving` and `ci` need nothing; `stalled` (amber: an auto item, its seat quiet 30
+minutes) gets a nudge in the round; `stuck` (red: stalled 2 more hours) is a NEEDS YOU row
+with Requeue, Ask Prime and Won't do, so requeue it or ask Scott; `quiet` is Scott's manual
+work, never chased. The Desk also assigns ready auto work itself after 10 minutes to an idle
+seat free that long; `ashigaru mark autoassign --set off` stops it.
+
 ## `changes`
 
 `ashigaru changes --ack`: what others changed since you last acked, each item
@@ -224,6 +231,7 @@ only marks it landed. A seat records its PR with
      `active` turn seen in the last few minutes is progressing: move it out
      with `ashigaru update a7 --check-after 2026-11-18T15:00Z`. An `idle` turn
      without a report gets SendMessage `"[a7] status? Reply DONE/BLOCKED/WORKING with one line."`
+   - The board's light is `stalled` (amber): nudge the seat with the same SendMessage before it goes `stuck`.
    - NEXT says `landed: wrap it`: its PR merged while the seat held it; `wrap` it.
    - Stuck in a loop or waiting on a prompt nobody will answer: tell Scott.
 3. Drain the queue (`queue` step 1) from the round's queue and seats.

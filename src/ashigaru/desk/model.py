@@ -711,6 +711,13 @@ class Seat(BaseModel):
     waiting_on: str | None = Field(
         None, description="The seat's last message before it went idle, trimmed; null once a turn starts."
     )
+    said: str | None = Field(
+        None,
+        description="The lead sentence of the seat's last message before it went idle, for the Now line; "
+        "kept across turns, null after a /clear.",
+    )
+    said_at: str | None = Field(None, description="When the seat sent `said`.")
+    turn_ended_at: str | None = Field(None, description="When the turn last went idle.")
     epoch: int = Field(0, description="The current session's epoch; a write with another is refused.")
     lease_until: str | None = Field(
         None, description="Until when the seat counts as up without another request."
@@ -729,6 +736,8 @@ class Seat(BaseModel):
 
 WAITING_LENGTH = 2000
 """The longest `waiting_on` a seat may send; its stop hook trims well under it."""
+SAID_LENGTH = 500
+"""The longest `said` a seat may send; its stop hook sends one sentence."""
 
 
 class ChangesAck(BaseModel):
@@ -752,6 +761,7 @@ class SeatPatch(BaseModel):
     task: str | None = None
     item: str | None = None
     waiting_on: str | None = Field(None, max_length=WAITING_LENGTH)
+    said: str | None = Field(None, max_length=SAID_LENGTH)
 
 
 STALE_SEAT = timedelta(hours=24)
@@ -763,7 +773,7 @@ LEASE_ACTIVE = timedelta(minutes=60)
 ACK_AFTER = timedelta(minutes=10)
 """How long an item `next` handed a seat may wait for the seat's next turn before it is queued again."""
 
-SEAT_ROW_FIELDS = frozenset({"turn", "task", "waiting_on"})
+SEAT_ROW_FIELDS = frozenset({"turn", "task", "waiting_on", "said"})
 """`since` is in neither: the Desk stamps it when status changes, so no one can jump the pick queue."""
 
 
@@ -842,6 +852,18 @@ class Round(BaseModel):
     catch_up: CatchUp
 
 
+class Health(StrEnum):
+    """The light on a working card (health.py): moving, waiting on CI, stalled (amber: an auto item's
+    seat quiet for STALLED_AFTER) or stuck (red: stalled for STUCK_AFTER more), else quiet (manual work
+    whose seat is idle, which no one chases)."""
+
+    MOVING = "moving"
+    CI = "ci"
+    STALLED = "stalled"
+    STUCK = "stuck"
+    QUIET = "quiet"
+
+
 class BoardRow(BaseModel):
     """One busy seat on the board: who holds it, the work, how long, its last word, the whole task."""
 
@@ -861,6 +883,14 @@ class BoardRow(BaseModel):
     step: str | None = Field(None, description="NEXT: the one next step.")
     size: int | None = Field(None, description="Points, set at triage.")
     burn: float | None = Field(None, description="Points burned so far, at the catalogue's rate.")
+    health: Health | None = Field(None, description="The work's light; null for blocked work or none.")
+    heard_at: str | None = Field(
+        None, description="The seat's last sign of life on the work, health's clock."
+    )
+    now: str | None = Field(
+        None, description="What the seat is doing: its newest WORKING or BLOCKED text, or what it last said."
+    )
+    now_at: str | None = Field(None, description="When `now` was said.")
 
 
 class NeedsYou(BaseModel):
@@ -872,7 +902,8 @@ class NeedsYou(BaseModel):
     its children), or an item shipped in a merged release whose subject reopened at the source
     (`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M
     or L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's
-    envelope (`over-envelope`: past 200% it is back in triage)."""
+    envelope (`over-envelope`: past 200% it is back in triage), or auto work whose seat has been stalled
+    for STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it)."""
 
     why: Literal[
         "blocked",
@@ -887,6 +918,7 @@ class NeedsYou(BaseModel):
         "triage-approval",
         "triage-held",
         "over-envelope",
+        "stuck",
     ]
     work: str | None
     seat: str | None = None

@@ -393,6 +393,13 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX ui_sessions_expiry ON ui_sessions(expires_at);
     """,
+    # Additive: what a seat last said (its stop hook's lead sentence) and when, kept across turns for the
+    # board's Now line, and when its turn last went idle, which the health light reads.
+    """
+    ALTER TABLE seats ADD COLUMN said TEXT;
+    ALTER TABLE seats ADD COLUMN said_at TEXT;
+    ALTER TABLE seats ADD COLUMN turn_ended_at TEXT;
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {
@@ -544,11 +551,12 @@ UPSERT_SEAT = """
     INSERT INTO seats (
         name, lane, status, owner, turn, task, item, since, updated_at, model, billing, context_used,
         context_window, session_id, session_tokens, session_cost_usd, session_booked_usd, turn_started_at,
-        waiting_on, turn_reconciled_at, silent_since, epoch, lease_until
+        waiting_on, turn_reconciled_at, silent_since, epoch, lease_until, said, said_at, turn_ended_at
     ) VALUES (
         :name, :lane, :status, :owner, :turn, :task, :item, :since, :updated_at, :model, :billing,
         :context_used, :context_window, :session_id, :session_tokens, :session_cost_usd, :session_booked_usd,
-        :turn_started_at, :waiting_on, :turn_reconciled_at, :silent_since, :epoch, :lease_until
+        :turn_started_at, :waiting_on, :turn_reconciled_at, :silent_since, :epoch, :lease_until, :said,
+        :said_at, :turn_ended_at
     )
     ON CONFLICT (name) DO UPDATE SET
         lane = excluded.lane, status = excluded.status, owner = excluded.owner, turn = excluded.turn,
@@ -558,7 +566,8 @@ UPSERT_SEAT = """
         session_tokens = excluded.session_tokens, session_cost_usd = excluded.session_cost_usd,
         session_booked_usd = excluded.session_booked_usd, turn_started_at = excluded.turn_started_at,
         waiting_on = excluded.waiting_on, turn_reconciled_at = excluded.turn_reconciled_at,
-        silent_since = excluded.silent_since, epoch = excluded.epoch, lease_until = excluded.lease_until
+        silent_since = excluded.silent_since, epoch = excluded.epoch, lease_until = excluded.lease_until,
+        said = excluded.said, said_at = excluded.said_at, turn_ended_at = excluded.turn_ended_at
 """
 
 SEAT_DEFAULTS: dict[str, Any] = {
@@ -566,6 +575,7 @@ SEAT_DEFAULTS: dict[str, Any] = {
     "model": None, "billing": None, "context_used": None, "context_window": None, "session_id": None,
     "session_tokens": None, "session_cost_usd": 0.0, "session_booked_usd": 0.0, "turn_started_at": None,
     "waiting_on": None, "turn_reconciled_at": None, "silent_since": None, "epoch": 0, "lease_until": None,
+    "said": None, "said_at": None, "turn_ended_at": None,
 }  # fmt: skip
 
 # Scott's hold follows the mode of the item a seat holds: `manual` hands it to him, `auto` to Josui.
@@ -1042,27 +1052,44 @@ def had_session(conn: sqlite3.Connection, seat: str, session_id: str) -> bool:
 def write_seat(conn: sqlite3.Connection, name: str, fields: dict[str, Any]) -> dict[str, Any]:
     """Create or patch a seat row; the caller holds the transaction.
 
-    `since` moves when `status` does, `turn_started_at` when the turn goes active; callers set neither.
-    A new turn or a /clear (task back to null) drops `waiting_on`, unless the same write sets it.
+    `since` moves when `status` does, `turn_started_at` when the turn goes active, `turn_ended_at` when it
+    goes idle, `said_at` when `said` is sent; callers set none of them. A new turn or a /clear (task back
+    to null) drops `waiting_on`, unless the same write sets it; only a /clear drops `said`.
     Any write clears `silent_since`, unless the same write sets it: a write proves the seat alive.
     """
     at = now()
     current = get_seat(conn, name) or {**SEAT_DEFAULTS, "status": None, "since": at}
-    stamps: dict[str, Any] = {}
-    if "status" in fields and fields["status"] != current["status"]:
-        stamps["since"] = at
-    if fields.get("turn") == "active" and current["turn"] != "active":
-        stamps["turn_started_at"] = at
-    active = fields.get("turn") == "active"
-    fresh = active or ("task" in fields and fields["task"] is None)
     seat = {
-        **SEAT_DEFAULTS, **current, **({"waiting_on": None} if fresh else {}),
-        **({"turn_reconciled_at": None} if active else {}), "silent_since": None, **fields, **stamps,
-        "name": name, "updated_at": at,
+        **SEAT_DEFAULTS, **current, **_seat_drops(fields), "silent_since": None, **fields,
+        **_seat_stamps(current, fields, at), "name": name, "updated_at": at,
     }  # fmt: skip
     seat["status"] = seat["status"] or SEAT_DEFAULTS["status"]
     conn.execute(UPSERT_SEAT, seat)
     return seat
+
+
+def _seat_drops(fields: dict[str, Any]) -> dict[str, Any]:
+    """What a seat write forgets: a new turn, `waiting_on` and the reconcile mark; a /clear (task back
+    to null), `waiting_on` and `said`."""
+    active = fields.get("turn") == "active"
+    cleared = "task" in fields and fields["task"] is None
+    return {
+        **({"waiting_on": None} if active or cleared else {}),
+        **({"said": None, "said_at": None} if cleared else {}),
+        **({"turn_reconciled_at": None} if active else {}),
+    }
+
+
+def _seat_stamps(current: dict[str, Any], fields: dict[str, Any], at: str) -> dict[str, Any]:
+    """The times a seat write moves: `since` with status, the turn's start and end, `said_at`."""
+    turn = fields.get("turn")
+    moved = (
+        ("since", "status" in fields and fields["status"] != current["status"]),
+        ("turn_started_at", turn == "active" and current["turn"] != "active"),
+        ("turn_ended_at", turn == "idle" and current["turn"] == "active"),
+        ("said_at", bool(fields.get("said"))),
+    )
+    return {key: at for key, applies in moved if applies}
 
 
 # Identities and keys
