@@ -1651,6 +1651,42 @@
             "title": "Priority",
             "type": "integer"
           },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An open question for Scott: under NEEDS YOU (`question`) until he answers it or Prime withdraws it (sets it null). No report touches it.",
+            "title": "Question"
+          },
+          "question_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the open question was asked; the Desk stamps it.",
+            "title": "Question At"
+          },
+          "question_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who asked the open question; the Desk stamps it.",
+            "title": "Question By"
+          },
           "queued_at": {
             "anyOf": [
               {
@@ -2033,6 +2069,18 @@
             ],
             "title": "Priority"
           },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An open question for Scott, admin only: the Desk stamps who asked and when; null withdraws it, or answers it with a note.",
+            "title": "Question"
+          },
           "ref": {
             "anyOf": [
               {
@@ -2358,6 +2406,18 @@
               }
             ],
             "title": "Priority"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An open question for Scott, admin only: the Desk stamps who asked and when; null withdraws it, or answers it with a note.",
+            "title": "Question"
           },
           "ref": {
             "anyOf": [
@@ -2950,7 +3010,7 @@
                 "type": "null"
               }
             ],
-            "description": "The blocker, the approval asked for, or the seat's last word.",
+            "description": "The blocker, the approval asked for, the question asked, or the seat's last word.",
             "title": "Text"
           },
           "why": {
@@ -2967,7 +3027,8 @@
               "triage-approval",
               "triage-held",
               "over-envelope",
-              "stuck"
+              "stuck",
+              "question"
             ],
             "title": "Why",
             "type": "string"
@@ -3532,6 +3593,42 @@
             "default": 0,
             "title": "Priority",
             "type": "integer"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An open question for Scott: under NEEDS YOU (`question`) until he answers it or Prime withdraws it (sets it null). No report touches it.",
+            "title": "Question"
+          },
+          "question_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the open question was asked; the Desk stamps it.",
+            "title": "Question At"
+          },
+          "question_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who asked the open question; the Desk stamps it.",
+            "title": "Question By"
           },
           "queued_at": {
             "anyOf": [

@@ -155,7 +155,10 @@ missing seat, the likely cause and fix:
 WORK, TIME, ACTIVE, whole TASK), one line of free and missing seats with `X of Y up,
 Z open`, then NEEDS YOU: manual seats idle with the question they last asked
 (`waiting_on`, from the seat's `stop` hook, dropped on a new turn or `/clear`),
-Scott's blocked manual work, auto items blocked on him (`--blocked-on scott`), his holds on seats silent for a day (`stale`: the
+Scott's blocked manual work, auto items blocked on him (`--blocked-on scott`), open questions
+for him (`update aN --question "..."`: never put a question in `--note`, which the seat's next
+report overwrites; it stays until he answers it on the Item page or `--clear question` withdraws
+it, and the work goes on meanwhile), his holds on seats silent for a day (`stale`: the
 Desk never closes them; tell Scott), and subjects intake holds for approval. PRIME IS HANDLING (`prime` in the JSON) is yours, each round:
 `unlinked` (a writer's PR no item names: `ashigaru update a7 --pr owner/repo#N`),
 `closed-upstream` (finish or close the children), `reopened-shipped` (`create` a new item

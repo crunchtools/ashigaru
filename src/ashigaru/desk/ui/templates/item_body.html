@@ -3,6 +3,7 @@
   <div class="row"><span class="id">{{ item.id }}{% if item.repo %} · {{ item.repo }}{% endif %}</span>{% for p in item.pills %}<span class="pill {{ p.tone }}">{{ p.text }}</span>{% endfor %}</div>
   <h2>{{ item.title }}</h2>
   {% if item.private %}<p class="note">This is your own work: its text stays off this page.</p>{% endif %}
+  {% if item.question %}<div class="question"><span class="label">A question for you</span><p>{{ item.question.text }}</p><p class="meta">{{ item.question.by }} asked{% if item.question.when %} {{ item.question.when }}{% endif %}. It stays here until you answer it below or Prime withdraws it.</p></div>{% endif %}
   {% if item.about %}<div class="about"><span class="label">About</span><p class="note">{{ item.about }}</p></div>{% endif %}
   {% if item.where %}
   <div class="where"><span class="label">Where it is</span>

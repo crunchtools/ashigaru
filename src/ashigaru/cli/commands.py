@@ -214,7 +214,8 @@ def update(
     is still at that version (else the Desk answers 412). A seat may set only state
     (working, review, blocked), result, next, learned, note, blocked_reason, blocked_on, memorized and
     check_after on its own open item. `blocked_on` (scott, prime or seat) says who a block waits on: a
-    block that names nobody waits on Prime. The MCP tool is desk_update."""
+    block that names nobody waits on Prime. An admin's `question` asks Scott something that no report
+    overwrites; clearing it withdraws it. The MCP tool is desk_update."""
     body = {key: value for key, value in fields.items() if value is not None}
     body |= dict.fromkeys(clear)
     if not body:

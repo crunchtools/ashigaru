@@ -64,13 +64,14 @@ UPDATE_ONLY = (
     ("--learned", "the Learned: line"),
     ("--blocked-reason", None),
     ("--blocked-on", "who the block waits on: scott (NEEDS YOU), prime (the default) or seat"),
+    ("--question", "admin: an open question for Scott, under NEEDS YOU until answered; --clear withdraws it"),
     ("--check-after", "when to look again"),
     ("--verified-by", None),
 )
 CLEARABLE = (
     "kind", "parent", "subject_key", "done_when", "summary", "ref", "repo", "lane", "note", "filed_by",
-    "result", "next", "learned", "blocked_reason", "blocked_on", "check_after", "verified_by", "wrap",
-    "after", "pr",
+    "result", "next", "learned", "blocked_reason", "blocked_on", "question", "check_after", "verified_by",
+    "wrap", "after", "pr",
 )  # fmt: skip
 
 

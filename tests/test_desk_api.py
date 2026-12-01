@@ -594,3 +594,43 @@ def test_bootstrap_mints_a_working_admin_key(
     changed = ["mint-key", "Scott", "--role", "seat", "--change-role", "--db", str(db), "--out", str(other)]
     assert desk_main.main(changed) == 0
     assert client.get("/v1/me", headers={"Authorization": f"Bearer {token}"}).json()["role"] == "seat"
+
+
+def test_a_question_for_scott_outlives_the_seats_reports_until_it_is_withdrawn(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """The question has its own field: the Desk stamps who asked and when, a WORKING report's note
+    leaves it alone, NEEDS YOU lists it as Scott's while the work goes on, and null withdraws it."""
+    up_seat(conn, SEAT, lane="exedore-max")
+    own = started(client, keys, SEAT)
+    item = record(client, {"task": "t", "lane": "exedore-max"}).json()
+    path = f"/v1/items/{item['id']}"
+    client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
+    asked = client.patch(path, headers=keys[JOSUI], json={"question": "  Buy the GPU or rent it? "}).json()
+    assert (asked["question"], asked["question_by"]) == ("Buy the GPU or rent it?", JOSUI)
+    assert asked["question_at"]
+    report = client.post(f"{path}/report", headers=own, json={"verb": "WORKING", "text": "Tests next."})
+    assert report.json()["note"] == "Tests next." and report.json()["question"] == "Buy the GPU or rent it?"
+    board = client.get("/v1/status", headers=keys[JOSUI]).json()
+    (row,) = [need for need in board["needs_you"] if need["work"] == item["id"]]
+    assert row["why"] == "question" and row["text"] == f"{JOSUI} asks: Buy the GPU or rent it?"
+    assert row["since"] == asked["question_at"]
+    refused = client.patch(path, headers=own, json={"question": "mine"})
+    assert refused.status_code == FORBIDDEN and "question" in refused.json()["detail"]
+    gone = client.patch(path, headers=keys[JOSUI], json={"question": None}).json()
+    assert (gone["question"], gone["question_by"], gone["question_at"]) == (None, None, None)
+    board = client.get("/v1/status", headers=keys[JOSUI]).json()
+    assert not [need for need in board["needs_you"] if need["work"] == item["id"]]
+
+
+def test_a_question_on_a_blocked_item_is_scotts_not_primes(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = record(client, {"task": "t", "lane": "exedore-max"}).json()
+    path = f"/v1/items/{item['id']}"
+    client.patch(path, headers=keys[JOSUI], json={"state": "queued", "size": 3})
+    client.patch(path, headers=keys[JOSUI], json={"state": "blocked", "blocked_reason": "waits on CI"})
+    client.patch(path, headers=keys[JOSUI], json={"question": "Ship it without CI?"})
+    board = client.get("/v1/status", headers=keys[JOSUI]).json()
+    assert [need["why"] for need in board["needs_you"] if need["work"] == item["id"]] == ["question"]
+    assert not [need for need in board["prime"] if need["work"] == item["id"]]

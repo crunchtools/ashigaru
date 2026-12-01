@@ -410,6 +410,13 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE items ADD COLUMN summary TEXT;
     """,
+    # Additive: an open question for Scott, who asked it and when. Its own field, so a report's note
+    # never overwrites it; it stays under NEEDS YOU until Scott answers it or Prime withdraws it.
+    """
+    ALTER TABLE items ADD COLUMN question TEXT;
+    ALTER TABLE items ADD COLUMN question_by TEXT;
+    ALTER TABLE items ADD COLUMN question_at TEXT;
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {
@@ -420,7 +427,8 @@ ITEM_DEFAULTS: dict[str, Any] = {
     "filed_by": None, "filed_under": None,
     "assigned_at": None, "queued_at": None, "closed_at": None, "cleared_at": None, "expires_at": None,
     "extra": {}, "pr": None, "landed_at": None, "epoch": None, "size": None, "cost_usd": None,
-    "source_closed_at": None, "fixes": None, "summary": None,
+    "source_closed_at": None, "fixes": None, "summary": None, "question": None, "question_by": None,
+    "question_at": None,
 }  # fmt: skip
 """Every column but the four insert_item always sets: id, state, created_at, updated_at."""
 
@@ -429,13 +437,14 @@ INSERT_ITEM = """
         id, kind, parent, subject_key, task, done_when, ref, repo, lane, seat, mode, state, after,
         check_after, result, next, learned, note, blocked_reason, memorized, verified_by, priority, wrap,
         filed_by, filed_under, created_at, updated_at, assigned_at, queued_at, closed_at, cleared_at,
-        expires_at, extra, pr, landed_at, epoch, size, cost_usd, source_closed_at, fixes, blocked_on, summary
+        expires_at, extra, pr, landed_at, epoch, size, cost_usd, source_closed_at, fixes, blocked_on, summary,
+        question, question_by, question_at
     ) VALUES (
         :id, :kind, :parent, :subject_key, :task, :done_when, :ref, :repo, :lane, :seat, :mode, :state,
         :after, :check_after, :result, :next, :learned, :note, :blocked_reason, :memorized, :verified_by,
         :priority, :wrap, :filed_by, :filed_under, :created_at, :updated_at, :assigned_at, :queued_at,
         :closed_at, :cleared_at, :expires_at, :extra, :pr, :landed_at, :epoch, :size, :cost_usd,
-        :source_closed_at, :fixes, :blocked_on, :summary
+        :source_closed_at, :fixes, :blocked_on, :summary, :question, :question_by, :question_at
     )
 """
 
@@ -450,7 +459,8 @@ UPDATE_ITEM = """
         queued_at = :queued_at, closed_at = :closed_at, cleared_at = :cleared_at,
         expires_at = :expires_at, extra = :extra, pr = :pr, landed_at = :landed_at, epoch = :epoch,
         size = :size, cost_usd = :cost_usd, source_closed_at = :source_closed_at, fixes = :fixes,
-        blocked_on = :blocked_on, summary = :summary
+        blocked_on = :blocked_on, summary = :summary, question = :question,
+        question_by = :question_by, question_at = :question_at
     WHERE id = :id
 """
 
@@ -924,7 +934,7 @@ def insert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str, so
     fields.setdefault("id", next_id(conn))
     fields.setdefault("state", State.QUEUED)
     fields.setdefault("created_at", at)
-    fields = _stamp(_seated({**ITEM_DEFAULTS, **fields}, fields), at)
+    fields = _stamp(_seated({**ITEM_DEFAULTS, **fields}, _asked(fields, actor, at)), at)
     _busy(conn, {**ITEM_DEFAULTS, **fields})
     try:
         conn.execute(INSERT_ITEM, _encode({**ITEM_DEFAULTS, **fields}))
@@ -950,7 +960,7 @@ def update_item(
     current = {key: value for key, value in found.items() if key != "version"}
     at, patch = fields.get("at") or now(), {key: value for key, value in fields.items() if key != "at"}
     _unknown(patch)
-    patch = _stamp(_blocking(current, _seated(current, patch)), at)
+    patch = _stamp(_blocking(current, _seated(current, _asked(patch, actor, at))), at)
     after = {**current, **patch, "id": item_id}
     _busy(conn, after)
     _seal(conn, current, patch)
@@ -963,6 +973,14 @@ def update_item(
     _link(conn, item_id, patch, actor)
     for seat in dict.fromkeys((current["seat"], after["seat"]) if set(patch) & OCCUPANCY_FIELDS else ()):
         occupy(conn, seat, at)
+
+
+def _asked(patch: dict[str, Any], actor: str, at: str) -> dict[str, Any]:
+    """A question set names who asked it and when; one cleared (null or blank) takes both with it."""
+    if "question" not in patch:
+        return patch
+    question = (patch["question"] or "").strip() or None
+    return {**patch, "question": question, "question_by": question and actor, "question_at": question and at}
 
 
 def _blocking(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:

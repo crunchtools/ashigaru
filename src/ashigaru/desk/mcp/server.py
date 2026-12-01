@@ -336,7 +336,8 @@ def desk_update(
         Field(
             description="Item fields to set; null clears. A seat may set only state (working, review, "
             "blocked), result, next, learned, note, blocked_reason, blocked_on (scott, prime or seat: "
-            "who a block waits on), memorized and check_after."
+            "who a block waits on), memorized and check_after. An admin's question asks Scott something "
+            "that stays under NEEDS YOU, untouched by reports, until he answers or it is set null."
         ),
     ],
     if_version: IfVersion = None,
