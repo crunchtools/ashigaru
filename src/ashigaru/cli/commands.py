@@ -371,7 +371,7 @@ def release(
     the repo has one in flight or the item has an open child. `repo` with `end` (admin): end its lease
     by hand; `end` merged ends it as released (its PR merged unseen), so its item may close done.
     A lease also ends when its release PR (the
-    bot's, on `ashigaru/release-<version>`, or one titled with the version and `(aN)`) merges or closes.
+    app's bot's, on `ashigaru/release-<version>`, or one titled with the version and `(aN)`) merges or closes.
     The MCP tool is desk_release."""
     if end:
         if repo is None or version or item:

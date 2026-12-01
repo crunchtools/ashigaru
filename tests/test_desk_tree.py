@@ -459,13 +459,8 @@ def items(conn: sqlite3.Connection) -> int:
 
 @pytest.mark.parametrize(
     "fields",
-    [
-        {},
-        {"title": "chore: cut the next one"},
-        {"head_ref": "main", "title": "Release v1.2.3"},
-        {"author": "ada-example", "author_writes": False, "links": True},
-    ],
-    ids=["branch-and-title", "branch", "title", "linked-author"],
+    [{}, {"title": "chore: cut the next one"}, {"author_writes": False, "links": True}],
+    ids=["branch-and-title", "branch", "linked-bot"],
 )
 def test_the_bots_release_pr_is_the_leases_and_its_merge_closes_the_item_done(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, fields: dict[str, Any]
@@ -473,11 +468,12 @@ def test_the_bots_release_pr_is_the_leases_and_its_merge_closes_the_item_done(
     item = made(client, state="queued")["id"]
     lease(client, keys, item)
     before = items(conn)
-    assert deliver(conn, release_pr(40, **fields)) == item, "linked to the lease's item"
-    assert items(conn) == before and store.item_by_subject(conn, f"{REPO}#40") is None, "no intake item"
-    assert (releases.in_flight(conn, REPO) or {})["pr"] == f"{REPO}#40"
-    found = store.get_item(conn, item) or {}
-    assert (found["state"], found["pr"], store.linked_item(conn, f"{REPO}#40")) == ("queued", None, item)
+    for _ in range(2):
+        assert deliver(conn, release_pr(40, **fields)) == item, "linked to the lease's item, every time"
+        assert items(conn) == before and store.item_by_subject(conn, f"{REPO}#40") is None, "no intake item"
+        assert (releases.in_flight(conn, REPO) or {})["pr"] == f"{REPO}#40"
+        found = store.get_item(conn, item) or {}
+        assert (found["state"], found["pr"], store.linked_item(conn, f"{REPO}#40")) == ("queued", None, item)
     deliver(conn, release_pr(40, state="merged", **fields))
     (ended,) = client.get("/v1/releases", params={"all": "true"}, headers=keys[JOSUI]).json()
     assert (ended["ended_why"], ended["pr"], ended["ended_by"]) == ("merged", f"{REPO}#40", "desk")
@@ -512,8 +508,10 @@ def test_a_closed_release_pr_ends_the_lease_unreleased(
         {"head_ref": "ashigaru/release-1.2.4", "title": "chore: release 1.2.4"},
         {"head_ref": "ashigaru/release-1.2.30", "title": "chore: release 1.2.30"},
         {"author": "someone", "author_writes": False},
+        {"author": "ada-example"},
+        {"head_ref": "main", "title": "chore: release 1.2.3"},
     ],
-    ids=["another-version", "a-longer-version", "a-stranger"],
+    ids=["another-version", "a-longer-version", "a-stranger", "a-writer", "titled-only"],
 )
 def test_a_pr_that_is_not_the_leases_release_is_intakes_as_ever(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, fields: dict[str, Any]
@@ -525,6 +523,28 @@ def test_a_pr_that_is_not_the_leases_release_is_intakes_as_ever(
     assert (releases.in_flight(conn, REPO) or {})["pr"] is None
     deliver(conn, release_pr(40, state="merged", **fields))
     assert releases.in_flight(conn, REPO) is not None, "its merge leaves the lease"
+
+
+def test_a_seats_pr_titled_with_the_release_is_its_items_and_leaves_the_lease(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = made(client, state="queued")["id"]
+    other = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    title = f"docs: changelog for release 1.2.3 ({other})"
+    seats = {"title": title, "head_ref": f"docs/{other}-changelog", "author": "ada-example"}
+    assert deliver(conn, release_pr(41, **seats)) == other, "it names its own item first"
+    assert (releases.in_flight(conn, REPO) or {})["pr"] is None
+    deliver(conn, release_pr(41, state="merged", **seats))
+    assert (
+        releases.in_flight(conn, REPO) is not None and (store.get_item(conn, item) or {})["state"] == "queued"
+    )
+    assert deliver(conn, release_pr(42)) == item, "the bot's release PR still claims the lease"
+    assert deliver(conn, release_pr(43)) is not None and (releases.in_flight(conn, REPO) or {})["pr"] == (
+        f"{REPO}#42"
+    ), "a claimed PR is never replaced"
+    deliver(conn, release_pr(42, state="merged"))
+    assert (store.get_item(conn, item) or {})["state"] == "done"
 
 
 def test_a_release_pr_with_no_lease_in_flight_is_intakes_as_ever(conn: sqlite3.Connection) -> None:
