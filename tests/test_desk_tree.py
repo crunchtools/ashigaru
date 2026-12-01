@@ -472,11 +472,16 @@ def test_the_migration_is_additive_so_the_desk_before_it_still_runs(tmp_path: Pa
     assert set(after) - set(before) == {"releases", "ui_sessions"}, (
         "the web UI's sign-ins, a table of their own"
     )
-    added, fixes, blocked_on, summary = after["items"][len(before["items"]) :]
+    added, fixes, blocked_on, summary, *asked = after["items"][len(before["items"]) :]
     assert (blocked_on[1], blocked_on[3], blocked_on[4]) == ("blocked_on", 0, None), "who a block waits on"
     assert (added[1], added[3], added[4]) == ("source_closed_at", 0, None)  # nullable, no default
     assert (fixes[1], fixes[3], fixes[4]) == ("fixes", 0, None), "Phase 6's link, additive too"
     assert (summary[1], summary[3], summary[4]) == ("summary", 0, None), "the Item page's About"
+    assert [(col[1], col[3], col[4]) for col in asked] == [
+        ("question", 0, None),
+        ("question_by", 0, None),
+        ("question_at", 0, None),
+    ], "an open question for Scott, with who asked and when"
     old.execute(  # an INSERT naming only the columns the Desk before it knows
         "INSERT INTO items (id, task, state, created_at, updated_at, size, cost_usd) "
         "VALUES ('a9', 't', 'queued', 'x', 'x', NULL, NULL)"

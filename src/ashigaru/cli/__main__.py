@@ -44,6 +44,7 @@ FIELDS = (
     ("--mode", "auto or manual"),
     ("--state", None),
     ("--note", None),
+    ("--question", "an open question for Scott, under NEEDS YOU until answered; --clear withdraws it"),
     ("--filed-by", "admin: the identity that filed it"),
     ("--pr", "the PR carrying the work, owner/repo#N or its URL"),
     *(
@@ -64,7 +65,6 @@ UPDATE_ONLY = (
     ("--learned", "the Learned: line"),
     ("--blocked-reason", None),
     ("--blocked-on", "who the block waits on: scott (NEEDS YOU), prime (the default) or seat"),
-    ("--question", "admin: an open question for Scott, under NEEDS YOU until answered; --clear withdraws it"),
     ("--check-after", "when to look again"),
     ("--verified-by", None),
 )
