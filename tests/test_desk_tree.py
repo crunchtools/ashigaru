@@ -20,7 +20,7 @@ import pytest
 from conftest import Keys, record, up_seat
 from fastapi.testclient import TestClient
 
-from ashigaru.desk import outcomes, releases, store, subjects
+from ashigaru.desk import intake, outcomes, releases, store, subjects
 from ashigaru.desk.forges import IntakeItem
 from ashigaru.desk.model import Kind
 
@@ -432,6 +432,114 @@ def test_a_strangers_pr_or_one_from_before_the_lease_leaves_it(
             (old.subject_key,),
         )
     assert subjects.hygiene(conn) == [] and releases.in_flight(conn, REPO) is not None
+
+
+BOT = "ashigaru-crunchtools-com[bot]"
+
+
+def release_pr(number: int, state: str = "open", **fields: Any) -> IntakeItem:
+    """The bot's release PR for 1.2.3, as a trusted author's delivery; `fields` replace its own."""
+    pr = subject(number, state=state, title="chore: release 1.2.3", kind=Kind.STORY)
+    mine = {"head_ref": "ashigaru/release-1.2.3", "author": BOT, "author_writes": True}
+    return dataclasses.replace(pr, **{**mine, **fields})
+
+
+def deliver(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
+    """One webhook delivery, as webhooks.apply runs it: intake, then the subject recorded and settled."""
+    with store.transaction(conn):
+        placed = intake.upsert(conn, item)
+        if subjects.record(conn, item, "webhook"):
+            subjects.settle(conn, item.subject_key)
+    return placed
+
+
+def items(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("SELECT count(*) FROM items").fetchone()[0])
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"head_ref": "main", "title": "Release v1.2.3"}, {"author": "fatherlinux", "links": True}],
+    ids=["branch", "title", "writer"],
+)
+def test_the_bots_release_pr_is_the_leases_and_its_merge_closes_the_item_done(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, fields: dict[str, Any]
+) -> None:
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    before = items(conn)
+    assert deliver(conn, release_pr(40, **fields)) == item, "linked to the lease's item"
+    assert items(conn) == before and store.item_by_subject(conn, f"{REPO}#40") is None, "no intake item"
+    assert (releases.in_flight(conn, REPO) or {})["pr"] == f"{REPO}#40"
+    found = store.get_item(conn, item) or {}
+    assert (found["state"], found["pr"], store.linked_item(conn, f"{REPO}#40")) == ("queued", None, item)
+    deliver(conn, release_pr(40, state="merged", **fields))
+    (ended,) = client.get("/v1/releases", params={"all": "true"}, headers=keys[JOSUI]).json()
+    assert (ended["ended_why"], ended["pr"], ended["ended_by"]) == ("merged", f"{REPO}#40", "desk")
+    assert (store.get_item(conn, item) or {})["state"] == "done", "released, the item closes done"
+
+
+def test_a_release_pr_first_seen_merged_still_ends_the_lease(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    assert deliver(conn, release_pr(40, state="merged")) == item
+    assert releases.in_flight(conn, REPO) is None
+    assert (store.get_item(conn, item) or {})["state"] == "done"
+
+
+def test_a_closed_release_pr_ends_the_lease_unreleased(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    deliver(conn, release_pr(40))
+    deliver(conn, release_pr(40, state="closed"))
+    assert releases.leases(conn, include_ended=True)[0]["ended_why"] == "closed"
+    done = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": "done"})
+    assert done.status_code == CONFLICT and done.json()["code"] == "unreleased"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"head_ref": "ashigaru/release-1.2.4", "title": "chore: release 1.2.4"},
+        {"head_ref": "ashigaru/release-1.2.30", "title": "chore: release 1.2.30"},
+        {"author": "someone", "author_writes": False},
+    ],
+    ids=["another-version", "a-longer-version", "a-stranger"],
+)
+def test_a_pr_that_is_not_the_leases_release_is_intakes_as_ever(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, fields: dict[str, Any]
+) -> None:
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    placed = deliver(conn, release_pr(40, **fields))
+    assert placed not in (None, item) and store.item_by_subject(conn, f"{REPO}#40") is not None
+    assert (releases.in_flight(conn, REPO) or {})["pr"] is None
+    deliver(conn, release_pr(40, state="merged", **fields))
+    assert releases.in_flight(conn, REPO) is not None, "its merge leaves the lease"
+
+
+def test_a_release_pr_with_no_lease_in_flight_is_intakes_as_ever(conn: sqlite3.Connection) -> None:
+    placed = deliver(conn, release_pr(40))
+    assert placed is not None and store.item_by_subject(conn, f"{REPO}#40") is not None
+
+
+def test_an_admin_ends_a_lease_as_released_and_its_item_closes_done(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    deliver(conn, release_pr(40))
+    seat = client.delete(f"/v1/releases/{REPO}", params={"merged": "true"}, headers=keys[MINE])
+    assert seat.status_code == FORBIDDEN
+    ended = client.delete(f"/v1/releases/{REPO}", params={"merged": "true"}, headers=keys[JOSUI])
+    assert ended.status_code == OK
+    assert (ended.json()["ended_why"], ended.json()["pr"]) == ("merged", f"{REPO}#40"), "its PR is kept"
+    done = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": "done"})
+    assert done.status_code == OK, done.text
 
 
 def test_a_failed_dispatch_ends_the_lease_it_took(conn: sqlite3.Connection) -> None:

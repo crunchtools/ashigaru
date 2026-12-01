@@ -114,7 +114,7 @@ changes nothing. Without the header the write applies as before.
 | `GET /outcomes` | `ashigaru outcomes`: each outcome item with its stories' total, done, blocked and open counts |
 | `GET /releases?all=` | `ashigaru release` (`desk_release`), anyone: the release leases in flight, newest first; `all=true` adds the ended ones (the newest 200 in all). Each: `id`, `repo`, `version`, `item`, `started_at`, `started_by`, `ended_at`, `ended_by`, `ended_why` (`merged`, `closed`, `ended`, `dispatch-failed`), `pr`, `children` (the ids it ships) and `includes` (`Includes: aX, aY`, null for none) |
 | `POST /releases` | admin: `{repo, version, item}` takes the repo's release lease (201), recording the children it ships. 404 for no such item; 409 `release-in-flight` while the repo has one, its detail naming it; 409 `children-open` while the item has an open child; 409 `unready` for an item in `triage` or `proposed`; 409 `closed` for a parent closed with its children. See Release leases |
-| `DELETE /releases/{owner}/{name}` | admin, `ashigaru release <repo> --end`: end the repo's lease in flight by hand (`ended_why` `ended`); 404 when it has none |
+| `DELETE /releases/{owner}/{name}?merged=` | admin, `ashigaru release <repo> --end [merged]`: end the repo's lease in flight by hand (`ended_why` `ended`, or `merged` with `merged=true`: released, so its item may close done); 404 when it has none |
 | `GET`, `POST /identities` | admin; a POST of a retired name brings it back with no keys |
 | `DELETE /identities/{name}` | admin: retire it (keys and MCP codes revoked, its seat off the board; 409 while its seat holds open work) |
 | `GET /identities/{name}/keys` | admin or the owner; metadata only |

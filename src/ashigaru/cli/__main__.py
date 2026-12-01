@@ -215,7 +215,16 @@ TREE_FLAGS = (
     ("release", "repo", {"nargs": "?", "help": "owner/name"}),
     ("release", "version", {"nargs": "?", "help": "the version it releases, e.g. 1.2.3"}),
     ("release", "item", {"nargs": "?", "help": "the triaged parent it ships"}),
-    ("release", "--end", {"action": "store_true", "help": "admin: end the repo's lease in flight"}),
+    (
+        "release",
+        "--end",
+        {
+            "nargs": "?",
+            "const": "ended",
+            "choices": ("ended", "merged"),
+            "help": "admin: end the repo's lease in flight; `--end merged` ends it as released",
+        },
+    ),
     ("release", "--all", {"action": "store_true", "help": "list the ended leases too"}),
 )
 """split's and release's arguments after split's item, in order: desk_split and desk_release."""

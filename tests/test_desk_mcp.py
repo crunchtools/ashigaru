@@ -246,9 +246,12 @@ def test_desk_split_and_desk_release_are_the_routes(
     assert mcp_status(call(client, urls[JOSUI], "desk_release", take)) == OK
     listed = call(client, urls[SEAT], "desk_release")
     assert [lease["version"] for lease in listed["structuredContent"]["result"]] == ["1.0.0"]
-    end = {"repo": "crunchtools/x", "end": True}
+    end = {"repo": "crunchtools/x", "end": "ended"}
     assert mcp_status(call(client, urls[JOSUI], "desk_release", end)) == OK
     assert mcp_status(call(client, urls[JOSUI], "desk_release", end)) == NOT_FOUND
+    assert mcp_status(call(client, urls[JOSUI], "desk_release", {**take, "version": "1.0.1"})) == OK
+    released = call(client, urls[JOSUI], "desk_release", {"repo": "crunchtools/x", "end": "merged"})
+    assert released["structuredContent"]["result"]["ended_why"] == "merged"
 
 
 def test_desk_triage_catalogue_and_pushes_are_the_routes(

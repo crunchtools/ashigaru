@@ -530,14 +530,17 @@ def test_release_lists_takes_and_ends_a_lease(desk: FakeDesk, capsys: pytest.Cap
     assert main(["release", "--all"]) == 0
     assert main(["release", "crunchtools/x", "1.2.3", "a1"]) == 0
     assert main(["release", "crunchtools/x", "--end"]) == 0
-    listed, every, taken, ended = desk.seen
+    assert main(["release", "crunchtools/x", "--end", "merged"]) == 0
+    listed, every, taken, ended, released = desk.seen
     assert (listed.query, every.query) == ({}, {"all": ["true"]})
     assert taken.body == {"repo": "crunchtools/x", "version": "1.2.3", "item": "a1"}
-    assert (ended.method, ended.path) == ("DELETE", "/v1/releases/crunchtools/x")
+    assert (ended.method, ended.path, ended.query) == ("DELETE", "/v1/releases/crunchtools/x", {})
+    assert (released.path, released.query) == ("/v1/releases/crunchtools/x", {"merged": ["true"]})
     assert "in flight" in capsys.readouterr().out
     assert main(["release", "crunchtools/x", "1.2.3"]) == 1
     assert main(["release", "crunchtools/x", "1.2.3", "--end"]) == 1
-    assert len(desk.seen) == len((listed, every, taken, ended)), "refused before any request"
+    assert main(["release", "crunchtools/x", "1.2.3", "a1", "--end", "merged"]) == 1
+    assert len(desk.seen) == len((listed, every, taken, ended, released)), "refused before any request"
 
 
 def test_file_needs_a_task(desk: FakeDesk) -> None:

@@ -17,7 +17,7 @@ import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
 from fastmcp import FastMCP
@@ -407,18 +407,22 @@ def desk_release(
     repo: Annotated[str | None, Field(description="owner/name, e.g. crunchtools/ashigaru.")] = None,
     version: Annotated[str | None, Field(description="The version it releases, e.g. 1.2.3.")] = None,
     item_id: Annotated[str | None, Field(description="The triaged parent it ships, e.g. a204.")] = None,
-    end: Annotated[bool, Field(description="Admin: end the repo's lease in flight.")] = False,
+    end: Annotated[
+        Literal["ended", "merged"] | None,
+        Field(description="Admin: end the repo's lease in flight; merged ends it as released."),
+    ] = None,
     all: Annotated[bool, Field(description="Listing: the ended leases too.")] = False,
 ) -> Release | list[Release]:
     """`ashigaru release`: with nothing named, the release leases in flight (`all`: ended ones too);
     with `repo`, `version` and `item_id` (admin), take the repo's lease, refused (409) while it has one
-    in flight or the item has an open child; with `repo` and `end` (admin), end its lease by hand. A
-    lease also ends when the release PR, titled with the version and `(aN)`, merges or closes."""
+    in flight or the item has an open child; with `repo` and `end` (admin), end its lease by hand, as
+    released with `end` merged (its PR merged unseen). A lease also ends when its release PR (the bot's, on
+    `ashigaru/release-<version>`, or one titled with the version and `(aN)`) merges or closes."""
     with desk() as (conn, who):
         if end:
             if repo is None or version or item_id:
                 raise ToolError("422: end takes a repo alone")
-            return api.end_release(conn, api.admin(who), repo)
+            return api.end_release(conn, api.admin(who), repo, end == "merged")
         if repo is None and version is None and item_id is None:
             return api.list_releases(conn, who, all)
         if repo is None or version is None or item_id is None:

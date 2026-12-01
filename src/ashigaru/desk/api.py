@@ -1037,12 +1037,14 @@ def start_release(conn: Conn, who: Admin, body: ReleaseStart) -> Release:
 
 
 @router.delete("/v1/releases/{repo:path}", tags=["releases"], responses=errors(401, 403, 404))
-def end_release(conn: Conn, who: Admin, repo: str) -> Release:
-    """Admin, `ashigaru release --end`: end the repo's lease in flight by hand (`ended_why` ended); 404
-    when it has none."""
+def end_release(conn: Conn, who: Admin, repo: str, merged: bool = False) -> Release:
+    """Admin, `ashigaru release --end`: end the repo's lease in flight by hand (`ended_why` ended); with
+    `merged` (`--merged`), as released, for a release PR that merged where the Desk did not see it, so
+    its item may close done. 404 when it has none."""
     with store.transaction(conn):
         held = releases.in_flight(conn, repo)
-        ended = releases.end(conn, held["id"], who.name, "ended") if held else None
+        why = "merged" if merged else "ended"
+        ended = releases.end(conn, held["id"], who.name, why) if held else None
     return Release.model_validate(_found(ended, "release in flight for that repo"))
 
 

@@ -358,18 +358,26 @@ def split(
 
 
 def release(
-    desk: Desk, repo: str | None = None, version: str | None = None, item: str | None = None, **flags: bool
+    desk: Desk,
+    repo: str | None = None,
+    version: str | None = None,
+    item: str | None = None,
+    end: str | None = None,
+    **flags: bool,
 ) -> Any:
-    """The release leases, one in flight per repo, with `flags` `end` and `all`. Bare: those in flight
-    (`all`: the ended ones too).
+    """The release leases, one in flight per repo, with `end` (ended or merged) and the flag `all`. Bare:
+    those in flight (`all`: the ended ones too).
     `repo version item` (admin): take the repo's lease for the version, carrying the item; refused while
     the repo has one in flight or the item has an open child. `repo` with `end` (admin): end its lease
-    by hand. A lease also ends when the release PR, titled with the version and `(aN)`, merges or closes.
+    by hand; `end` merged ends it as released (its PR merged unseen), so its item may close done.
+    A lease also ends when its release PR (the
+    bot's, on `ashigaru/release-<version>`, or one titled with the version and `(aN)`) merges or closes.
     The MCP tool is desk_release."""
-    if flags.get("end"):
+    if end:
         if repo is None or version or item:
             raise CommandError("--end takes a repo alone")
-        return desk.request("DELETE", f"/v1/releases/{quote(repo, safe='/')}")
+        merged = {"merged": "true"} if end == "merged" else None
+        return desk.request("DELETE", f"/v1/releases/{quote(repo, safe='/')}", params=merged)
     if repo is None and version is None and item is None:
         return desk.get("/v1/releases", **({"all": "true"} if flags.get("all") else {}))
     if repo is None or version is None or item is None:

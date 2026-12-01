@@ -1,7 +1,7 @@
 ---
 name: ashigaru
 description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, claim, file, split, release, triage, catalogue, pushes, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
-argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--summary S] [--approve] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
+argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end [merged]] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--summary S] [--approve] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
 ---
 
 # /ashigaru
@@ -504,9 +504,12 @@ One release in flight per repo. `ashigaru release` lists the leases in flight
 takes the repo's lease for that version, carrying the parent it ships; the
 Desk refuses a second lease on the repo (409 `release-in-flight`, naming the
 one in flight) and a parent with an open child (409 `children-open`). The
-lease ends on its own when the release PR, titled with the version and
-`(a2100)`, merges or closes; `ashigaru release crunchtools/trentina --end`
-ends it by hand. The lease records the children it ships in that repo, and its
+lease ends on its own when its release PR merges or closes: the bot's, on
+`ashigaru/release-6.26.0`, which the Desk links to the lease's item and opens
+no item for, or one titled with the version and `(a2100)`.
+`ashigaru release crunchtools/trentina --end` ends it by hand; `--end merged`
+ends it as released when the release PR merged and the Desk missed it, so the
+item may close done. The lease records the children it ships in that repo, and its
 `includes` (`--json`) is the `Includes: a2101, a2102` line to put in the release
 PR's body. A parent whose children shipped PRs in several repos takes one lease
 per repo; it does not close `done` (409 `unreleased`) until each has merged.
