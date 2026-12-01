@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The README's Development commands run the gate image's own checks, so they work on a seat behind the gateway; the old recipe pulled from Docker Hub and its tests lacked the Desk's dependencies and `git` (a2127).
 - Work goes amber (`stalled`) after 15 minutes without a word on the item, not 30, and an active turn alone no longer counts as progress (Scott, 2026-12-01).
 
 - Prime is woken, not polled for (Scott, 2026-12-01): `next` for Josui Prime answers `{item: null, brief}` once a seat or Scott writes to an item through the API since the `wake` mark (a report, a note, Ask Prime, a UI button), naming items, writers and fields, never their text, and otherwise once an hour while auto work is open, so a Prime interrupted by mistake is started again. The brief ends with the Prime round.

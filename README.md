@@ -67,14 +67,18 @@ header, `/ui` answers 404. [docs/desk-api.md](docs/desk-api.md#web-ui) has the r
 
 ## Development
 
-A developer machine needs `git`, `podman`, `pre-commit` and `gh`.
+A developer machine needs only `git`, `podman` and the sdlc entry point, `.sdlc/bin/sdlc`. Every
+check runs from the gate image, `quay.io/crunchtools/sdlc`, the same one the hooks and CI use, so
+this works on a seat behind the gateway (no Docker Hub, no distro mirrors).
 
 ```bash
-pre-commit install
-podman run --rm -v .:/src:Z -w /src docker.io/library/python:3.12-slim \
-  bash -c 'pip -q install pytest==9.1.1 pyyaml==6.0.3 ruff==0.16.9 && ruff check . && pytest -q'
-podman run --rm -v .:/repo:Z -w /repo docker.io/rhysd/actionlint:1.7.12
+.sdlc/bin/sdlc lint
+.sdlc/bin/sdlc pytest
+.sdlc/bin/sdlc workflow-lint
 ```
+
+`pre-commit install` wires those checks into `git commit` and `git push`, where pre-commit is
+installed; it is optional, since the same checks run by hand above.
 
 ## Credits
 
