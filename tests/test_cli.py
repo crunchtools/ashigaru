@@ -1241,6 +1241,19 @@ def test_a_resumed_stale_session_is_told_once_not_every_turn(
     assert hook("stop", {"hook_event_name": "Stop", "session_id": "s2"}) == hooks.WAKE
 
 
+def test_a_stale_stop_the_hook_caused_leaves_the_notice_to_the_next_stop(
+    seat: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A Stop with stop_hook_active passes without marking the session told, so the session's next
+    ordinary Stop still gets the notice."""
+    seat.on("PATCH", "/v1/seats/Max%201", took_over(None))
+    assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1", "stop_hook_active": True}) == 0
+    assert not hooks.told_mark("s1", os.environ).exists()
+    capsys.readouterr()
+    assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1"}) == hooks.WAKE
+    assert capsys.readouterr().err.startswith(f"{hooks.WAKE_MARK}\nAshigaru Desk: this session is stale")
+
+
 def test_a_stale_stop_without_a_session_or_its_mark_blocks_nothing(
     seat: FakeDesk, capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

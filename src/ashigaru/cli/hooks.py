@@ -319,8 +319,8 @@ def _idle(desk: Desk, path: str, body: dict[str, Any]) -> None:
 def _stop(event: dict[str, Any], desk: Desk, path: str, env: Mapping[str, str]) -> str | None:
     """Turn idle. A Stop the Desk answers stale-session (it ended this session: its item was
     reassigned, or its lease lapsed) returns the notice, which blocks the stop and tells the model,
-    once a session (`_told`): not on the Stop that notice itself caused, not on any later turn's, and
-    not when a newer session holds the seat."""
+    once a session (`_mark_told_once`): not on the Stop that notice itself caused, not on any later
+    turn's, and not when a newer session holds the seat."""
     kind = event.get("hook_event_name")
     if kind == "Notification":
         seat = desk.get(path)
@@ -337,7 +337,7 @@ def _stop(event: dict[str, Any], desk: Desk, path: str, env: Mapping[str, str]) 
             raise
         stale = _Stale(error.detail, error.session)
         session = str(event.get("session_id") or "") or None
-        if event.get("stop_hook_active") or stale.superseded(session) or not _told(session, env):
+        if event.get("stop_hook_active") or stale.superseded(session) or not _mark_told_once(session, env):
             raise
         return _stale(error.detail)
     return None
@@ -559,9 +559,10 @@ def told_mark(session: str, env: Mapping[str, str]) -> Path:
     return _state(env) / f"told-{UNSAFE.sub('_', session)}"
 
 
-def _told(session: str | None, env: Mapping[str, str]) -> bool:
-    """Mark the session told it is stale; True only for the Stop that marks it. A session without an
-    id, a mark already there or tmpfs refusing it is False, so a Stop blocks at most once."""
+def _mark_told_once(session: str | None, env: Mapping[str, str]) -> bool:
+    """Write the mark that the session was told it is stale, a side effect, and return True only when
+    this call wrote it. A session without an id, a mark already there or tmpfs refusing it is False,
+    so a Stop blocks at most once. Call it last: a Stop that passes for another reason leaves no mark."""
     if not session or _kept(mark := told_mark(session, env)) is not None:
         return False
     return _put(mark, "", f"session {session} is not marked told")
