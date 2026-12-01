@@ -32,7 +32,8 @@ hook will ever end. Every EVERY seconds, and at startup, one run:
 
 After each run the timer runs triage's pass (`triage_pass`): the obvious cases (triage.auto_pass) and
 the stop rule (triage.stop_rule), which flags an auto item a seat holds past its size's envelope for
-Scott and sends one past twice back to triage, held for Scott, its seat's session ended.
+Scott and sends one past twice back to triage, held for Scott, its seat's session ended once the turn
+it is in ends; an XL past twice stays with its seat, held for Scott.
 
 It updates the seat rows directly, leaving `updated_at`. It never closes or wraps
 an item: a manual hold left behind by a /clear that never fired stays held, and
@@ -166,7 +167,7 @@ def run(db_path: str, settings: Settings, started: datetime | None = None) -> di
 def triage_pass(db_path: str) -> dict[str, int]:
     """Triage's part of the timer, on its own connection after each run: the obvious cases
     (triage.auto_pass), then the stop rule (triage.stop_rule). How many it triaged, flagged over their
-    envelope, and sent back to triage."""
+    envelope, let finish their turn, sent back to triage, and held as XL."""
     conn = store.connect(db_path)
     try:
         with store.transaction(conn):
@@ -174,9 +175,13 @@ def triage_pass(db_path: str) -> dict[str, int]:
             stop = triage.stop_rule(conn)
     finally:
         conn.close()
-    done = {"triaged": len(triaged), "over": len(stop["over"]), "stopped": len(stop["stopped"])}
+    done = {"triaged": len(triaged), **{kind: len(found) for kind, found in stop.items()}}
     if any(done.values()):
-        LOG.info("triage: %(triaged)d triaged, %(over)d over their envelope, %(stopped)d stopped", done)
+        LOG.info(
+            "triage: %(triaged)d triaged, %(over)d over their envelope, %(grace)d finishing their turn,"
+            " %(stopped)d stopped, %(held)d XL held",
+            done,
+        )
     return done
 
 
