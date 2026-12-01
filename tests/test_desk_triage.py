@@ -38,6 +38,10 @@ def needs(client: TestClient, keys: Keys) -> list[tuple[str, str]]:
     return [(n["why"], n["work"]) for n in client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]]
 
 
+def primes(client: TestClient, keys: Keys) -> list[tuple[str, str]]:
+    return [(n["why"], n["work"]) for n in client.get("/v1/status", headers=keys[JOSUI]).json()["prime"]]
+
+
 # The verdict
 
 
@@ -194,10 +198,11 @@ def test_a_fix_clears_the_reopened_shipped_flag_and_rides_in_the_brief(
         extra = {**found["extra"], "reopened_shipped": {"at": "x", "release": f"{REPO} 1.2.3"}}
         store.update_item(conn, shipped, {"extra": extra, "learned": "the sweep window is inclusive"}, JOSUI)
         subjects.record(conn, _open_issue(7), "webhook")
-    assert ("reopened-shipped", shipped) in needs(client, keys)
+    assert ("reopened-shipped", shipped) in primes(client, keys)
+    assert ("reopened-shipped", shipped) not in needs(client, keys)
     fix = in_triage(client)
     fixed = triaged(client, keys, fix, size=2, task=TASK, fixes=shipped).json()
-    assert ("reopened-shipped", shipped) not in needs(client, keys)
+    assert ("reopened-shipped", shipped) not in primes(client, keys)
     shown = dispatch.brief(fixed, store.get_item(conn, shipped))
     assert f"Fixes: {shipped}" in shown and "the sweep window is inclusive" in shown
 
@@ -230,14 +235,15 @@ def held_for(conn: sqlite3.Connection, client: TestClient, hours: float) -> str:
     return item
 
 
-def test_past_the_envelope_is_flagged_for_scott(
+def test_past_the_envelope_is_flagged_for_prime(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     item = held_for(conn, client, 0.75)
     with store.transaction(conn):
         assert triage.stop_rule(conn) == {"over": [item], "stopped": []}
         assert triage.stop_rule(conn) == {"over": [], "stopped": []}, "flagged once per hold"
-    assert needs(client, keys) == [("over-envelope", item)]
+    assert primes(client, keys) == [("over-envelope", item)]
+    assert needs(client, keys) == []
     assert (store.get_item(conn, item) or {})["state"] == "working"
 
 

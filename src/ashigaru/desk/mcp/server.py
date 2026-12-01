@@ -335,7 +335,8 @@ def desk_update(
         dict[str, Any],
         Field(
             description="Item fields to set; null clears. A seat may set only state (working, review, "
-            "blocked), result, next, learned, note, blocked_reason, memorized and check_after."
+            "blocked), result, next, learned, note, blocked_reason, blocked_on (scott, prime or seat: "
+            "who a block waits on), memorized and check_after."
         ),
     ],
     if_version: IfVersion = None,

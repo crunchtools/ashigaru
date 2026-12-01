@@ -4,9 +4,9 @@ A seat holding work is `moving` while its turn is active, or for STALLED_AFTER a
 of life on the work (`heard`): its turn starting or ending, what its stop hook said, a report or push
 of its own, or the assign that gave it the work. A PR whose checks are running is `ci`: the wait is
 CI's, not the seat's, until STUCK_AFTER has gone by. Past STALLED_AFTER an auto item is `stalled`
-(Prime's round nudges the seat), and stalled for STUCK_AFTER more it is `stuck`, which NEEDS YOU
-lists. Scott's own work is never chased: it is `quiet`. Blocked work has no light; it is already
-under NEEDS YOU.
+(the Desk nudges the seat once, through its `hook next`: dispatch.nudge), and stalled for
+STUCK_AFTER more it is `stuck`, which NEEDS YOU lists. Scott's own work is never chased: it is
+`quiet`. Blocked work has no light; it is already on the board.
 
 The Now line is the newest of the item's last WORKING or BLOCKED report text and what the seat's
 stop hook last said on this work, its first sentence clipped to NOW_WIDTH. Who may read it is the

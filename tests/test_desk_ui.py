@@ -16,7 +16,7 @@ import pytest
 from conftest import up_seat
 from fastapi.testclient import TestClient
 
-from ashigaru.desk import auth, releases, store
+from ashigaru.desk import auth, dispatch, releases, store
 from ashigaru.desk import ui as ui_module
 from ashigaru.desk.api import create_app
 
@@ -751,3 +751,48 @@ def test_a_stuck_item_asks_for_a_requeue_an_ask_or_a_close(
     assert "A seat is stuck" in needs and 'class="light bad"' in page
     for verb in ("requeue", "ask", "wontdo"):
         assert f'action="/ui/items/{work}/{verb}"' in needs
+
+
+def test_a_row_prime_acts_on_sits_under_prime_is_handling_with_an_ask(
+    signed: TestClient, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(
+        conn,
+        task="Wire the audit",
+        state="blocked",
+        mode="auto",
+        lane=WORKING_LANE,
+        seat=HOLDER,
+        blocked_reason="needs a rebase",
+        blocked_on="prime",
+    )
+    page = body(signed, "/ui")
+    needs, handled = page.split("Prime is handling", 1)
+    assert work not in needs
+    handled = handled.split('class="pipe"', 1)[0]
+    assert f'href="/ui/items/{work}"' in handled
+    assert f'action="/ui/items/{work}/ask"' in handled
+    assert f'action="/ui/items/{work}/requeue"' not in handled
+
+
+def test_a_row_prime_left_for_a_day_returns_to_needs_you_marked(
+    signed: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatch, "ESCALATE_AFTER", timedelta(0))
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(
+        conn,
+        task="Wire the audit",
+        state="blocked",
+        mode="auto",
+        lane=WORKING_LANE,
+        seat=HOLDER,
+        blocked_reason="needs a rebase",
+        blocked_on="prime",
+    )
+    page = body(signed, "/ui")
+    assert "Prime is handling" not in page
+    needs = page.split("Needs you", 1)[1].split("Intake", 1)[0]
+    assert f'href="/ui/items/{work}"' in needs
+    assert "Prime hasn&#39;t acted" in needs

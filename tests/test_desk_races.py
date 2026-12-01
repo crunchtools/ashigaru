@@ -69,7 +69,7 @@ def epoch(keys: Keys, name: str, value: int) -> dict[str, str]:
 # R3: a /clear on a seat holding Prime's item left the seat busy with nothing in its context.
 
 
-def test_r3_a_clear_before_the_wrap_blocks_the_auto_item_and_frees_the_seat(
+def test_r3_a_clear_before_the_wrap_blocks_the_auto_item_goes_to_prime_and_frees_the_seat(
     client: TestClient, keys: Keys
 ) -> None:
     up(client, keys, MINE)
@@ -80,8 +80,9 @@ def test_r3_a_clear_before_the_wrap_blocks_the_auto_item_and_frees_the_seat(
     assert (found["state"], found["seat"]) == ("blocked", None)
     assert "cleared" in found["blocked_reason"]
     assert seat_row(client, keys, MINE)["status"] == "free"
-    needs = client.get("/v1/status", headers=keys[JOSUI]).json()["needs_you"]
-    assert [need["work"] for need in needs if need["why"] == "blocked"] == [work]
+    board = client.get("/v1/status", headers=keys[JOSUI]).json()
+    assert [need["work"] for need in board["prime"] if need["why"] == "blocked"] == [work]
+    assert [need for need in board["needs_you"] if need["why"] == "blocked"] == []
 
 
 def test_r3_a_clear_on_a_wrapping_item_waits_for_the_wrap(client: TestClient, keys: Keys) -> None:

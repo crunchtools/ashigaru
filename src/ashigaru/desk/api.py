@@ -631,15 +631,18 @@ def advance(
 def board(conn: Conn, who: Who) -> Board:
     """`ashigaru status`, the board a person reads: each busy seat with its work, how long it has held
     it, its last check-in and its whole task; the free and missing seats by name; how many seats are
-    up and items open; and NEEDS YOU: each manual seat idle on what it last said, Scott's blocked work,
-    and subjects held for his approval. A seat other than an admin sees only its own question."""
+    up and items open; NEEDS YOU: each manual seat idle on what it last said, Scott's blocked work,
+    and subjects held for his approval; and PRIME IS HANDLING (`prime`), the rows Prime acts on, until
+    a day without Prime acting brings one back to NEEDS YOU (`escalated`). A seat other than an admin
+    sees only its own question."""
     found = dispatch.status(conn)
-    needs = [
-        need
-        for need in found["needs_you"]
-        if need["why"] != "waiting" or who.admin or need["seat"] == who.name
-    ]
-    return Board.model_validate({**found, "needs_you": needs, "changes": changes.read(conn, who.name)})
+    needs, prime = (
+        [need for need in found[key] if need["why"] != "waiting" or who.admin or need["seat"] == who.name]
+        for key in ("needs_you", "prime")
+    )
+    return Board.model_validate(
+        {**found, "needs_you": needs, "prime": prime, "changes": changes.read(conn, who.name)}
+    )
 
 
 @router.get("/v1/changes", tags=["views"], responses=errors(401, 422))
@@ -829,7 +832,9 @@ async def next_item(
     listening, and a claim made as it left is handed back); 409 when the seat cannot take work, its
     `code` saying why: busy or held (for now: ask again later), unseen or no-lane, or stale-session for
     a session the Desk has ended. Asking renews the seat's lease. The seat's next turn acknowledges a
-    claim; one not acknowledged in ACK_AFTER goes back to the queue."""
+    claim; one not acknowledged in ACK_AFTER goes back to the queue. A busy seat whose auto item has
+    gone `stalled` is answered once per stall with that item and a nudge as its `brief`
+    (`dispatch.nudge`), which wakes the seat as a brief does; nothing is claimed."""
     own_seat(who, name)
     headers = request.headers
     own = _own(
@@ -849,6 +854,8 @@ async def next_item(
             item = await run_in_threadpool(dispatch.next_item, conn, name, own)
         except store.Conflict as error:
             raise _conflict(error) from error
+        if item is not None and item.get("nudge"):
+            return NextItem(item=Item.model_validate(item), brief=dispatch.nudge_brief(item))
         if item is not None and await request.is_disconnected():
             await run_in_threadpool(dispatch.unclaim, conn, item["id"], name)
             return Response(status_code=status.HTTP_204_NO_CONTENT)

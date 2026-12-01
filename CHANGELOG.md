@@ -8,7 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- A health light on every working card and Item page (a2108, crunchtools/ashigaru#311): `moving` (the turn is active, or the seat gave a sign of life on the work within 30 minutes: a turn start or end, what its stop hook said, its own report or push, the assign), `ci` (the PR's checks are running), `stalled` (amber: an auto item, the seat quiet 30 minutes; Prime's round nudges it), `stuck` (red: stalled 2 more hours) or `quiet` (Scott's manual work, never chased). Blocked work shows none. Board rows carry `health` and `heard_at`.
+- `blocked_on` (`scott`, `prime`, `seat`) on items (a2113, crunchtools/ashigaru#316): who a `blocked` item waits on. `ashigaru update --blocked-on`, `PATCH /v1/items/{id}` and `desk_update` set it, a seat on its own item; a move to `blocked` naming nobody records `prime`, leaving `blocked` clears it, and setting it on an item that is not blocked is 409 `not-blocked` (migration 20).
+- PRIME IS HANDLING, the `prime` list on `GET /v1/status` and a collapsed section of the web board with Ask Prime on each row: `unlinked`, `closed-upstream`, `reopened-shipped`, `over-envelope`, `silent`, auto `blocked` items not waiting on Scott, and the approval of a writer's own PR that names no item. A row Prime leaves 24 hours moves to NEEDS YOU with `escalated: true`.
+- A stall nudge: when an auto item's light turns `stalled`, the seat's next `hook next` poll is answered once per stall with `[aN] stalled Nm: ...` (event source `nudge`). It reaches only a seat whose hook is still polling.
+- A health light on every working card and Item page (a2108, crunchtools/ashigaru#311): `moving` (the turn is active, or the seat gave a sign of life on the work within 30 minutes: a turn start or end, what its stop hook said, its own report or push, the assign), `ci` (the PR's checks are running), `stalled` (amber: an auto item, the seat quiet 30 minutes; the Desk nudges it once), `stuck` (red: stalled 2 more hours) or `quiet` (Scott's manual work, never chased). Blocked work shows none. Board rows carry `health` and `heard_at`.
 - NEEDS YOU `stuck`: auto work whose seat is stuck, with Requeue, Ask Prime and Won't do.
 - A Now line on each working card: the newest of the item's last WORKING or BLOCKED report and what the seat's stop hook last said, its first sentence clipped to 140 characters, with its age (`now`, `now_at`). The web UI hides it for private items, as it hides the task; the API and CLI rows carry it.
 - The `stop` hook sends the lead sentence of the seat's last message as `said` (300 characters), retried once without it when an older Desk answers 422. The seat row gains `said`, `said_at` and `turn_ended_at` (migration 19); a `/clear` drops `said`.
@@ -23,6 +26,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- NEEDS YOU keeps only Scott's rows (a2113, #316): triage approvals and holds, held subjects, outsiders, his own seats and manual work, blocks that wait on him, and `stuck`. The rest of what the board listed there is now Prime's.
+- The /ashigaru skill gives Prime the PRIME IS HANDLING rows each round and says the Desk nudges stalled seats itself.
 - The Desk name at the top of every web page links back to the board.
 - The web UI shows history times in the viewer's own time zone: the page carries each UTC instant, and the browser rewrites it as local time with the zone's name. Without the script, it reads "UTC".
 - Needs You lists every blocked item, a seat's included, so Scott can requeue or ask about one a seat holds.
