@@ -1,8 +1,13 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pillow==12.3.0", "fonttools==4.62.0"]
+# ///
 """Generate the Desk's PWA icons and favicon: 足軽 in Shippori Mincho B1 800.
 
-Run from the repo root (downloads the font from npm each time, or pass --font PATH):
+Run from the repo root, from the script's own lockfile (desk_icons.py.lock); it downloads the font
+from npm each time, or pass --font PATH:
 
-    uv run --no-project --with pillow==12.3.0 --with fonttools==4.62.0 tools/desk_icons.py
+    uv run --locked --script tools/desk_icons.py
 
 Writes icon-192/512.png, icon-maskable-512.png, icon-32.png and icon.svg into the Desk's
 static dir. Colours are the dark palette in desk.css. Output is deterministic.
