@@ -75,11 +75,3 @@ file = "src/ashigaru/desk/api.py"
 evidence = "if leaving == State.QUEUED and fields.get(\"size\", item[\"size\"]) is None:\n    raise ProblemError(..., \"unsized\")"
 status = "not-a-bug"
 reason = "Only an admin reaches it: a seat may move its item only to working, review or blocked (SEAT_STATES) and may not set size. An admin's PATCH out of triage is Josui's documented override (docs/desk-api.md, PATCH /items/{id}); the triage route is the checked door for everyone else."
-
-[[findings]]
-agent = "bugs"
-category = "bug"
-file = "src/ashigaru/desk/forges/rt.py"
-evidence = "if not org or QUOTED.search(org) or not re.fullmatch(r\"[0-9T:Z-]+\", since):\n    raise ValueError(\"a queue name and a UTC time are needed\")"
-status = "not-a-bug"
-reason = "sweep._stamp writes whole seconds (%Y-%m-%dT%H:%M:%SZ), no fraction, and that is the only `since` the sweep passes to RT.updated; the regex accepts it."
