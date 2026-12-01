@@ -9154,7 +9154,7 @@
     },
     "/v1/releases/{repo}": {
       "delete": {
-        "description": "Admin, `ashigaru release --end`: end the repo's lease in flight by hand (`ended_why` ended); 404\nwhen it has none.",
+        "description": "Admin, `ashigaru release --end`: end the repo's lease in flight by hand (`ended_why` ended); with\n`merged` (`--merged`), as released, for a release PR that merged where the Desk did not see it, so\nits item may close done. 404 when it has none.",
         "operationId": "end_release_v1_releases__repo__delete",
         "parameters": [
           {
@@ -9164,6 +9164,16 @@
             "schema": {
               "title": "Repo",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "merged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Merged",
+              "type": "boolean"
             }
           }
         ],

@@ -1,20 +1,23 @@
 """Releases: one in flight per repo (the lease), and the sweep's invariant that every version a repo's
 CHANGELOG heads has a git tag.
 
-The lease. A release is one triaged parent and all its children, and carries the parent's id. Taking
-the lease (`take`) records the repo, the version and the item; a second lease on a repo in flight is
-refused (store.Conflict `release-in-flight`, by the partial UNIQUE index releases_in_flight), as is a
-release of an item with an open child (`children-open`). It records the children it ships, the done
-children in its repo, which the dispatcher passes into the release PR's body as the plain text
-`Includes: aX, aY` (Release.includes): sdlc takes it as an optional input and never calls the Desk. A
-parent whose work spans repos takes one lease per repo, each carrying its id, and closes done only once
-every one has merged (store.unshipped). The lease ends when the release PR merges or
-closes: settling a subject (subjects.settle) ends each lease whose repo it is in, whose title carries
-the version and `(aN)`, and which is the item's (linked to it) or a trusted author's, changed at the
-source since the lease began (`settle`). An admin ends one by hand (`end`). The workflow_dispatch itself
-stays outside the Desk while CI is off: `take` accepts the dispatch as `Dispatch`, run once the lease is
-held and ending it when the dispatch fails, and the API passes none yet. Wiring the Desk's own dispatch
-there is the next step, after which Prime and seats lose direct dispatch.
+The lease. A release is one triaged parent and all its children, and carries the parent's id. Taking the
+lease (`take`) records the repo, the version and the item; a second lease on a repo in flight is refused
+(store.Conflict `release-in-flight`, by the partial UNIQUE index releases_in_flight), as is a release of
+an item with an open child (`children-open`). It records the children it ships, the done children in its
+repo, which the dispatcher passes into the release PR's body as the plain text `Includes: aX, aY`
+(Release.includes): sdlc takes it as an optional input and never calls the Desk. A parent whose work
+spans repos takes one lease per repo, each carrying its id, and closes done only once every one has
+merged (store.unshipped). The release PR the bot opens, on `ashigaru/release-<version>`, names no item:
+intake links the bot's own to the lease's item instead of queuing it, and records it as the lease's `pr`
+(`claim`), never replacing one claimed already. The lease ends when the release PR merges or closes:
+settling a subject (subjects.settle) ends each lease whose `pr` it is, or whose repo it is in, whose
+title carries the version and `(aN)`, and which is the item's (linked to it) or a trusted author's,
+changed at the source since the lease began (`settle`). An admin ends one by hand (`end`), as merged
+when the release merged and the Desk missed it. The workflow_dispatch itself stays outside the Desk
+while CI is off: `take` accepts the dispatch as `Dispatch`, run once the lease is held and ending it
+when the dispatch fails, and the API passes none yet. Wiring the Desk's own dispatch there is the next
+step, after which Prime and seats lose direct dispatch.
 
 The invariant. A release PR merges the CHANGELOG heading `## [1.2.3]`, and sdlc's `write` job tags
 the merge `v1.2.3`. When the tag never comes (the job refused with an `::error::` nobody read), the
@@ -102,26 +105,33 @@ START = """
     VALUES (:repo, :version, :item, :at, :by, :children)
 """
 END = """
-    UPDATE releases SET ended_at = :at, ended_by = :by, ended_why = :why, pr = :pr
+    UPDATE releases SET ended_at = :at, ended_by = :by, ended_why = :why, pr = coalesce(:pr, pr)
     WHERE id = :id AND ended_at IS NULL
 """
 LEASE_ENDS = """
-    SELECT r.id, r.version, s.subject_key, s.state, s.title FROM releases r
+    SELECT r.id, r.version, s.subject_key, s.state, s.title, s.subject_key IS r.pr AS claimed FROM releases r
     JOIN subjects s ON lower(s.repo) = r.repo AND s.kind = 'story' AND s.state IN ('merged', 'closed')
-        AND s.title LIKE '%(' || r.item || ')%' AND coalesce(s.source_updated_at, s.seen_at) >= r.started_at
+        AND coalesce(s.source_updated_at, s.seen_at) >= r.started_at
     WHERE r.ended_at IS NULL AND (:key IS NULL OR s.subject_key = :key)
       AND (
-          EXISTS (SELECT 1 FROM item_subjects l WHERE l.subject_key = s.subject_key AND l.item_id = r.item)
-          OR EXISTS (
-              SELECT 1 FROM items i
-              WHERE i.subject_key = s.subject_key AND json_extract(i.extra, '$.trusted') = 1
+          s.subject_key IS r.pr
+          OR s.title LIKE '%(' || r.item || ')%' AND (
+              EXISTS (
+                  SELECT 1 FROM item_subjects l WHERE l.subject_key = s.subject_key AND l.item_id = r.item
+              )
+              OR EXISTS (
+                  SELECT 1 FROM items i
+                  WHERE i.subject_key = s.subject_key AND json_extract(i.extra, '$.trusted') = 1
+              )
           )
       )
     ORDER BY r.id, s.state = 'merged' DESC, s.subject_key
 """
-"""The leases in flight a closed or merged PR may end: in their repo, titled with `(aN)` for their item,
-changed at the source since the lease began, and the item's own (linked to it) or a trusted author's.
-The title must carry the version too (`_carries`)."""
+"""The leases in flight a closed or merged PR may end, changed at the source since the lease began: the
+lease's own release PR (`claim`), or a PR in its repo titled with `(aN)` for its item, the item's own
+(linked to it) or a trusted author's, whose title carries the version too (`_carries`)."""
+CLAIM = "UPDATE releases SET pr = :pr WHERE id = :id AND ended_at IS NULL AND pr IS NULL"
+CLAIMED = "SELECT 1 FROM releases WHERE pr = ? LIMIT 1"
 
 Dispatch = Callable[[dict[str, Any]], None]
 """Runs the release's workflow_dispatch for a lease just taken, raising OSError or ValueError when the
@@ -201,8 +211,8 @@ def start(conn: sqlite3.Connection, repo: str, version: str, item_id: str, actor
 def end(
     conn: sqlite3.Connection, lease_id: int, actor: str, why: str, pr: str | None = None
 ) -> dict[str, Any] | None:
-    """End the lease if it is still in flight; the caller holds the transaction. The lease as it ends,
-    or None when it had ended already."""
+    """End the lease if it is still in flight, `pr` replacing the release PR it claimed when given; the
+    caller holds the transaction. The lease as it ends, or None when it had ended already."""
     at = store.now()
     if not conn.execute(END, {"id": lease_id, "at": at, "by": actor, "why": why, "pr": pr}).rowcount:
         return None
@@ -236,7 +246,7 @@ def settle(conn: sqlite3.Connection, key: str | None = None) -> list[int]:
     holds the transaction. Returns the ids it ended."""
     ended: dict[int, None] = {}
     for row in conn.execute(LEASE_ENDS, {"key": key}).fetchall():
-        if row["id"] not in ended and _carries(row["title"], row["version"]):
+        if row["id"] not in ended and _ends(row):
             end(conn, row["id"], ACTOR, row["state"], row["subject_key"])
             ended[row["id"]] = None
     return list(ended)
@@ -244,7 +254,24 @@ def settle(conn: sqlite3.Connection, key: str | None = None) -> list[int]:
 
 def lease_due(conn: sqlite3.Connection) -> bool:
     """Whether a subject ends a lease (`settle`), read outside any transaction: one lookup."""
-    return any(_carries(row["title"], row["version"]) for row in conn.execute(LEASE_ENDS, {"key": None}))
+    return any(_ends(row) for row in conn.execute(LEASE_ENDS, {"key": None}))
+
+
+def _ends(row: sqlite3.Row) -> bool:
+    """The LEASE_ENDS row ends its lease: the lease's own release PR, or one whose title carries the
+    version."""
+    return bool(row["claimed"]) or _carries(row["title"], row["version"])
+
+
+def claim(conn: sqlite3.Connection, lease_id: int, pr: str) -> None:
+    """Record the release PR as the lease's `pr`, while it is in flight and has none: its merge or close
+    ends the lease (`settle`). A claimed PR is never replaced. The caller holds the transaction."""
+    conn.execute(CLAIM, {"id": lease_id, "pr": pr})
+
+
+def claimed(conn: sqlite3.Connection, pr: str) -> bool:
+    """A lease, in flight or ended, claimed the PR as its release PR: intake leaves it as it is."""
+    return conn.execute(CLAIMED, (pr,)).fetchone() is not None
 
 
 def untagged(changelog: str | None, tags: Iterable[str]) -> list[str]:

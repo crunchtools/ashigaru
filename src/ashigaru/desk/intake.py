@@ -22,6 +22,11 @@ the sweep keeps (RECORDS): the inbox and the red issue carry strangers' text, an
 app's bot, would make them trusted and claimable. One queued before that is held on its next delivery,
 for good: nothing it carries can trust it again.
 
+A release PR (a trusted bot's, the app's own, on the head branch `ashigaru/release-<version>`, naming no
+item) for the version of its repo's lease in flight, which has claimed no PR yet, is not queued either:
+it is linked to the lease's item, never as its `pr`, and recorded as the lease's PR (releases.claim), so
+its merge ends the lease as released and the item closes. A later delivery of it changes nothing.
+
 A subject an item already owns (the link table, `item_subjects`, else a `pr` a 6.1 Desk wrote) is never
 queued again. A subject whose author the Desk trusts (a writer, or a trusted author such as the app's
 bot) belongs to the first open item it names (`link`), in any repo, whether or not that item has a PR
@@ -44,7 +49,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import store, subjects
+from . import releases, store, subjects
 from .forges import IntakeItem
 from .model import CLOSED, Kind, Lane, Mode, State, Wrap
 
@@ -55,6 +60,8 @@ RECORDS = frozenset({"ashigaru-inbox", "ashigaru-releases", "ashigaru-red", "ash
 TRAILER = re.compile(r"^Ashigaru-Item:[ \t]*(a\d+)[ \t]*$", re.IGNORECASE | re.MULTILINE)
 BRANCH = re.compile(r"^(?:[a-z]+/)?(a\d+)[/-]", re.IGNORECASE)
 """A head branch naming an item: `aN-...` or `aN/...`, after one type prefix (`fix/aN-...`) or none."""
+RELEASE_BRANCH = re.compile(r"^ashigaru/release-v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$")
+"""The head branch of the release PR the app's bot opens: `ashigaru/release-1.2.3`."""
 PARENTHESIZED = re.compile(r"\((a\d+)\)", re.IGNORECASE)
 REPO_OF = """lower(coalesce(repo, CASE WHEN instr(subject_key, '#') > 1
     THEN substr(subject_key, 1, instr(subject_key, '#') - 1) END))"""
@@ -187,9 +194,33 @@ def link(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
     return by_pr(conn, item.subject_key) or named(conn, item)
 
 
+def lease_of(conn: sqlite3.Connection, item: IntakeItem) -> dict[str, Any] | None:
+    """The lease in flight the subject is the release PR of: a trusted bot's PR (the app's own: a bot
+    that is not trusted never gets this far, `_untrusted_bot`) in the lease's repo, on its release
+    branch exactly, while the lease has claimed no PR. A person's PR, whatever its title, is not."""
+    bot = (item.author or "").endswith("[bot]") and (item.author_writes or item.links)
+    if item.kind != Kind.STORY or not item.repo or not bot:
+        return None
+    lease = releases.in_flight(conn, item.repo)
+    found = RELEASE_BRANCH.match(item.head_ref or "")
+    return lease if lease and found and found[1] == lease["version"] and lease["pr"] is None else None
+
+
+def _ship(conn: sqlite3.Connection, lease: dict[str, Any], item: IntakeItem) -> str:
+    """Link the release PR to the lease's item, never as its `pr` (the item's own work), and record it as
+    the lease's; the item's id."""
+    if store.link_subject(conn, item.subject_key, lease["item"], ACTOR):
+        store.record_link(conn, lease["item"], item.subject_key, ACTOR, SOURCE)
+    releases.claim(conn, lease["id"], item.subject_key)
+    return str(lease["item"])
+
+
 def _attach(conn: sqlite3.Connection, item_id: str, item: IntakeItem) -> None:
     """Link the subject to the item, a new link in the item's history; a PR becomes the item's `pr` when
-    it has none, whose event names it."""
+    it has none, whose event names it. A lease's release PR (releases.claimed) is linked already and is
+    never an item's `pr`: its later deliveries change nothing."""
+    if releases.claimed(conn, item.subject_key):
+        return
     found = store.get_item(conn, item_id) or {}
     if item.kind == Kind.STORY and not found.get("pr"):
         store.update_item(conn, item_id, {"pr": item.subject_key}, ACTOR, SOURCE)
@@ -346,6 +377,8 @@ def upsert(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
         if (linked := link(conn, item)) is not None:
             _attach(conn, linked, item)
             return linked
+        if (lease := lease_of(conn, item)) is not None:
+            return _ship(conn, lease, item)
         if item.closed or RECORDS & set(item.labels) or _untrusted_bot(item):
             return None
         if _awaiting(conn, item):
