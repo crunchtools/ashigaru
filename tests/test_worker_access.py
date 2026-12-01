@@ -167,7 +167,11 @@ class SeatHostsTest(unittest.TestCase):
     def render(self, kinds: dict) -> str:
         import jinja2
 
-        env = jinja2.Environment(loader=jinja2.FileSystemLoader(WORKER / "roles" / "seat" / "templates"))
+        # A quadlet, not HTML: select_autoescape leaves .j2 unescaped, as Ansible does.
+        env = jinja2.Environment(
+            loader=jinja2.FileSystemLoader(WORKER / "roles" / "seat" / "templates"),
+            autoescape=jinja2.select_autoescape(),
+        )
         return env.get_template("seat.container.j2").render(
             ansible_managed="managed",
             seat={
