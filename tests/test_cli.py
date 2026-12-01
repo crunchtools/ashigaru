@@ -601,6 +601,12 @@ def test_create_queues_without_assigning(desk: FakeDesk, capsys: pytest.CaptureF
     assert desk.calls("POST", "/v1/items/a7/assign") == []
 
 
+def test_create_sends_the_summary(desk: FakeDesk) -> None:
+    desk.on("POST", "/v1/items", (201, item(id="a7")))
+    assert main(["create", "--task", "t", "--summary", "Retries stop failing audits."]) == 0
+    assert desk.seen[0].body == {"task": "t", "summary": "Retries stop failing audits."}
+
+
 def test_create_prints_the_item_holding_a_subject_key(
     desk: FakeDesk, capsys: pytest.CaptureFixture[str]
 ) -> None:

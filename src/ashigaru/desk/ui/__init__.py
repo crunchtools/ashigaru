@@ -177,7 +177,7 @@ PR_SAID = {
     SubjectState.CLOSED: "PR closed unmerged",
 }
 UNDER_WAY = frozenset({State.ASSIGNED, State.WORKING, State.BLOCKED, State.REVIEW})
-"""The states where no PR is worth saying."""
+"""The states where an item with no PR says so ("no PR yet"): once work is under way, its absence is news."""
 FAILING_NAMED = 3
 """How many failing checks Where it is names before it counts the rest."""
 LANES: dict[str, str] = {Lane.EXEDORE_MAX: "Exedore", Lane.DOLZA_MAX: "Dolza Max", Lane.VERTEX: "Vertex"}

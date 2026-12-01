@@ -399,6 +399,24 @@ def test_the_first_working_report_sets_the_summary_and_a_later_one_keeps_it(
     assert client.patch(path, headers=keys[JOSUI], json={"summary": "Josui's"}).json()["summary"] == "Josui's"
 
 
+def test_the_first_working_report_keeps_a_summary_already_written(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """An admin's summary (triage writes the same field) is the About; the seat's report is only a note."""
+    up_seat(conn, SEAT, lane="exedore-max")
+    own = started(client, keys, SEAT)
+    item = record(client, {"task": "t", "lane": "exedore-max"}).json()
+    path = f"/v1/items/{item['id']}"
+    client.patch(path, headers=keys[JOSUI], json={"summary": "Retries stop failing audits."})
+    client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
+    first = client.post(f"{path}/report", headers=own, json={"verb": "WORKING", "text": "Reading the code."})
+    assert first.status_code == OK
+    assert (first.json()["note"], first.json()["summary"]) == (
+        "Reading the code.",
+        "Retries stop failing audits.",
+    )
+
+
 def test_wrap_force_keeps_a_closed_state(client: TestClient, keys: Keys) -> None:
     item = record(client, {"task": "t", "state": "wontdo"}).json()
     path = f"/v1/items/{item['id']}/wrap"
