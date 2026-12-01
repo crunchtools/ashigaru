@@ -71,20 +71,26 @@ nav.tabs a[aria-current="page"] { background: var(--ai); color: var(--sheet); }
 .ask.bad { border-left-color: var(--bad); }
 .ask.ai { border-left-color: var(--ai); }
 .ask p { margin: 0; }
+.ask { position: relative; }
+.ask.linked { padding-right: 30px; cursor: pointer; }
+.ask.linked:hover { border-color: var(--ai); }
 .ask strong a { color: var(--ink); }
-.ask strong a:hover { color: var(--ai); }
+.ask strong a::after { content: ""; position: absolute; inset: 0; border-radius: var(--r); }
+.ask.linked::before { content: "›"; position: absolute; right: 12px; top: 10px; font-size: 20px; line-height: 1; color: var(--ink-2); }
+.ask.linked:hover strong a { color: var(--ai); }
+.ask .row, .ask .why a { position: relative; z-index: 1; }
 .ask .why { color: var(--ink-2); font-size: 13px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 /* pipeline */
-.pipe { display: grid; grid-template-columns: repeat(6, minmax(170px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+.pipe { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
 .station { display: grid; align-content: start; gap: 8px; min-width: 0; }
 .station-head { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 2px; border-bottom: 2px solid var(--rule); }
 .station-head .n { font-family: var(--f-mono); color: var(--ink-2); }
 .station.hot .station-head { border-bottom-color: var(--ai); }
 .card, a.card { background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--r); padding: 10px 11px; display: grid; gap: 6px; text-align: left; color: inherit; text-decoration: none; width: 100%; }
 .card:hover { border-color: var(--ai); text-decoration: none; }
-.card .t { font-weight: 500; line-height: 1.35; }
+.card .t { font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
 .meta { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; }
 .meta .r { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
 .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--ai-wash); color: var(--ai); white-space: nowrap; }

@@ -155,7 +155,7 @@ missing seat, the likely cause and fix:
 WORK, TIME, ACTIVE, whole TASK), one line of free and missing seats with `X of Y up,
 Z open`, then NEEDS YOU: manual seats idle with the question they last asked
 (`waiting_on`, from the seat's `stop` hook, dropped on a new turn or `/clear`),
-Scott's blocked manual work, blocked items no seat holds (a seat was cleared
+Scott's blocked manual work, every other blocked item (one no seat holds: a seat was cleared
 before its wrap: its context is gone, so requeue or reassign the item), writers'
 PRs no item names (`unlinked`: link it with `ashigaru update a7 --pr owner/repo#N`),
 his holds on seats silent for a day (`stale`: the

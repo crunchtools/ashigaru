@@ -66,6 +66,13 @@ classification = "gourmand_bug"
 
 [[exceptions]]
 check = "copy_paste_detection"
+path = "src/ashigaru/desk/dispatch.py"
+item = "status"
+justification = "matched against seat_board, required_checks and the web board on statement shape alone: one guard (settle) then a run of assignments, no shared logic"
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "copy_paste_detection"
 path = "src/ashigaru/cli/render.py"
 item = "table"
 justification = "matched against seat_board, which builds the board's sections and calls table; table's column fitting shares only a run of assignments with it"

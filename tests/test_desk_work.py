@@ -316,7 +316,7 @@ def test_the_board_shows_busy_seats_in_full_and_free_ones_by_name(
     assert found["summary"] == {"up": TWO, "seats": 3, "open": 1}
 
 
-def test_needs_you_lists_a_waiting_manual_seat_then_blocked_manual_work_then_held_subjects(
+def test_needs_you_lists_a_waiting_manual_seat_then_every_blocked_item_then_held_subjects(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     other = "Exedore 2 - Max"
@@ -325,7 +325,9 @@ def test_needs_you_lists_a_waiting_manual_seat_then_blocked_manual_work_then_hel
     held = seen(conn, 7, ago(minutes=5))
     seen(conn, 8, ago(minutes=5), author_writes=True, lane_hint="vertex")
     blocked = create(client, keys, mode="manual", state="blocked", blocked_reason="which deck?")["id"]
-    create(client, keys, state="blocked", seat=other, blocked_reason="Josui's, not Scott's")
+    seats = create(
+        client, keys, state="blocked", seat=other, blocked_reason="a seat's, still Scott's to see"
+    )["id"]
     path = f"/v1/seats/{SEAT}"
     assert (
         client.patch(path, headers=keys[SEAT], json={"turn": "active", "task": "OLF deck"}).status_code == OK
@@ -334,7 +336,11 @@ def test_needs_you_lists_a_waiting_manual_seat_then_blocked_manual_work_then_hel
         path, headers=keys[SEAT], json={"turn": "idle", "waiting_on": "Keep slide 4?"}
     ).json()["waiting_on"] == ("Keep slide 4?")
     needs = board(client, keys)["needs_you"]
-    assert [(need["why"], need["work"]) for need in needs][1:] == [("blocked", blocked), ("held", held)]
+    assert [(need["why"], need["work"]) for need in needs][1:] == [
+        ("blocked", seats),
+        ("blocked", blocked),
+        ("held", held),
+    ]
     waiting = needs[0]
     assert (waiting["why"], waiting["seat"], waiting["mode"], waiting["text"]) == (
         "waiting",
@@ -343,9 +349,9 @@ def test_needs_you_lists_a_waiting_manual_seat_then_blocked_manual_work_then_hel
         "Keep slide 4?",
     )
     assert waiting["state"] == "working"
-    assert "crunchtools/x#7 by fatherlinux" in needs[2]["text"]
+    assert "crunchtools/x#7 by fatherlinux" in needs[3]["text"]
     client.patch(path, headers=keys[SEAT], json={"turn": "active"})
-    assert [need["why"] for need in board(client, keys)["needs_you"]] == ["blocked", "held"]
+    assert [need["why"] for need in board(client, keys)["needs_you"]] == ["blocked", "blocked", "held"]
 
 
 def test_a_clear_drops_what_the_seat_was_waiting_on(client: TestClient, keys: Keys) -> None:
@@ -383,3 +389,15 @@ def test_only_an_admin_and_the_seat_itself_read_what_it_is_waiting_on(
 def test_needs_you_lists_blocked_work_no_seat_holds(client: TestClient, keys: Keys) -> None:
     orphan = create(client, keys, state="blocked", blocked_reason="cleared before its wrap")["id"]
     assert [(need["why"], need["work"]) for need in board(client, keys)["needs_you"]] == [("blocked", orphan)]
+
+
+def test_status_settles_subjects_only_when_asked(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The web board polls status with settle=False: the sweep and webhooks settle, a read does not."""
+    settled: list[sqlite3.Connection] = []
+    monkeypatch.setattr(dispatch, "_settle", settled.append)
+    dispatch.status(conn, settle=False)
+    assert settled == []
+    dispatch.status(conn)
+    assert settled == [conn]

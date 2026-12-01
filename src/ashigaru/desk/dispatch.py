@@ -112,7 +112,7 @@ NEEDS_YOU = f"""
     SELECT * FROM items
     WHERE {store.OPEN} AND seat IS NULL AND state IN ('triage', 'queued')
           AND json_extract(extra, '$.trusted') = 0
-       OR {store.OPEN} AND state = 'blocked' AND (mode = 'manual' OR seat IS NULL)
+       OR {store.OPEN} AND state = 'blocked'
        OR {store.OPEN} AND source_closed_at IS NOT NULL
        OR state IN ('done', 'wontdo', 'abandoned') AND json_extract(extra, '$.reopened_shipped') IS NOT NULL
           AND EXISTS (SELECT 1 FROM subjects s WHERE s.subject_key = items.subject_key AND s.state = 'open')
@@ -122,8 +122,8 @@ NEEDS_YOU = f"""
     ORDER BY state = 'blocked' DESC, updated_at DESC, id DESC
     LIMIT :limit
 """
-"""Scott's blocked work and blocked work no seat holds (one cleared before its wrap), then the subjects
-intake holds for a maintainer's approval and the items whose subject closed at the source while a
+"""Every blocked item, held by a seat or not (one no seat holds was cleared before its wrap), then
+the subjects intake holds for a maintainer's approval and the items whose subject closed at the source while a
 child or a release of theirs was open, the sealed items whose subject reopened while it stays open and
 no item fixes them yet, the items triage holds for Scott, and the work a seat holds past its envelope."""
 
@@ -1145,15 +1145,23 @@ def _silent_seat(seat: dict[str, Any], busy: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def status(conn: sqlite3.Connection) -> dict[str, Any]:
-    """`ashigaru status`, the board a person reads: each busy seat with its work in full, the free and
-    missing seats by name, the tally, and NEEDS YOU: each manual seat idle on what it last said, then
-    each busy seat gone silent, then blocked work (Scott's, and any no seat holds), then subjects held
-    for his approval, outsiders' subjects, writers' PRs that name no item (`unlinked`), and versions a
-    CHANGELOG heads that have no tag (`untagged`, releases.py)."""
+def _settle(conn: sqlite3.Connection) -> None:
+    """Settle items whose subject moved, close finished outcomes, and send what that closed back to
+    its source."""
     subjects.hygiene(conn)
     served.close_finished(conn)
     writeback.kick()  # what settling closed reaches its source now
+
+
+def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
+    """`ashigaru status`, the board a person reads: each busy seat with its work in full, the free and
+    missing seats by name, the tally, and NEEDS YOU: each manual seat idle on what it last said, then
+    each busy seat gone silent, then every blocked item, then subjects held for his approval, outsiders'
+    subjects, writers' PRs that name no item (`unlinked`), and versions a CHANGELOG heads that have no
+    tag (`untagged`, releases.py). `settle` runs the subjects' hygiene first; the web board, which polls,
+    leaves that to the sweep and the webhooks."""
+    if settle:
+        _settle(conn)
     roster = seats(conn)
     working = [row for row in roster if row["status"] == SeatStatus.BUSY]
     items = {
@@ -1220,9 +1228,7 @@ def work(conn: sqlite3.Connection, show_all: bool = False, since: str | None = N
     many items are open, the queue, and the catch-up. The check table stops at QUEUE_LIMIT rows
     (`truncated`); GET /v1/items pages the rest. Like every view of the queue, it first settles items
     whose subject moved (subjects.hygiene)."""
-    subjects.hygiene(conn)
-    served.close_finished(conn)
-    writeback.kick()  # what settling closed reaches its source now
+    _settle(conn)
     items = store.check(conn, show_all, limit=QUEUE_LIMIT + 1)
     roster = seats(conn)
     return {
