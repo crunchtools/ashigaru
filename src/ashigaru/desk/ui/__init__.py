@@ -155,6 +155,8 @@ ROW_ACTS = {
     "stuck": ("requeue", "ask", "wontdo"),
 }
 """The actions each NEEDS YOU row carries, of those its item allows (`actions`)."""
+PRIME_ACTS = ("ask",)
+"""The one action a PRIME IS HANDLING row carries: Scott's nudge to Prime."""
 LIGHTS = {
     Health.MOVING: ("ok", "moving"),
     Health.CI: ("ai", "waiting on CI"),
@@ -314,6 +316,7 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     summary = found["summary"]
     return {
         "needs": [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)],
+        "prime": [_need(conn, need, owned, PRIME_ACTS) for need in found.get("prime", [])],
         "stations": [
             _station(
                 SHIPPED if State.DONE in states else label,
@@ -476,17 +479,21 @@ def _meter(row: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
-    """A NEEDS YOU row, with the actions that answer it."""
+def _need(
+    conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str], acts: tuple[str, ...] | None = None
+) -> dict[str, Any]:
+    """A NEEDS YOU row, with the actions that answer it: `acts` where given (PRIME IS HANDLING's rows
+    all offer the same), else its reason's."""
     why, work = need["why"], need.get("work")
     row = store.get_item(conn, work) if work else None
-    order = ROW_ACTS.get(why, ())
+    order = ROW_ACTS.get(why, ()) if acts is None else acts
     asked = [a for a in offered(conn, row, owned, need) if a["verb"] in order] if row is not None else []
     return {
         **_need_text(need, row, owned),
         "title": NEEDS_TITLE.get(why, why),
         "ident": need.get("work") or (_seat_label(need["seat"]) if need.get("seat") else ""),
         "tone": "bad" if why in BAD else "ai" if why in AI else "",
+        "escalated": bool(need.get("escalated")),
         "href": _need_href(need, row),
         "target": {"id": row["id"], "version": row["version"]} if row is not None else None,
         "actions": sorted(asked, key=lambda a: order.index(a["verb"])),

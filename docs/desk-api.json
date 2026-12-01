@@ -131,8 +131,18 @@
         "title": "BillingLimits",
         "type": "object"
       },
+      "BlockedOn": {
+        "description": "Who a blocked item waits on (`--blocked-on`): Scott's rows are NEEDS YOU, Prime's and a seat's are\nPRIME IS HANDLING. A block that names nobody waits on Prime.",
+        "enum": [
+          "scott",
+          "prime",
+          "seat"
+        ],
+        "title": "BlockedOn",
+        "type": "string"
+      },
       "Board": {
-        "description": "`ashigaru status`: the busy seats in full, the free ones, the tally, and what needs Scott.",
+        "description": "`ashigaru status`: the busy seats in full, the free ones, the tally, what needs Scott, and what\nPrime is handling.",
         "properties": {
           "busy": {
             "items": {
@@ -169,10 +179,19 @@
             "type": "array"
           },
           "needs_you": {
+            "description": "What only Scott can move, and Prime's rows gone stale.",
             "items": {
               "$ref": "#/components/schemas/NeedsYou"
             },
             "title": "Needs You",
+            "type": "array"
+          },
+          "prime": {
+            "description": "PRIME IS HANDLING: the rows Prime acts on, for a day at most.",
+            "items": {
+              "$ref": "#/components/schemas/NeedsYou"
+            },
+            "title": "Prime",
             "type": "array"
           },
           "summary": {
@@ -1371,6 +1390,17 @@
             ],
             "title": "Assigned At"
           },
+          "blocked_on": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockedOn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who a blocked item waits on; a block that names nobody is prime's. Null unless blocked."
+          },
           "blocked_reason": {
             "anyOf": [
               {
@@ -1793,6 +1823,17 @@
             ],
             "description": "Assign it as it is recorded, as POST /items/{id}/assign."
           },
+          "blocked_on": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockedOn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who the block waits on, with state blocked: scott, prime (the default) or seat."
+          },
           "blocked_reason": {
             "anyOf": [
               {
@@ -2107,6 +2148,17 @@
               }
             ],
             "title": "After"
+          },
+          "blocked_on": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockedOn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who the block waits on, with state blocked: scott, prime (the default) or seat."
           },
           "blocked_reason": {
             "anyOf": [
@@ -2695,8 +2747,19 @@
         "type": "string"
       },
       "NeedsYou": {
-        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nparent whose subject closed at the source while a child is open (`closed-upstream`: finish or close\nits children), or an item shipped in a merged release whose subject reopened at the source\n(`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M\nor L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's\nenvelope (`over-envelope`: past 200% it is back in triage), or auto work whose seat has been stalled\nfor STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it).",
+        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nparent whose subject closed at the source while a child is open (`closed-upstream`: finish or close\nits children), or an item shipped in a merged release whose subject reopened at the source\n(`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M\nor L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's\nenvelope (`over-envelope`: past 200% it is back in triage), or auto work whose seat has been stalled\nfor STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it).\n\nThe same rows make PRIME IS HANDLING, routed by who acts on them (dispatch.WHO_ACTS): Prime's are\n`unlinked`, `closed-upstream`, `reopened-shipped`, `over-envelope`, `silent`, a block that waits on\nPrime or a seat, and the approval of a writer's own PR that names no item. One of Prime's older than\nESCALATE_AFTER comes back to NEEDS YOU, `escalated`, saying Prime hasn't acted.",
         "properties": {
+          "blocked_on": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockedOn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who a `blocked` row waits on."
+          },
           "burn": {
             "anyOf": [
               {
@@ -2732,6 +2795,12 @@
             ],
             "description": "The work's done-when.",
             "title": "Done When"
+          },
+          "escalated": {
+            "default": false,
+            "description": "Prime's row, past ESCALATE_AFTER: it is under NEEDS YOU because Prime hasn't acted.",
+            "title": "Escalated",
+            "type": "boolean"
           },
           "mode": {
             "anyOf": [
@@ -2890,7 +2959,7 @@
         "type": "object"
       },
       "NextItem": {
-        "description": "What a free seat claimed: the item, and the brief its hook hands Claude Code.",
+        "description": "What a free seat claimed: the item, and the brief its hook hands Claude Code. For a stalled seat,\nonce per stall, the item it holds and a nudge as the brief (dispatch.nudge).",
         "properties": {
           "brief": {
             "title": "Brief",
@@ -3160,6 +3229,17 @@
               }
             ],
             "title": "Assigned At"
+          },
+          "blocked_on": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockedOn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who a blocked item waits on; a block that names nobody is prime's. Null unless blocked."
           },
           "blocked_reason": {
             "anyOf": [
@@ -9236,7 +9316,7 @@
     },
     "/v1/seats/{name}/next": {
       "post": {
-        "description": "The seat's `next` hook: claim the oldest queued auto item in the seat's lane whose `after` items\nare done, waiting up to `wait` seconds for one while the seat is idle. 204 when none came, the\n`autodispatch` mark is not `on`, or the client went away (nothing is claimed for a seat no longer\nlistening, and a claim made as it left is handed back); 409 when the seat cannot take work, its\n`code` saying why: busy or held (for now: ask again later), unseen or no-lane, or stale-session for\na session the Desk has ended. Asking renews the seat's lease. The seat's next turn acknowledges a\nclaim; one not acknowledged in ACK_AFTER goes back to the queue.",
+        "description": "The seat's `next` hook: claim the oldest queued auto item in the seat's lane whose `after` items\nare done, waiting up to `wait` seconds for one while the seat is idle. 204 when none came, the\n`autodispatch` mark is not `on`, or the client went away (nothing is claimed for a seat no longer\nlistening, and a claim made as it left is handed back); 409 when the seat cannot take work, its\n`code` saying why: busy or held (for now: ask again later), unseen or no-lane, or stale-session for\na session the Desk has ended. Asking renews the seat's lease. The seat's next turn acknowledges a\nclaim; one not acknowledged in ACK_AFTER goes back to the queue. A busy seat whose auto item has\ngone `stalled` is answered once per stall with that item and a nudge as its `brief`\n(`dispatch.nudge`), which wakes the seat as a brief does; nothing is claimed.",
         "operationId": "next_item_v1_seats__name__next_post",
         "parameters": [
           {
@@ -9561,7 +9641,7 @@
     },
     "/v1/status": {
       "get": {
-        "description": "`ashigaru status`, the board a person reads: each busy seat with its work, how long it has held\nit, its last check-in and its whole task; the free and missing seats by name; how many seats are\nup and items open; and NEEDS YOU: each manual seat idle on what it last said, Scott's blocked work,\nand subjects held for his approval. A seat other than an admin sees only its own question.",
+        "description": "`ashigaru status`, the board a person reads: each busy seat with its work, how long it has held\nit, its last check-in and its whole task; the free and missing seats by name; how many seats are\nup and items open; NEEDS YOU: each manual seat idle on what it last said, Scott's blocked work,\nand subjects held for his approval; and PRIME IS HANDLING (`prime`), the rows Prime acts on, until\na day without Prime acting brings one back to NEEDS YOU (`escalated`). A seat other than an admin\nsees only its own question.",
         "operationId": "board_v1_status_get",
         "responses": {
           "200": {

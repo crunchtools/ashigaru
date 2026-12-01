@@ -155,11 +155,14 @@ missing seat, the likely cause and fix:
 WORK, TIME, ACTIVE, whole TASK), one line of free and missing seats with `X of Y up,
 Z open`, then NEEDS YOU: manual seats idle with the question they last asked
 (`waiting_on`, from the seat's `stop` hook, dropped on a new turn or `/clear`),
-Scott's blocked manual work, every other blocked item (one no seat holds: a seat was cleared
-before its wrap: its context is gone, so requeue or reassign the item), writers'
-PRs no item names (`unlinked`: link it with `ashigaru update a7 --pr owner/repo#N`),
-his holds on seats silent for a day (`stale`: the
-Desk never closes them; tell Scott), and subjects intake holds for approval. A stranded release version (CHANGELOG heads it, no tag
+Scott's blocked manual work, auto items blocked on him (`--blocked-on scott`), his holds on seats silent for a day (`stale`: the
+Desk never closes them; tell Scott), and subjects intake holds for approval. PRIME IS HANDLING (`prime` in the JSON) is yours, each round:
+`unlinked` (a writer's PR no item names: `ashigaru update a7 --pr owner/repo#N`),
+`closed-upstream` (finish or close the children), `reopened-shipped` (file a new issue
+that links to it), `over-envelope` (rule: more points, split, or close), `silent` (check
+the seat, wrap the item), and a blocked auto item not waiting on Scott (unblock it, or
+`update aN --blocked-on scott` when only he can). A block with no `--blocked-on`
+records `prime`. A row left 24 hours moves to NEEDS YOU as "Prime hasn't acted". A stranded release version (CHANGELOG heads it, no tag
 past the hour) is no NEEDS YOU row but an auto item in Prime's lane (subject
 `owner/repo@version`): find why the release job did not tag it, then tag it or cut
 it again; the Desk closes the item itself once the tag appears. A
@@ -171,7 +174,7 @@ for "show the board" or "what needs me"; `work` is the round that acts.
 
 Each busy seat's row carries a light and a Now line (`health`, `now` in the JSON).
 Read the light: `moving` and `ci` need nothing; `stalled` (amber: an auto item, its seat quiet 30
-minutes) gets a nudge in the round; `stuck` (red: stalled 2 more hours) is a NEEDS YOU row
+minutes) is nudged by the Desk itself, once per stall, the next time the seat's `hook next` asks; `stuck` (red: stalled 2 more hours) is a NEEDS YOU row
 with Requeue, Ask Prime and Won't do, so requeue it or ask Scott; `quiet` is Scott's manual
 work, never chased. The Desk also assigns ready auto work itself after 10 minutes to an idle
 seat free that long; `ashigaru mark autoassign --set off` stops it.
@@ -231,7 +234,7 @@ only marks it landed. A seat records its PR with
      `active` turn seen in the last few minutes is progressing: move it out
      with `ashigaru update a7 --check-after 2026-11-18T15:00Z`. An `idle` turn
      without a report gets SendMessage `"[a7] status? Reply DONE/BLOCKED/WORKING with one line."`
-   - The board's light is `stalled` (amber): nudge the seat with the same SendMessage before it goes `stuck`.
+   - The board's light is `stalled` (amber): the Desk nudges the seat itself; do not.
    - NEXT says `landed: wrap it`: its PR merged while the seat held it; `wrap` it.
    - Stuck in a loop or waiting on a prompt nobody will answer: tell Scott.
 3. Drain the queue (`queue` step 1) from the round's queue and seats.

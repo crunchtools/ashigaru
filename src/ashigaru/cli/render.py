@@ -300,7 +300,8 @@ def sweep(state: dict[str, Any]) -> str:
 
 
 def status(board: dict[str, Any]) -> str:
-    """The busy seats, one line for the free and missing ones and the tally, then NEEDS YOU."""
+    """The busy seats, one line for the free and missing ones and the tally, then NEEDS YOU and PRIME
+    IS HANDLING."""
     seats = [f"{len(board['free'])} free" + (f": {seat_names(board['free'])}" if board["free"] else "")]
     if board["missing"]:
         seats.append(f"{len(board['missing'])} missing: {seat_names(board['missing'])}")
@@ -308,6 +309,8 @@ def status(board: dict[str, Any]) -> str:
     parts = [table(board["busy"], BOARD) if board["busy"] else "no seat is busy", "   ".join(seats)]
     if board["needs_you"]:
         parts.append(f"NEEDS YOU\n{_rows(board['needs_you'], NEEDS)}")
+    if board.get("prime"):
+        parts.append(f"PRIME IS HANDLING\n{_rows(board['prime'], NEEDS)}")
     if (found := board.get("changes")) and found["items"]:
         when = seen(found["seen_at"]) if found.get("seen_at") else "a first look: the last day"
         parts.append(f"CHANGED SINCE YOU LOOKED ({when})\n{_rows(found['items'], CHANGES)}")
@@ -358,9 +361,11 @@ def seat_board(board: dict[str, Any]) -> str:
     needs = [n for n in board["needs_you"] if n["why"] not in ("held", "outsider")]
     held = len(board["needs_you"]) - len(needs)
     waiting = f"{held} PRs and issues wait for a lane label or a close: ashigaru queue" if held else ""
+    prime = len(board.get("prime") or [])
+    handling = f"Prime is handling {prime}: ashigaru status lists them" if prime else ""
     sections = [
         ("On the seats", table(rows, columns) if rows else "no seat is busy", ""),
-        ("Needs you", table(needs, columns) if needs else "", waiting),
+        ("Needs you", table(needs, columns) if needs else "", "\n".join(x for x in (waiting, handling) if x)),
         ("Changed since you looked", table(changed[:CHANGED_SHOWN], columns) if changed else "", more),
     ]
     free = "   ".join([*seats, tally(board["summary"])])

@@ -20,6 +20,7 @@ from .model import (
     LEASE_ACTIVE,
     SEAT_ROW_FIELDS,
     Billing,
+    BlockedOn,
     Health,
     Lane,
     Mode,
@@ -126,6 +127,14 @@ HANDED = """
 """
 """How the item last came to be assigned: `autoassign` when the Desk gave it, which `next` delivers."""
 CATCH_UP_DEFAULT = timedelta(days=1)
+NUDGE = "nudge"
+"""The source of the event that records a stall's nudge, and the `extra` key that holds its heard_at."""
+SCOTT, PRIME = "scott", "prime"
+PRIME_ROWS = frozenset({"unlinked", "closed-upstream", "reopened-shipped", "over-envelope", "silent"})
+"""NEEDS YOU rows Prime acts on whatever their item: link a PR, finish children, file a new issue, rule on
+an overrun, look at a quiet seat."""
+ESCALATE_AFTER = timedelta(hours=24)
+"""How long a row may sit in PRIME IS HANDLING before it comes back to NEEDS YOU: Prime hasn't acted."""
 
 NEEDS_YOU = f"""
     SELECT * FROM items
@@ -491,18 +500,94 @@ def _waiting_seat(conn: sqlite3.Connection, seat: str, own: Own | None = None) -
     return found
 
 
-def _handed(conn: sqlite3.Connection, name: str, own: Own | None) -> dict[str, Any] | None:
-    """The auto item the Desk assigned the idle seat (`auto_assign`) that its turn has not started:
-    `next` delivers it as it would a claim, whatever the switch says. Stale-session as `fence`."""
+def _idle_on(
+    conn: sqlite3.Connection, name: str, own: Own | None
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """The unheld, idle seat and the auto item it holds, not being wrapped, or None. Stale-session as
+    `fence`."""
     seat = store.get_seat(conn, name)
     fence(seat, name, own)
     if not seat or seat["owner"] or not seat["item"] or seat["turn"] != Turn.IDLE:
         return None
     item = store.get_item(conn, seat["item"])
-    if item is None or item["state"] != State.ASSIGNED or item["mode"] != Mode.AUTO or item["wrap"]:
+    if item is None or item["mode"] != Mode.AUTO or item["wrap"] or item["seat"] != name:
         return None
+    return seat, item
+
+
+def _handed(conn: sqlite3.Connection, name: str, own: Own | None) -> dict[str, Any] | None:
+    """The auto item the Desk assigned the idle seat (`auto_assign`) that its turn has not started:
+    `next` delivers it as it would a claim, whatever the switch says. Stale-session as `fence`."""
+    found = _idle_on(conn, name, own)
+    if found is None or found[1]["state"] != State.ASSIGNED:
+        return None
+    item = found[1]
     how = conn.execute(HANDED, {"item": item["id"]}).fetchone()
     return item if how is not None and how[0] == AUTOASSIGN else None
+
+
+def _stalled(
+    conn: sqlite3.Connection, name: str, own: Own | None, at: datetime | None
+) -> tuple[dict[str, Any], str] | None:
+    """The seat's auto item and the heard_at its stall began from, when its light is `stalled` and no
+    nudge has gone out for that stall: the seat is unheld and idle, the item under way and unwrapped."""
+    found = _idle_on(conn, name, own)
+    if found is None:
+        return None
+    seat, item = found
+    lit = health.light(conn, item, seat, at)
+    if lit is None or lit["health"] != Health.STALLED or item["extra"].get(NUDGE) == lit["heard_at"]:
+        return None
+    return item, lit["heard_at"]
+
+
+def nudge(
+    conn: sqlite3.Connection, name: str, own: Own | None = None, at: datetime | None = None
+) -> dict[str, Any] | None:
+    """The seat's stalled auto item, once per stall: the first `next` that finds its light `stalled`
+    (health.py) records the stall's heard_at under `extra.nudge` and returns the item, which `next`
+    hands the seat with `nudge_brief` in place of a brief. A stall a nudge has gone out for is not
+    nudged again; the seat heard from since starts a new one, and one that stays quiet turns `stuck`.
+    Reads first, so a seat that is not stalled costs no write lock."""
+    if _stalled(conn, name, own, at) is None:
+        return None
+    with store.transaction(conn):
+        found = _stalled(conn, name, own, at)
+        if found is None:
+            return None
+        item, heard_at = found
+        store.update_item(conn, item["id"], {"extra": {**item["extra"], NUDGE: heard_at}}, "desk", NUDGE)
+        return {**(store.get_item(conn, item["id"]) or item), "nudge": heard_at}
+
+
+def unnudge(conn: sqlite3.Connection, item_id: str, heard_at: str) -> None:
+    """Undo a nudge whose hook went away before the answer, as `unclaim` undoes a claim: the stall is
+    nudged again on the seat's next ask, if the item still records that nudge."""
+    with store.transaction(conn):
+        item = store.get_item(conn, item_id)
+        if item is None or item["extra"].get(NUDGE) != heard_at:
+            return
+        extra = {key: value for key, value in item["extra"].items() if key != NUDGE}
+        store.update_item(conn, item_id, {"extra": extra}, "desk", NUDGE)
+
+
+def hand_back(conn: sqlite3.Connection, item: dict[str, Any], seat: str) -> None:
+    """What `next` found for a hook that has gone: a nudge is undone (`unnudge`), a claim handed back
+    (`unclaim`)."""
+    if item.get("nudge"):
+        unnudge(conn, item["id"], item["nudge"])
+    else:
+        unclaim(conn, item["id"], seat)
+
+
+def nudge_brief(item: dict[str, Any], at: datetime | None = None) -> str:
+    """What a stalled seat is told: how long it has been quiet, and that a wait loop is the usual cause."""
+    since = datetime.strptime(item["nudge"], health.STAMP).replace(tzinfo=UTC)
+    minutes = int(((at or datetime.now(UTC)) - since).total_seconds() // 60)
+    return (
+        f"[{item['id']}] stalled {minutes}m: if you are waiting in a loop, kill it and check the job's "
+        "output; report WORKING/DONE/BLOCKED"
+    )
 
 
 def auto_assign(conn: sqlite3.Connection, at: datetime | None = None) -> list[tuple[str, str]]:
@@ -539,6 +624,8 @@ def next_item(conn: sqlite3.Connection, seat: str, own: Own | None = None) -> di
     (`_handed`) comes first, already the seat's."""
     if (handed := _handed(conn, seat, own)) is not None:
         return handed
+    if (stalled := nudge(conn, seat, own)) is not None:
+        return stalled
     if _waiting_seat(conn, seat, own) is None:
         return None
     with store.transaction(conn):
@@ -1138,11 +1225,21 @@ def _held(item: dict[str, Any]) -> tuple[str, str]:
     return "held", f"{subject}{by}: approve with a lane label or close"
 
 
+def writers_pr(item: dict[str, Any]) -> bool:
+    """Intake's item for a PR its author could write to, which therefore names no item (else intake
+    would have linked it): a seat or Prime opened it, and Prime links or lands it. Trusted on its own
+    author's say, not approved, and tied to a head, which only a PR has."""
+    extra = item["extra"]
+    return extra.get("trusted") is True and "approved_by" not in extra and bool(extra.get("approved_head"))
+
+
 def _needs(item: dict[str, Any]) -> dict[str, Any]:
     blocked = ("blocked", item["blocked_reason"]) if item["state"] == State.BLOCKED else None
     why, text = blocked or _shipped(item) or _triaged(item) or _upstream(item) or _held(item)
     return {
         "why": why,
+        "blocked_on": item.get("blocked_on") if blocked else None,
+        "writers_pr": writers_pr(item),
         "work": item["id"],
         "seat": item.get("seat"),
         "mode": item["mode"],
@@ -1233,6 +1330,39 @@ def _silent_seat(seat: dict[str, Any], busy: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def who_acts(need: dict[str, Any]) -> str:
+    """SCOTT or PRIME, whoever moves the row next. Prime's: PRIME_ROWS, a block on auto work that does
+    not wait on Scott (on Prime, a seat, or nobody named), and the approval of a writer's own PR
+    (`writers_pr`). Scott's: the rest, his manual work blocked or not, holds, outsiders, triage's holds
+    and the sizes he approves, and a seat stuck past a nudge."""
+    why = need["why"]
+    if why == "blocked":
+        manual = need.get("mode") == Mode.MANUAL
+        return SCOTT if manual or need.get("blocked_on") == BlockedOn.SCOTT else PRIME
+    if why in PRIME_ROWS or (why == "triage-approval" and need.get("writers_pr")):
+        return PRIME
+    return SCOTT
+
+
+def route(
+    needs: list[dict[str, Any]], at: datetime | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """NEEDS YOU and PRIME IS HANDLING, in the order the rows came: a row of Prime's whose `since` is
+    ESCALATE_AFTER old comes back to NEEDS YOU, `escalated`, its text saying Prime hasn't acted."""
+    stale = stamp((at or datetime.now(UTC)) - ESCALATE_AFTER)
+    scott, prime = [], []
+    for need in needs:
+        row = {key: value for key, value in need.items() if key != "writers_pr"}
+        if who_acts(need) == SCOTT:
+            scott.append({**row, "escalated": False})
+        elif need.get("since") and need["since"] <= stale:
+            text = f"Prime hasn't acted since {need['since']}: {need.get('text') or need['why']}"
+            scott.append({**row, "escalated": True, "text": text})
+        else:
+            prime.append({**row, "escalated": False})
+    return scott, prime
+
+
 def _settle(conn: sqlite3.Connection) -> None:
     """Settle items whose subject moved, close finished outcomes, and send what that closed back to
     its source."""
@@ -1246,7 +1376,8 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
     Now line (health.py), the free and missing seats by name, the tally, and NEEDS YOU: each manual seat
     idle on what it last said, then auto work stuck on its seat, then each other busy seat gone silent,
     then every blocked item, then subjects held for his approval, outsiders' subjects, and writers' PRs
-    that name no item (`unlinked`). A version a CHANGELOG heads with no tag
+    that name no item (`unlinked`), each routed by who acts on it (`route`): Scott's stay NEEDS YOU,
+    Prime's are PRIME IS HANDLING (`prime`) until ESCALATE_AFTER. A version a CHANGELOG heads with no tag
     is Prime's item, not his (releases.py). `settle` runs the subjects' hygiene first; the web board,
     which polls, leaves that to the sweep and the webhooks."""
     if settle:
@@ -1303,12 +1434,14 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
         }
         for found in intake.unlinked(conn, QUEUE_LIMIT)
     ]
+    scott, prime = route(needs)
     return {
         "busy": busy,
         "free": [row["name"] for row in idle if not row["missing"]],
         "missing": [row["name"] for row in idle if row["missing"]],
         "summary": summary(conn, roster),
-        "needs_you": needs,
+        "needs_you": scott,
+        "prime": prime,
         "sweep": sweep.last(conn),
     }
 

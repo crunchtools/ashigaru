@@ -176,7 +176,7 @@ def test_a_write_clears_silent_since_unless_it_sets_it(conn: sqlite3.Connection,
     assert row(conn, "quiet")["silent_since"] == ago(minutes=1)
 
 
-def test_a_silent_busy_seat_needs_scott_once(
+def test_a_silent_busy_seat_is_primes_once(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
 ) -> None:
     with store.transaction(conn):
@@ -186,7 +186,8 @@ def test_a_silent_busy_seat_needs_scott_once(
     seat(conn, SEAT, ago(minutes=80), status="busy", item=work)
     reconciling(db)
     board = client.get("/v1/status", headers=keys[JOSUI]).json()
-    silent = [need for need in board["needs_you"] if need["why"] == "silent"]
+    assert not [need for need in board["needs_you"] if need["why"] == "silent"]
+    silent = [need for need in board["prime"] if need["why"] == "silent"]
     assert [(need["seat"], need["work"], need["mode"]) for need in silent] == [(SEAT, work, "auto")]
     assert (
         silent[0]["text"].endswith(f"check the seat or wrap {work}") and "silent since" in silent[0]["text"]
