@@ -89,14 +89,14 @@ def pending_checks(conn: sqlite3.Connection, item_id: str) -> None:
 # The light
 
 
-def test_a_seat_mid_turn_is_moving_however_long_it_has_been_quiet(
+def test_a_seat_mid_turn_without_a_word_in_fifteen_minutes_is_stalled(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:
     seat(conn)
     work = hold(client)
-    age(conn, work, hours=5)
+    age(conn, work, minutes=20)
     conn.execute("UPDATE seats SET turn = 'active' WHERE name = ?", (MINE,))
-    assert (view(conn, work) or {})["health"] == "moving"
+    assert (view(conn, work) or {})["health"] == "stalled"
 
 
 def test_a_recent_report_keeps_the_light_moving(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -109,12 +109,12 @@ def test_a_recent_report_keeps_the_light_moving(client: TestClient, conn: sqlite
     assert shown["health"] == "moving" and shown["heard_at"] == ago(minutes=5)
 
 
-def test_a_seat_heard_from_inside_half_an_hour_is_moving(
+def test_a_seat_heard_from_inside_fifteen_minutes_is_moving(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:
     seat(conn)
     work = hold(client)
-    age(conn, work, minutes=29)
+    age(conn, work, minutes=14)
     assert (view(conn, work) or {})["health"] == "moving"
 
 

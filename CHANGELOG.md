@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A seat ending a turn on Josui's auto work wakes Prime through its `next`, whether or not it reported, so finished work never sits waiting for a sweep (Scott, 2026-12-01).
+- Briefs ask for a WORKING report every 10 minutes, which Scott reads on the item page.
+
+### Changed
+
+- Work goes amber (`stalled`) after 15 minutes without a word on the item, not 30, and an active turn alone no longer counts as progress (Scott, 2026-12-01).
+
 - Prime is woken, not polled for (Scott, 2026-12-01): `next` for Josui Prime answers `{item: null, brief}` once a seat or Scott writes to an item through the API since the `wake` mark (a report, a note, Ask Prime, a UI button), naming items, writers and fields, never their text, and otherwise once an hour while auto work is open, so a Prime interrupted by mistake is started again. The brief ends with the Prime round.
 - `create` is back for Josui and Scott, so a finding reaches the Desk without filing an issue: the item lands in `triage` with no seat or subject; a `subject_key`, `seat` or `assign` in the same call is 422.
 

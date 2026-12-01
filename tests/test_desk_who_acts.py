@@ -283,7 +283,7 @@ def test_the_nudge_does_not_count_as_hearing_from_the_seat(
 @pytest.mark.parametrize(
     ("what", "minutes", "seat"),
     [
-        ("a seat heard from inside half an hour", 20, "UPDATE seats SET turn = 'idle' WHERE name = ?"),
+        ("a seat heard from inside fifteen minutes", 10, "UPDATE seats SET turn = 'idle' WHERE name = ?"),
         ("a seat mid-turn", 45, "UPDATE seats SET turn = 'active' WHERE name = ?"),
         ("a seat Scott holds", 45, "UPDATE seats SET owner = 'Scott' WHERE name = ?"),
         ("a stuck seat", 200, "UPDATE seats SET turn = 'idle' WHERE name = ?"),
@@ -363,3 +363,14 @@ def test_prime_next_hands_the_wake_as_the_brief_and_claims_nothing(
     store.update_item(conn, work, {"note": "Ask Prime"}, MINE)
     woke = client.post("/v1/seats/Josui%20Prime/next?wait=0", headers=prime)
     assert woke.status_code == OK and woke.json()["item"] is None and work in woke.json()["brief"]
+
+
+def test_a_seat_ending_a_turn_on_josuis_work_wakes_prime_even_without_a_report(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = hold(client, conn)
+    assert dispatch.prime_wake(conn) is None
+    conn.execute(
+        "UPDATE seats SET turn = 'idle', turn_ended_at = '2999-01-01T00:00:00Z' WHERE name = ?", (MINE,)
+    )
+    assert f"- {work} by {MINE}: turn ended" in (dispatch.prime_wake(conn) or "")
