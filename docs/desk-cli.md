@@ -118,7 +118,9 @@ background for up to a day, as below.
 runs on SessionStart (startup, `/clear` and resume), registered `async` with `asyncRewake`, so it never holds the prompt. It
 long-polls `POST /v1/seats/{name}/next` for up to a day; when the Desk
 hands this free seat an item, it prints the brief on stderr and exits 2, which
-wakes the idle session with it. A seat whose auto item has gone `stalled` (30 minutes quiet) is answered once per stall with a nudge brief (`[aN] stalled Nm: ...`) the same way; the hook still running is what reaches it. The Desk claims only while the seat's turn is
+wakes the idle session with it. Every wake opens with the line `Claude-Supervisor-Wake: 1`: under
+`claude-supervisor run`, whose wake loop delivers only what follows that line, an exit 2 without
+it (a usage error, a crash) is logged rather than sent to the session. A seat whose auto item has gone `stalled` (30 minutes quiet) is answered once per stall with a nudge brief (`[aN] stalled Nm: ...`) the same way; the hook still running is what reaches it. The Desk claims only while the seat's turn is
 idle, so a seat reading a brief that came another way is never handed a second.
 A transient 409 (`busy`, `held`) is asked again with backoff. On `stale-session` it
 wakes the seat with "this session is stale... /clear to rejoin", unless a newer

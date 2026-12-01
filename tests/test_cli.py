@@ -1197,7 +1197,11 @@ def test_a_stop_the_desk_ended_tells_the_model_and_wakes_it(
     seat.on("PATCH", "/v1/seats/Max%201", took_over(None))
     assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1"}) == hooks.WAKE
     out = capsys.readouterr()
-    assert out.out == "" and "this session is stale" in out.err and "/clear" in out.err
+    assert (
+        out.out == ""
+        and out.err.startswith(f"{hooks.WAKE_MARK}\nAshigaru Desk: this session is stale")
+        and "/clear" in out.err
+    )
 
 
 @pytest.mark.parametrize(
@@ -1246,6 +1250,7 @@ def test_hooks_exit_0_on_every_failure(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.count("ashigaru hook stop") == len(["no config", "no answer", "not json"])
+    assert hooks.WAKE_MARK not in captured.err  # a failure never reads as a wake (a2125)
 
 
 def test_the_hook_subcommand_reads_stdin(seat: FakeDesk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1272,7 +1277,7 @@ def test_next_wakes_the_seat_with_the_brief_on_stderr(
     waking.on("POST", NEXT, lambda seen: next(answers))
     assert hook("next", {"hook_event_name": "SessionStart", "source": "clear"}) == hooks.WAKE
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.strip() == "Desk assignment a7"
+    assert captured.out == "" and captured.err.strip() == f"{hooks.WAKE_MARK}\nDesk assignment a7"
     asks = waking.calls("POST", NEXT)
     assert len(asks) == len(["204", "204", "200"]) and asks[0].query == {"wait": [str(hooks.NEXT_WAIT)]}
 
@@ -1297,7 +1302,7 @@ def test_next_keeps_checking_in_while_the_seat_cannot_take_work(
     waking.on("POST", NEXT, lambda seen: next(answers))
     assert hook("next", {}) == hooks.WAKE
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.strip() == "Desk assignment a7"
+    assert captured.out == "" and captured.err.strip() == f"{hooks.WAKE_MARK}\nDesk assignment a7"
     assert len(waking.calls("POST", NEXT)) == len(["refused", "refused", "brief"])
     assert pauses.count(hooks.NEXT_CHECK_IN) == len(["refused", "refused"])
 
@@ -1329,7 +1334,7 @@ def test_next_asks_again_of_a_seat_that_is_busy_for_now(
     answers = iter([busy, busy, (200, {"brief": "Desk assignment a7"})])
     waking.on("POST", NEXT, lambda seen: next(answers))
     assert hook("next", {}) == hooks.WAKE
-    assert capsys.readouterr().err.strip() == "Desk assignment a7"
+    assert capsys.readouterr().err.strip() == f"{hooks.WAKE_MARK}\nDesk assignment a7"
     assert len(waking.calls("POST", NEXT)) == len(["busy", "busy", "brief"])
 
 
@@ -1352,7 +1357,9 @@ def test_next_tells_the_model_its_session_was_ended(
     waking.on("POST", NEXT, stale())
     assert hook("next", {}) == hooks.WAKE
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.startswith("Ashigaru Desk: this session is stale: the Desk")
+    assert captured.out == "" and captured.err.startswith(
+        f"{hooks.WAKE_MARK}\nAshigaru Desk: this session is stale: the Desk"
+    )
     assert "Ask for /clear to rejoin." in captured.err and len(waking.calls("POST", NEXT)) == 1
 
 
@@ -1372,7 +1379,7 @@ def test_next_tells_the_model_when_the_desk_names_no_newer_session(
     """None: the Desk ended the session. s1: the seat's current session is this one, so nothing took over."""
     waking.on("POST", NEXT, took_over(current))
     assert hook("next", {"session_id": "s1"}) == hooks.WAKE
-    assert capsys.readouterr().err.startswith("Ashigaru Desk: this session is stale:")
+    assert capsys.readouterr().err.startswith(f"{hooks.WAKE_MARK}\nAshigaru Desk: this session is stale:")
 
 
 @pytest.fixture
@@ -1400,7 +1407,7 @@ def test_next_registers_a_new_session_whose_session_start_ran_out_of_time(
     waking.on("POST", NEXT, lambda seen: next(answers))
     waking.on("POST", SESSION, (200, {"epoch": 25, "seat": SEAT}))
     assert hook("next", {"session_id": "s1", "source": "clear"}) == hooks.WAKE
-    assert capsys.readouterr().err.strip() == "Desk assignment a7"
+    assert capsys.readouterr().err.strip() == f"{hooks.WAKE_MARK}\nDesk assignment a7"
     (_, call) = waking.calls("POST", SESSION)
     assert call.body == {"session_id": "s1", "source": "clear", "rejoin": True}
     assert call.headers["X-Ashigaru-Session"] == "s1"
@@ -1468,7 +1475,9 @@ def test_a_refused_rejoin_is_an_error_and_is_tried_again_at_the_check_in_cadence
     waking.on("POST", SESSION, lambda seen: next(joins))
     assert hook("next", {"session_id": "s1", "source": "clear"}) == hooks.WAKE
     err = capsys.readouterr().err
-    assert "ashigaru hook next: error: rejoin refused" in err and err.strip().endswith("Desk assignment a7")
+    assert "ashigaru hook next: error: rejoin refused" in err and err.strip().endswith(
+        f"\n{hooks.WAKE_MARK}\nDesk assignment a7"
+    )
     assert len(waking.calls("POST", SESSION)) == len(["lost", "refused", "200"])
     assert pauses.count(hooks.NEXT_CHECK_IN) == 1
 
@@ -1502,7 +1511,7 @@ def test_a_tmpfs_that_refuses_never_stops_next(
     assert hook("next", {"session_id": "s1", "source": "clear"}) == hooks.WAKE
     err = capsys.readouterr().err
     assert "the latest session is not recorded" in err and "s1 is not marked registered" in err
-    assert err.strip().endswith("Desk assignment a7")
+    assert err.strip().endswith(f"\n{hooks.WAKE_MARK}\nDesk assignment a7")
 
 
 def test_a_mark_is_written_and_trusted_only_in_a_private_directory(seat: FakeDesk, run_dir: Path) -> None:

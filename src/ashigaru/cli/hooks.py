@@ -118,6 +118,9 @@ SESSION_SOURCES = frozenset({"startup", "resume", "clear"})
 NEW_SOURCES = frozenset({"startup", "clear"})
 # Claude Code's asyncRewake: an async hook exiting 2 wakes the idle session with its stderr.
 WAKE = 2
+# The first line of every wake: claude-supervisor's wake loop delivers only stderr that opens with it,
+# so a usage error or a crash that also exits 2 never reaches the session as a prompt (a2125).
+WAKE_MARK = "Claude-Supervisor-Wake: 1"
 TASK_LENGTH = 120
 # The most of the seat's final message kept as waiting_on; the end, where the question is.
 WAITING_LENGTH = 500
@@ -709,7 +712,8 @@ def run(
     env: Mapping[str, str] | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> int:
-    """Run one hook; 0, or WAKE once `next` has printed a brief, or `stop` a stale notice, on stderr."""
+    """Run one hook; 0, or WAKE once `next` has printed a brief, or `stop` a stale notice, on stderr
+    under WAKE_MARK."""
     bound = NEXT_SECONDS + NEXT_GRACE if name == "next" else HOOK_SECONDS
     previous = signal.signal(signal.SIGALRM, _alarm)
     signal.setitimer(signal.ITIMER_REAL, bound)
@@ -717,7 +721,7 @@ def run(
         brief = _report(name, stdin, env, transport)
         if brief is not None:
             signal.setitimer(signal.ITIMER_REAL, 0)
-            print(brief, file=sys.stderr)
+            print(f"{WAKE_MARK}\n{brief}", file=sys.stderr)
             return WAKE
     except _Deadline:
         if name != "statusline":

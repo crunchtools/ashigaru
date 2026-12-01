@@ -63,6 +63,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Every wake from `ashigaru hook next` and `hook stop` opens with the line `Claude-Supervisor-Wake: 1`, so claude-supervisor's wake loop can deliver only text the Desk sent and log any other exit 2, such as a usage error, instead of typing it into the session (a2125).
 - The web board reads again as soon as its tab is visible, since a phone freezes background tabs and the page came back with data from half an hour earlier. The live dot turns amber once the data is more than a minute old.
 - The el10 RPM build stage pins CentOS Stream 10's current index digest. Quay no longer serves the old one, so every PR's `check` failed creating the build container.
 - The web board's pipeline wraps its stations to a second row instead of clipping the last one on a narrow screen.
