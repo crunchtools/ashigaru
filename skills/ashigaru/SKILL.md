@@ -558,8 +558,13 @@ gave it (M in a floor repo, so it waits for Scott like any M).
 The stop rule runs on the same timer. Josui's work a seat holds past its
 size's envelope (median hours, floored at half an hour, and cost once enough
 actuals have one) shows under NEEDS YOU as `over-envelope`, and its note tells
-the seat to report BLOCKED or return it. Past twice its envelope the Desk ends
-the seat's session and puts the item back in triage, held for Scott.
+the seat to report BLOCKED or return it. Past twice its envelope the Desk puts
+the item back in triage, held for Scott, and ends the seat's session; a seat
+mid-turn finishes that turn first, so it can push its branch and report where
+the work is. An XL has no envelope of its own (its points at the catalogue's
+rate per point stand in): past twice that it stays with its seat and shows
+under NEEDS YOU as `checkpoint` until Scott approves a new envelope by raising
+its size (`update aN --size N`), or requeues it.
 
 ## `catalogue`
 

@@ -889,6 +889,8 @@ def _report_seat(
         _cleared(conn, held, name, actor, "clear")
     elif fields.get("turn") == Turn.ACTIVE:
         _prompted(conn, held, seat, fields.get("task"), actor)
+    elif fields.get("turn") == Turn.IDLE and held and held["extra"].get("stop", {}).get("grace"):
+        halt(conn, held["id"], "desk")
     return store.get_seat(conn, name) or seat
 
 
@@ -932,6 +934,28 @@ def end_session(conn: sqlite3.Connection, name: str, actor: str, why: str) -> li
         fields["state"] = State.QUEUED
     store.update_item(conn, item["id"], fields, actor, source="session")
     return [item["id"]]
+
+
+def halt(conn: sqlite3.Connection, item_id: str, actor: str) -> bool:
+    """The stop rule's last step for an item past twice its envelope (triage.stop_rule): it goes back
+    to triage, held for Scott, and its seat's session ends, the caller holding the transaction. A seat
+    that was mid-turn got to finish it first (its `grace`), so this runs when that turn ends. Nothing
+    for an item no longer held and under way: it went to review or was blocked in its grace turn.
+    Returns whether it halted the item."""
+    item = store.get_item(conn, item_id)
+    stop = (item or {}).get("extra", {}).get("stop") or {}
+    if item is None or not stop.get("reason") or not item["seat"]:
+        return False
+    if item["state"] not in (State.ASSIGNED, State.WORKING):
+        return False
+    why = stop["reason"]
+    end_session(conn, item["seat"], actor, why)
+    extra, kept = item["extra"], {key: value for key, value in stop.items() if key != "grace"}
+    back = {**extra, "stop": kept, "triage": {**extra.get("triage", {}), "awaiting": "held", "reason": why}}
+    store.update_item(
+        conn, item_id, {"state": State.TRIAGE, "seat": None, "note": why, "extra": back}, actor, source="stop"
+    )
+    return True
 
 
 def start_session(
@@ -1264,7 +1288,8 @@ def summary(conn: sqlite3.Connection, roster: list[dict[str, Any]]) -> dict[str,
 
 def _triaged(item: dict[str, Any]) -> tuple[str, str] | None:
     """Triage's NEEDS YOU: an item it keeps for Scott, held or waiting for his approval, or work a
-    seat holds past its envelope (triage.stop_rule)."""
+    seat holds past its envelope (triage.stop_rule): Prime's, unless it is an XL past twice its
+    envelope (`checkpoint`), which waits on Scott's new envelope."""
     asked, stop = item["extra"].get("triage", {}), item["extra"].get("stop")
     if item["state"] == State.TRIAGE and asked.get("awaiting"):
         size = f"{asked.get('size')} points"
@@ -1273,6 +1298,18 @@ def _triaged(item: dict[str, Any]) -> tuple[str, str] | None:
         return "triage-approval", f"triage sized it {size}: approve it, or resize it"
     if item["state"] in (State.ASSIGNED, State.WORKING) and stop:
         hours, bound = stop.get("hours"), stop.get("envelope_hours")
+        if stop.get("checkpoint"):
+            return (
+                "checkpoint",
+                f"XL past twice its envelope, {hours} h against {bound} h: approve a new envelope by"
+                " raising its size, or requeue it",
+            )
+        if stop.get("grace"):
+            return (
+                "over-envelope",
+                f"{hours} h against a {bound} h envelope: back to triage, held for Scott, when its seat's"
+                " turn ends",
+            )
         return (
             "over-envelope",
             f"{hours} h against a {bound} h envelope: report BLOCKED, or return it to triage",

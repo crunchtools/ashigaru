@@ -147,10 +147,11 @@ NEEDS_TITLE = {
     "triage-approval": "Approve a size",
     "triage-held": "Held at triage",
     "over-envelope": "Past its estimate",
+    "checkpoint": "An XL is past twice its estimate",
     "stuck": "A seat is stuck",
     "question": "A question for you",
 }
-BAD = frozenset({"blocked", "stale", "silent", "over-envelope", "stuck"})
+BAD = frozenset({"blocked", "stale", "silent", "over-envelope", "checkpoint", "stuck"})
 AI = frozenset({"waiting", "question"})
 SPOKEN = ("question", "blocked_reason", "result", "next", "note")
 """An event's free-text fields: the history quotes them, unless the item is private."""
@@ -189,6 +190,7 @@ ROW_ACTS = {
     "triage-approval": ("approve", "return"),
     "blocked": ("requeue", "ask", "wontdo"),
     "over-envelope": ("requeue", "ask", "wontdo"),
+    "checkpoint": ("requeue", "ask", "wontdo"),
     "stuck": ("requeue", "ask", "wontdo"),
     "question": ("answer",),
 }

@@ -953,8 +953,9 @@ class NeedsYou(BaseModel):
     its children), or an item shipped in a merged release whose subject reopened at the source
     (`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M
     or L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's
-    envelope (`over-envelope`: past 200% it is back in triage), or auto work whose seat has been stalled
-    for STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it).
+    envelope (`over-envelope`: past 200% it is back in triage once its seat's turn ends), or an XL a seat
+    holds past twice its envelope (`checkpoint`: approve a new envelope by raising its size), or auto
+    work whose seat has been stalled for STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it).
 
     The same rows make PRIME IS HANDLING, routed by who acts on them (dispatch.WHO_ACTS): Prime's are
     `unlinked`, `closed-upstream`, `reopened-shipped`, `over-envelope`, `silent`, a block that waits on
@@ -974,6 +975,7 @@ class NeedsYou(BaseModel):
         "triage-approval",
         "triage-held",
         "over-envelope",
+        "checkpoint",
         "stuck",
         "question",
     ]

@@ -64,6 +64,7 @@ def need(why: str, **fields: Any) -> dict[str, Any]:
 SCOTTS = [
     need("triage-approval"),
     need("triage-held"),
+    need("checkpoint"),
     need("held"),
     need("outsider"),
     need("waiting", mode="manual"),

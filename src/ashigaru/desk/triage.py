@@ -18,7 +18,12 @@ verdict (`ruling`), Prime's through `ashigaru triage`, or the Desk's own for the
 What sizes mean is the catalogue (catalogue.py). The stop rule (`stop_rule`) reads its envelopes on
 every reconcile:
 an auto item a seat holds past 100% of its size's envelope is flagged for Scott (`over-envelope`); past
-200% its seat's session ends and the item goes back to triage, held for Scott, so it cannot burn again.
+200% it goes back to triage, held for Scott, so it cannot burn again, and its seat's session ends. A
+seat mid-turn finishes that turn first (`grace`), so it can push its branch and report where the work
+is: the item goes back when the turn ends (dispatch.halt, from the Stop hook, or the next pass once
+reconcile ends a turn no hook did). An XL has no envelope of its own: its points at the catalogue's
+rate are its envelope, and past 200% it stays with its seat, held for Scott (`checkpoint`) until he
+approves a new envelope by raising its size.
 """
 
 import json
@@ -37,6 +42,7 @@ from .model import (
     State,
     Touch,
     TriageRequest,
+    Turn,
     size_label,
 )
 
@@ -191,55 +197,93 @@ def auto_pass(conn: sqlite3.Connection) -> list[str]:
 # The stop rule
 
 HELD = """
-    SELECT i.*, (SELECT max(e.at) FROM events e
+    SELECT i.*, s.turn, (SELECT max(e.at) FROM events e
                  WHERE e.item_id = i.id AND json_extract(e.patch, '$.state') = 'assigned') AS started
-    FROM items i
+    FROM items i LEFT JOIN seats s ON s.name = i.seat
     WHERE i.state IN ('assigned', 'working') AND i.mode = 'auto' AND i.seat IS NOT NULL
       AND i.size IS NOT NULL AND i.kind = 'story'
 """
-"""Josui's sized work a seat holds, and when its seat took it."""
+"""Josui's sized work a seat holds, when its seat took it, and whether that seat is mid-turn."""
 
 
-def _burn(row: dict[str, Any], sizes: dict[str, Envelope], now: datetime) -> tuple[float, dict[str, Any]]:
+def _envelope(
+    size: int, sizes: dict[str, Envelope], rates: tuple[float | None, float | None]
+) -> tuple[float | None, float | None]:
+    """The hours and cost a size may take: its bucket's, or for an XL, which has none, its points at
+    the catalogue's rate per point."""
+    bound = sizes.get(size_label(size))
+    if bound is not None:
+        return bound.hours, bound.usd
+    per_hour, per_usd = rates
+    return (size * per_hour if per_hour else None), (size * per_usd if per_usd else None)
+
+
+def _burn(
+    row: dict[str, Any],
+    sizes: dict[str, Envelope],
+    rates: tuple[float | None, float | None],
+    now: datetime,
+) -> tuple[float, dict[str, Any]]:
     """How much of its envelope the item has burned, as a fraction, and what that is measured on."""
-    bound = sizes.get(size_label(row["size"]))
-    if bound is None or bound.hours is None or not row["started"]:
+    hours_bound, usd_bound = _envelope(row["size"], sizes, rates)
+    if hours_bound is None or not row["started"]:
         return 0.0, {}
-    limit = max(bound.hours, ENVELOPE_FLOOR)
+    limit = max(hours_bound, ENVELOPE_FLOOR)
     hours = (now - catalogue.parse(row["started"])).total_seconds() / 3600
     burned = hours / limit
-    if bound.usd and row["cost_usd"]:
-        burned = max(burned, row["cost_usd"] / bound.usd)
-    return burned, {"hours": round(hours, 2), "envelope_hours": limit, "usd": row["cost_usd"]}
+    if usd_bound and row["cost_usd"]:
+        burned = max(burned, row["cost_usd"] / usd_bound)
+    return burned, {"hours": round(hours, 2), "envelope_hours": round(limit, 2), "usd": row["cost_usd"]}
+
+
+def _level(burned: float) -> int | None:
+    percent = burned * 100
+    return STOPPED if percent >= STOPPED else FLAGGED if percent >= FLAGGED else None
 
 
 def stop_rule(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, list[str]]:
-    """Flag each auto item a seat holds past its envelope (`over`), and send each past twice its envelope
-    back to triage held for Scott, ending its seat's session (`stopped`). The caller holds the
-    transaction."""
+    """Flag each auto item a seat holds past its envelope (`over`). Past twice its envelope: an XL is
+    held for Scott with its seat (`held`); any other goes back to triage held for Scott, ending its
+    seat's session (`stopped`), once the turn it is in ends (`grace`). A mark whose item fell back under
+    its envelope (Scott raised its size) is cleared. The caller holds the transaction."""
     now = now or datetime.now(UTC)
-    sizes = catalogue.envelopes(conn)
-    over, stopped = [], []
+    sizes, rates = catalogue.envelopes(conn), catalogue.rate(conn)
+    done: dict[str, list[str]] = {"over": [], "grace": [], "stopped": [], "held": []}
     for found in conn.execute(HELD).fetchall():
         row = dict(found)
-        burned, measured = _burn(row, sizes, now)
-        if burned * 100 < FLAGGED:
+        burned, measured = _burn(row, sizes, rates, now)
+        level, extra = _level(burned), json.loads(row["extra"])
+        marked = extra.get("stop") or {}
+        if level is None:
+            if marked:
+                kept = {key: value for key, value in extra.items() if key != "stop"}
+                store.update_item(conn, row["id"], {"extra": kept}, ACTOR, "stop")
             continue
-        extra = json.loads(row["extra"])
-        halted = burned * 100 >= STOPPED
-        mark = {"level": STOPPED if halted else FLAGGED, "since": row["started"], **measured}
-        if halted:
-            why = f"past 200% of its {size_label(row['size'])} envelope: back to triage, held for Scott"
-            dispatch.end_session(conn, row["seat"], ACTOR, why)
-            held = {"awaiting": "held", "reason": why}
-            back = {**extra, "stop": mark, "triage": {**extra.get("triage", {}), **held}}
-            patch = {"state": State.TRIAGE, "seat": None, "note": why, "extra": back}
-            store.update_item(conn, row["id"], patch, ACTOR, source="stop")
-            stopped.append(row["id"])
-        elif extra.get("stop", {}).get("since") != row["started"]:
+        mid_turn = row["turn"] == Turn.ACTIVE
+        if marked.get("since") == row["started"] and marked.get("level") == level:
+            if marked.get("grace") and not mid_turn and dispatch.halt(conn, row["id"], ACTOR):
+                done["stopped"].append(row["id"])  # its turn ended, and no Stop hook said so
+            continue
+        label = size_label(row["size"])
+        mark: dict[str, Any] = {"level": level, "since": row["started"], **measured}
+        if level == FLAGGED:
             note = "past its envelope: report BLOCKED, or return it to triage"
-            store.update_item(
-                conn, row["id"], {"extra": {**extra, "stop": mark}, "note": note}, ACTOR, "stop"
+            kind = "over"
+        elif label == "XL":
+            mark["checkpoint"] = True
+            note = "past 200% of its XL envelope: held for Scott until he approves a new envelope (its size)"
+            kind = "held"
+        else:
+            mark["reason"] = f"past 200% of its {label} envelope: back to triage, held for Scott"
+            mark["grace"] = mid_turn
+            note = (
+                f"{mark['reason']} when this turn ends: push the branch and report where the work is"
+                if mid_turn
+                else mark["reason"]
             )
-            over.append(row["id"])
-    return {"over": over, "stopped": stopped}
+            kind = "grace" if mid_turn else "stopped"
+        store.update_item(conn, row["id"], {"extra": {**extra, "stop": mark}, "note": note}, ACTOR, "stop")
+        if kind == "stopped":
+            dispatch.halt(conn, row["id"], ACTOR)
+        done[kind].append(row["id"])
+    return done
