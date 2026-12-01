@@ -10,7 +10,6 @@ from http.client import (
     CONFLICT,
     CREATED,
     FORBIDDEN,
-    GONE,
     NOT_FOUND,
     OK,
     PRECONDITION_FAILED,
@@ -215,14 +214,15 @@ def test_mcp_authority_matches_rest(
             assert result["structuredContent"][field] == rest.json()[field]
 
 
-def test_desk_create_is_retired_and_admin_only(
+def test_desk_create_records_a_finding_in_triage_and_is_admin_only(
     client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
 ) -> None:
-    fields = {"task": "t", "subject_key": "RT#7", "filed_by": SEAT}
-    refused = call(client, urls[JOSUI], "desk_create", {"fields": fields})
-    assert mcp_status(refused) == GONE and "intake" in refused["content"][0]["text"]
+    keyed = call(client, urls[JOSUI], "desk_create", {"fields": {"task": "t", "subject_key": "RT#7"}})
+    assert mcp_status(keyed) == UNPROCESSABLE_ENTITY
     assert mcp_status(call(client, urls[SEAT], "desk_create", {"fields": {"task": "t"}})) == FORBIDDEN
     assert conn.execute("SELECT count(*) FROM items").fetchone()[0] == 0
+    call(client, urls[JOSUI], "desk_create", {"fields": {"task": "a finding", "state": "queued"}})
+    assert [tuple(row) for row in conn.execute("SELECT state, subject_key FROM items")] == [("triage", None)]
 
 
 def test_desk_split_and_desk_release_are_the_routes(
@@ -445,13 +445,13 @@ def test_desk_get_by_subject_key_and_ref(
     assert mcp_status(call(client, urls[SEAT], "desk_get", both)) == UNPROCESSABLE_ENTITY
 
 
-def test_desk_assign_with_a_task_is_retired_and_records_nothing(
+def test_desk_assign_with_a_task_is_refused_and_records_nothing(
     client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
 ) -> None:
     up_seat(conn, SEAT, lane="exedore-max")
     arguments = {"record": {"task": "do it", "done_when": "merged", "subject_key": "RT#9"}, "seat": SEAT}
     assert mcp_status(call(client, urls[SEAT], "desk_assign", arguments)) == FORBIDDEN
-    assert mcp_status(call(client, urls[JOSUI], "desk_assign", arguments)) == GONE
+    assert mcp_status(call(client, urls[JOSUI], "desk_assign", arguments)) == UNPROCESSABLE_ENTITY
     versioned = {**arguments, "if_version": 1}
     assert mcp_status(call(client, urls[JOSUI], "desk_assign", versioned)) == UNPROCESSABLE_ENTITY
     assert mcp_status(call(client, urls[JOSUI], "desk_assign", {"seat": SEAT})) == UNPROCESSABLE_ENTITY

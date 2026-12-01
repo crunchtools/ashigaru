@@ -1170,9 +1170,10 @@ class NextWait(BaseModel):
 
 class NextItem(BaseModel):
     """What a free seat claimed: the item, and the brief its hook hands Claude Code. For a stalled seat,
-    once per stall, the item it holds and a nudge as the brief (dispatch.nudge)."""
+    once per stall, the item it holds and a nudge as the brief (dispatch.nudge). For Josui Prime, no
+    item and a wake as the brief (dispatch.prime_wake)."""
 
-    item: Item
+    item: Item | None = None
     brief: str
 
 

@@ -27,7 +27,9 @@ def make(client: TestClient, **fields: Any) -> str:
 def hold(client: TestClient, conn: sqlite3.Connection, **fields: Any) -> str:
     """MINE, up in its lane, holds an item Josui assigned it."""
     up_seat(conn, MINE, lane="exedore-max")
-    return make(client, assign={"seat": MINE}, **fields)
+    work = make(client, assign={"seat": MINE}, **fields)
+    conn.execute("UPDATE items SET assigned_at = '2000-01-01T00:00:00Z' WHERE id = ?", (work,))
+    return work
 
 
 def quiet(conn: sqlite3.Connection, item_id: str, **span: float) -> str:
@@ -333,3 +335,31 @@ def test_two_polls_racing_on_one_stall_send_one_nudge(
     assert [found is not None for found in sent] == [True, False]
     nudges = [event for event in store.events(conn, work) if event["source"] == dispatch.NUDGE]
     assert len(nudges) == 1
+
+
+def test_prime_is_woken_once_by_scotts_note_or_a_seats_report_and_by_the_hour(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work = hold(client, conn)
+    assert dispatch.prime_wake(conn) is None  # the first ask only sets the mark
+    assert dispatch.prime_wake(conn) is None
+    conn.execute("UPDATE marks SET updated_at = '2000-01-01T00:00:00Z' WHERE name = 'wake'")
+    assert "no word in 1h" in (dispatch.prime_wake(conn) or "")
+    assert dispatch.prime_wake(conn) is None
+    store.update_item(conn, work, {"note": "Why is this stuck?"}, "Scott")
+    woke = dispatch.prime_wake(conn) or ""
+    assert f"- {work} by Scott: note" in woke and "Why is this stuck?" not in woke
+    assert "ashigaru changes --ack" in woke and dispatch.prime_wake(conn) is None
+    store.update_item(conn, work, {"note": "Prime's own"}, JOSUI)
+    assert dispatch.prime_wake(conn) is None
+
+
+def test_prime_next_hands_the_wake_as_the_brief_and_claims_nothing(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work = hold(client, conn)
+    prime = keys[JOSUI]
+    assert client.post("/v1/seats/Josui%20Prime/next?wait=0", headers=prime).status_code == NO_CONTENT
+    store.update_item(conn, work, {"note": "Ask Prime"}, MINE)
+    woke = client.post("/v1/seats/Josui%20Prime/next?wait=0", headers=prime)
+    assert woke.status_code == OK and woke.json()["item"] is None and work in woke.json()["brief"]

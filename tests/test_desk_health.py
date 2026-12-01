@@ -491,9 +491,13 @@ def test_next_will_not_redeliver_once_the_seat_started_a_turn(
         dispatch.next_item(conn, MINE)
 
 
-def test_next_does_not_deliver_josuis_assign_as_a_claim(client: TestClient, conn: sqlite3.Connection) -> None:
+def test_next_delivers_josuis_assign_as_the_desks_brief_until_it_is_acknowledged_or_old(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
     seat(conn)
-    hold(client)
+    work = hold(client)
+    assert (dispatch.next_item(conn, MINE) or {}).get("id") == work
+    age(conn, work, minutes=11)
     with pytest.raises(store.Conflict, match="busy"):
         dispatch.next_item(conn, MINE)
 

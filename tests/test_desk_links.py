@@ -1,7 +1,7 @@
 """6.2.0's schema: the subject link table, size and cost, push evidence; and the 6.1 Desk still runs on it."""
 
 import sqlite3
-from http.client import CONFLICT, CREATED, FORBIDDEN, GONE, NOT_FOUND, OK, UNPROCESSABLE_ENTITY
+from http.client import CONFLICT, CREATED, FORBIDDEN, NOT_FOUND, OK, UNPROCESSABLE_ENTITY
 from pathlib import Path
 from typing import Any
 
@@ -102,16 +102,21 @@ def in_triage(conn: sqlite3.Connection, **fields: object) -> str:
         )
 
 
-def test_create_is_retired_and_records_nothing(
+def test_create_records_work_in_triage_with_no_subject_and_never_assigns(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
-    refused = client.post(
-        "/v1/items", headers=keys["Josui Prime"], json={"task": "t", "assign": {"lane": LANE}}
-    )
-    assert (refused.status_code, refused.json()["code"]) == (GONE, "retired")
-    assert "intake" in refused.json()["detail"]
+    josui = keys["Josui Prime"]
+    assigned = client.post("/v1/items", headers=josui, json={"task": "t", "assign": {"lane": LANE}})
+    assert assigned.status_code == UNPROCESSABLE_ENTITY
+    keyed = client.post("/v1/items", headers=josui, json={"task": "t", "subject_key": "crunchtools/x#1"})
+    assert keyed.status_code == UNPROCESSABLE_ENTITY
     assert client.post("/v1/items", headers=keys[SEAT], json={"task": "t"}).status_code == FORBIDDEN
     assert store.list_items(conn) == []
+    made = client.post(
+        "/v1/items", headers=josui, json={"task": "a finding", "state": "queued", "lane": LANE}
+    )
+    assert made.status_code == CREATED, made.text
+    assert (made.json()["state"], made.json()["seat"], made.json()["subject_key"]) == ("triage", None, None)
 
 
 def test_assign_refuses_an_item_in_triage_until_it_is_queued(conn: sqlite3.Connection) -> None:

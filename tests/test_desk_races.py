@@ -286,7 +286,9 @@ def test_r4_a_4x_seat_resuming_across_the_upgrade_joins_with_a_first_epoch(
 def test_r2_next_says_why_it_refuses_so_a_hook_can_wait_out_busy(client: TestClient, keys: Keys) -> None:
     up(client, keys, MINE)
     switch_on(client, keys)
-    assign(client, keys, item(client, keys, lane="exedore-max"), seat=MINE)
+    work = item(client, keys, lane="exedore-max")
+    assign(client, keys, work, seat=MINE)
+    client.post(f"/v1/items/{work}/report", headers=keys[MINE], json={"verb": "WORKING", "text": "on it"})
     busy = client.post(f"/v1/seats/{MINE}/next?wait=0", headers=keys[MINE])
     assert busy.status_code == CONFLICT and busy.json()["code"] == "busy"
     client.patch(f"/v1/seats/{OTHER}", headers=keys[OTHER], json={"turn": "idle"})

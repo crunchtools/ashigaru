@@ -2959,18 +2959,24 @@
         "type": "object"
       },
       "NextItem": {
-        "description": "What a free seat claimed: the item, and the brief its hook hands Claude Code. For a stalled seat,\nonce per stall, the item it holds and a nudge as the brief (dispatch.nudge).",
+        "description": "What a free seat claimed: the item, and the brief its hook hands Claude Code. For a stalled seat,\nonce per stall, the item it holds and a nudge as the brief (dispatch.nudge). For Josui Prime, no\nitem and a wake as the brief (dispatch.prime_wake).",
         "properties": {
           "brief": {
             "title": "Brief",
             "type": "string"
           },
           "item": {
-            "$ref": "#/components/schemas/Item"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Item"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "item",
           "brief"
         ],
         "title": "NextItem",
@@ -6705,7 +6711,7 @@
         ]
       },
       "post": {
-        "description": "Retired: always 410 (`code` retired), so no id is minted outside intake and no work skips\ntriage (`ashigaru create`, and `ashigaru assign --task`, which sent `assign` here). The body is\nstill read as before, so a client sees the refusal, not a validation error.",
+        "description": "Josui or Scott records work that has no issue, PR or ticket behind it, a finding above all, so\nnothing has to be filed to reach the Desk. It lands in `triage` whatever the body says, unassigned\nand seatless: triage sizes and queues it, and `assign` hands it out. A subject_key is intake's.",
         "operationId": "create_item_v1_items_post",
         "requestBody": {
           "content": {
@@ -6748,7 +6754,7 @@
             },
             "description": "The caller's role, or its seat, may not do this."
           },
-          "410": {
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -6756,17 +6762,17 @@
                 }
               }
             },
-            "description": "A route the Desk no longer serves (`code` retired); the detail says what replaced it."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "A query or body the Desk cannot read, such as a time that is not one."
           }
         },
         "security": [
