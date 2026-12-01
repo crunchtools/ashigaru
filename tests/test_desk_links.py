@@ -60,7 +60,10 @@ def test_the_migration_is_additive_so_a_six_one_desk_still_runs(tmp_path: Path) 
     for table, cols in before.items():
         assert after[table][: len(cols)] == cols, table
     added = {col[1]: col for col in after["items"][len(before["items"]) :]}
-    assert set(added) == {"size", "cost_usd", "source_closed_at", "fixes", "blocked_on", "summary"}
+    assert set(added) == {
+        "size", "cost_usd", "source_closed_at", "fixes", "blocked_on", "summary", "question", "question_by",
+        "question_at",
+    }  # fmt: skip
     assert all(col[3] == 0 and col[4] is None for col in added.values())  # nullable, no default
     six_one = {col[1] for col in before["items"]}
     named = ("id", "task", "state", "created_at", "updated_at", "pr", "landed_at", "epoch")

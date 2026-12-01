@@ -4,13 +4,14 @@ Every POST here passes three checks, in order: the front header (else the 404 an
 an Origin naming the Host it was sent to, and Scott's session (session.py); the last two refuse with
 403. Sign-in itself needs the first two, and Scott's own key.
 
-Each action calls what the API's route for it calls, as Scott, with the item's version from the page
-as If-Match: approve is the triage verdict with Scott's approval (api.triage_item), or for a subject
-intake held for a maintainer, the approval a lane label would give (intake.approve); requeue, won't do,
-ask Prime and send back to triage are item patches (api._patch_item); reassign is an assign to a seat
-(api.assign). Their rules are theirs. An item that moved since the page was read answers 409, "It
-changed since you loaded it", with a reload; any other refusal answers its own code and says why. A
-done action redirects to the page it came from, whose status line says what happened (`SAID`).
+Each action calls what the API's route for it calls, as Scott, with the item's version from the page as
+If-Match: approve is the triage verdict with Scott's approval (api.triage_item), or for a subject intake
+held for a maintainer, the approval a lane label would give (intake.approve); requeue, won't do, ask
+Prime, answer a question and send back to triage are item patches (api._patch_item); reassign is an
+assign to a seat (api.assign). Their rules are theirs. An item that moved since the page was read
+answers 409, "It changed since you loaded it", with a reload; any other refusal answers its own code and
+says why. A done action redirects to the page it came from, whose status line says what happened
+(`SAID`).
 """
 
 import sqlite3
@@ -203,6 +204,22 @@ def _ask(
     return "asked"
 
 
+def _answer(
+    conn: sqlite3.Connection,
+    who: auth.Caller,
+    row: dict[str, Any],
+    fields: dict[str, str],
+    checked: api.Guard,
+) -> str:
+    """Scott's answer to the item's open question: it closes the question, and the note quotes both, so
+    Prime's wake and the history carry the answer with what it answers."""
+    if not row.get("question"):
+        raise api.ProblemError(status.HTTP_409_CONFLICT, f"{row['id']} has no open question", None)
+    note = f"Scott answers “{row['question']}”: {_note(fields)}"
+    api._patch_item(conn, row["id"], {"question": None, "note": note}, who, checked)
+    return "answered"
+
+
 def _release(
     conn: sqlite3.Connection,
     who: auth.Caller,
@@ -227,6 +244,7 @@ VERBS: dict[str, Action] = {
     "reassign": _reassign,
     "wontdo": _wontdo,
     "ask": _ask,
+    "answer": _answer,
     "release": _release,
 }
 

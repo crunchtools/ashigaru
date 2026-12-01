@@ -148,10 +148,11 @@ NEEDS_TITLE = {
     "triage-held": "Held at triage",
     "over-envelope": "Past its estimate",
     "stuck": "A seat is stuck",
+    "question": "A question for you",
 }
 BAD = frozenset({"blocked", "stale", "silent", "over-envelope", "stuck"})
-AI = frozenset({"waiting"})
-SPOKEN = ("blocked_reason", "result", "next", "note")
+AI = frozenset({"waiting", "question"})
+SPOKEN = ("question", "blocked_reason", "result", "next", "note")
 """An event's free-text fields: the history quotes them, unless the item is private."""
 FIELDS = ("state", "seat", "pr", "lane", "mode", "size")
 """An event's short fields the history names with their values."""
@@ -189,6 +190,7 @@ ROW_ACTS = {
     "blocked": ("requeue", "ask", "wontdo"),
     "over-envelope": ("requeue", "ask", "wontdo"),
     "stuck": ("requeue", "ask", "wontdo"),
+    "question": ("answer",),
 }
 """The actions each NEEDS YOU row carries, of those its item allows (`actions`)."""
 PRIME_ACTS = ("ask",)
@@ -333,6 +335,7 @@ SAID = {
     "reassigned": "Reassigned to {seat}.",
     "wontdo": "Closed as won't do.",
     "asked": "Asked. Prime picks it up on its next round.",
+    "answered": "Answered. Prime reads it on its next round.",
     "release": "Asked. Prime picks up the release on its next round, from {id}.",
     "signed-in": "Signed in on this device.",
     "signed-out": "Signed out.",
@@ -590,6 +593,16 @@ def offered(
     moves = f"Frees {holder} and gives it to" if holder else "Gives it to"
     offers = (
         (
+            bool(row.get("question")) and state not in CLOSED,
+            (
+                "answer",
+                "Answer",
+                "Answers the question; Prime reads it on its next round.",
+                "primary",
+                "note",
+            ),
+        ),
+        (
             bool(awaiting or held(row)),
             ("approve", "Approve", "Queue it in the lane you pick.", "primary", "lane"),
         ),
@@ -658,6 +671,7 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
             "repo": None if hidden else found["repo"],
             "title": _private_title(found) if hidden else _title(found),
             "about": None if hidden else found.get("summary"),
+            "question": None if hidden else _question(found),
             "where": None if hidden else _where(conn, found),
             "pills": [pill for pill in (_state_pill(found), _size_pill(found)) if pill],
             "steps": _steps(found["state"]),
@@ -670,6 +684,16 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
             "private": hidden,
         }
     }
+
+
+def _question(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The open question for Scott, who asked it and how long ago; none once answered or withdrawn,
+    or once the item closed."""
+    if not row.get("question") or row["state"] in CLOSED:
+        return None
+    age = _age(row.get("question_at"))
+    when = "just now" if age == "now" else f"{age} ago" if age else ""
+    return {"text": row["question"], "by": row.get("question_by") or "Prime", "when": when}
 
 
 def _where(conn: sqlite3.Connection, row: Mapping[str, Any]) -> str:

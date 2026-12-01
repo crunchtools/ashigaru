@@ -44,6 +44,7 @@ FIELDS = (
     ("--mode", "auto or manual"),
     ("--state", None),
     ("--note", None),
+    ("--question", "an open question for Scott, under NEEDS YOU until answered; --clear withdraws it"),
     ("--filed-by", "admin: the identity that filed it"),
     ("--pr", "the PR carrying the work, owner/repo#N or its URL"),
     *(
@@ -69,8 +70,8 @@ UPDATE_ONLY = (
 )
 CLEARABLE = (
     "kind", "parent", "subject_key", "done_when", "summary", "ref", "repo", "lane", "note", "filed_by",
-    "result", "next", "learned", "blocked_reason", "blocked_on", "check_after", "verified_by", "wrap",
-    "after", "pr",
+    "result", "next", "learned", "blocked_reason", "blocked_on", "question", "check_after", "verified_by",
+    "wrap", "after", "pr",
 )  # fmt: skip
 
 

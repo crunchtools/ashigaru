@@ -1011,3 +1011,28 @@ def test_a_private_item_shows_no_about_and_no_where_it_is(ui: TestClient, conn: 
             assert "SECRET-ABOUT-RH" not in page and "About" not in page
             assert "Where it is" not in page and "PR open" not in page and "no PR yet" not in page
         assert 'class="light' in body(ui, f"/ui/items/{work}"), "the light carries no text"
+
+
+def test_scott_answers_a_question_from_the_item_page_and_it_leaves_needs_you(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    store.update_item(conn, desk["queued"], {"question": "Rent the GPU or buy it?"}, "Josui Prime")
+    conn.commit()
+    board = signed.get("/ui").text
+    assert "A question for you" in board and "Josui Prime asks: Rent the GPU or buy it?" in board
+    page = signed.get(f"/ui/items/{desk['queued']}").text
+    assert 'class="question"' in page and "Josui Prime asked just now" in page
+    assert 'action="/ui/items/' + desk["queued"] + '/answer"' in page
+    found = post(signed, conn, desk["queued"], "answer", note="Rent it for a month.")
+    after = row(conn, desk["queued"])
+    assert (after["question"], after["question_by"]) == (None, None)
+    assert after["note"] == "Scott answers “Rent the GPU or buy it?”: Rent it for a month."
+    lands(signed, found, "Answered. Prime reads it on its next round.")
+    assert "A question for you" not in signed.get("/ui").text
+
+
+def test_answering_with_no_open_question_is_409(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    found = post(signed, conn, desk["queued"], "answer", note="Yes")
+    assert found.status_code == HTTPStatus.CONFLICT and "has no open question" in found.text

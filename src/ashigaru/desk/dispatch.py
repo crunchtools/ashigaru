@@ -173,19 +173,21 @@ NEEDS_YOU = f"""
     WHERE {store.OPEN} AND seat IS NULL AND state IN ('triage', 'queued')
           AND json_extract(extra, '$.trusted') = 0
        OR {store.OPEN} AND state = 'blocked'
+       OR {store.OPEN} AND question IS NOT NULL
        OR {store.OPEN} AND source_closed_at IS NOT NULL
        OR state IN ('done', 'wontdo', 'abandoned') AND json_extract(extra, '$.reopened_shipped') IS NOT NULL
           AND EXISTS (SELECT 1 FROM subjects s WHERE s.subject_key = items.subject_key AND s.state = 'open')
           AND NOT EXISTS (SELECT 1 FROM items f WHERE f.fixes = items.id)
        OR state = 'triage' AND json_extract(extra, '$.triage.awaiting') IS NOT NULL
        OR state IN ('assigned', 'working') AND json_extract(extra, '$.stop.level') IS NOT NULL
-    ORDER BY state = 'blocked' DESC, updated_at DESC, id DESC
+    ORDER BY question IS NOT NULL DESC, state = 'blocked' DESC, updated_at DESC, id DESC
     LIMIT :limit
 """
-"""Every blocked item, held by a seat or not (one no seat holds was cleared before its wrap), then
-the subjects intake holds for a maintainer's approval and the items whose subject closed at the source while a
-child or a release of theirs was open, the sealed items whose subject reopened while it stays open and
-no item fixes them yet, the items triage holds for Scott, and the work a seat holds past its envelope."""
+"""Every open item with a question for Scott, every blocked item, held by a seat or not (one no seat holds
+was cleared before its wrap), then the subjects intake holds for a maintainer's approval and the items
+whose subject closed at the source while a child or a release of theirs was open, the sealed items
+whose subject reopened while it stays open and no item fixes them yet, the items triage holds for
+Scott, and the work a seat holds past its envelope."""
 
 UNSEEN_SEATS = """
     SELECT name FROM identities
@@ -1319,12 +1321,20 @@ def writers_pr(item: dict[str, Any]) -> bool:
     return extra.get("trusted") is True and "approved_by" not in extra and bool(extra.get("approved_head"))
 
 
+def _asking(item: dict[str, Any]) -> tuple[str, str] | None:
+    """An open question for Scott, which only he answers: it comes before the item's block, if any."""
+    if not item.get("question") or item["state"] in CLOSED:
+        return None
+    return "question", f"{item['question_by'] or 'Prime'} asks: {item['question']}"
+
+
 def _needs(item: dict[str, Any]) -> dict[str, Any]:
     blocked = ("blocked", item["blocked_reason"]) if item["state"] == State.BLOCKED else None
-    why, text = blocked or _shipped(item) or _triaged(item) or _upstream(item) or _held(item)
+    asked = _asking(item)
+    why, text = asked or blocked or _shipped(item) or _triaged(item) or _upstream(item) or _held(item)
     return {
         "why": why,
-        "blocked_on": item.get("blocked_on") if blocked else None,
+        "blocked_on": item.get("blocked_on") if blocked and not asked else None,
         "writers_pr": writers_pr(item),
         "work": item["id"],
         "seat": item.get("seat"),
@@ -1333,7 +1343,7 @@ def _needs(item: dict[str, Any]) -> dict[str, Any]:
         "text": text,
         "task": item["task"],
         "outcome_label": item.get("outcome_label"),
-        "since": item.get("updated_at"),
+        "since": item.get("question_at") if asked else item.get("updated_at"),
         **_detail(item),
     }
 

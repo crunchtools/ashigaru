@@ -186,6 +186,13 @@ class Item(BaseModel):
         description="Two or three plain sentences on what the work achieves and why it matters, written "
         "at triage (or from the seat's first WORKING report).",
     )
+    question: str | None = Field(
+        None,
+        description="An open question for Scott: under NEEDS YOU (`question`) until he answers it or Prime "
+        "withdraws it (sets it null). No report touches it.",
+    )
+    question_by: str | None = Field(None, description="Who asked the open question; the Desk stamps it.")
+    question_at: str | None = Field(None, description="When the open question was asked; the Desk stamps it.")
     burn: float | None = Field(
         None,
         description="Points burned so far: its hours since a seat took it and its seat cost, at the "
@@ -238,6 +245,11 @@ class _Fields(BaseModel):
     size: int | None = Field(default=None, ge=0, description="Points, set at triage.")
     summary: str | None = Field(
         default=None, description="Two or three plain sentences: what the work achieves and why."
+    )
+    question: str | None = Field(
+        default=None,
+        description="An open question for Scott, admin only: the Desk stamps who asked and when; null "
+        "withdraws it, or answers it with a note.",
     )
     outcome: str | None = Field(
         default=None,
@@ -963,12 +975,15 @@ class NeedsYou(BaseModel):
         "triage-held",
         "over-envelope",
         "stuck",
+        "question",
     ]
     work: str | None
     seat: str | None = None
     mode: Mode | None
     state: State | None
-    text: str | None = Field(description="The blocker, the approval asked for, or the seat's last word.")
+    text: str | None = Field(
+        description="The blocker, the approval asked for, the question asked, or the seat's last word."
+    )
     task: str | None = Field(None, description="The work's task.")
     outcome_label: str | None = Field(None, description="The outcome the work serves.")
     since: str | None = Field(None, description="When the work last changed.")

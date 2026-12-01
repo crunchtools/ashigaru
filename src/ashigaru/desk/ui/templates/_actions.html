@@ -1,5 +1,5 @@
 {# Scott's action forms: plain HTML posts. One that asks for a lane, a seat or a note, or that takes an inline confirmation, opens in place first. #}
-{% set SUBMIT = {"approve": "Approve", "return": "Send back", "requeue": "Requeue it", "reassign": "Reassign it", "wontdo": "Close it", "ask": "Ask"} %}
+{% set SUBMIT = {"approve": "Approve", "return": "Send back", "requeue": "Requeue it", "reassign": "Reassign it", "wontdo": "Close it", "ask": "Ask", "answer": "Answer"} %}
 {% macro hidden(version, back) %}<input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="back" value="{{ back }}">{% endmacro %}
 {% macro forms(actions, target, version, back, signed, detailed=False) %}
 {% if not signed %}
@@ -16,7 +16,7 @@
       {{ hidden(version, back) }}
       {% if a.input == "lane" %}<label class="row">Lane <select name="lane">{% for o in a.options %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select></label>{% endif %}
       {% if a.input == "seat" %}<label class="row">Seat <select name="seat" required><option value="">Pick a seat</option>{% for o in a.options %}<option value="{{ o.value }}">{{ o.label }}</option>{% endfor %}</select></label>{% endif %}
-      {% if a.input == "note" %}<textarea name="note" required maxlength="2000" aria-label="{{ 'What should change' if a.verb == 'return' else 'Note for Prime' }}" placeholder="{{ 'What should change?' if a.verb == 'return' else 'What should Prime do?' }}"></textarea>{% endif %}
+      {% if a.input == "note" %}{% set ask = {"return": "What should change?", "answer": "Your answer"}.get(a.verb, "What should Prime do?") %}<textarea name="note" required maxlength="2000" aria-label="{{ {'return': 'What should change', 'answer': 'Your answer'}.get(a.verb, 'Note for Prime') }}" placeholder="{{ ask }}"></textarea>{% endif %}
       {% if a.confirm %}<p>{{ a.confirm }}</p>{% endif %}
       <div class="row"><button class="btn {{ a.tone or 'primary' }}" type="submit">{{ SUBMIT.get(a.verb, a.label) }}</button><button class="btn" type="button" data-close>Cancel</button></div>
     </form>
