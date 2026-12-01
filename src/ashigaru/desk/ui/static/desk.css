@@ -49,7 +49,8 @@ a:hover { text-decoration: underline; }
 header.top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--paper);
   display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding-block: 14px; border-bottom: 1px solid var(--rule); }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--paper); }
-.brand { display: flex; align-items: baseline; gap: 10px; }
+.brand { display: flex; align-items: baseline; gap: 10px; color: var(--ink); text-decoration: none; }
+.brand:hover { text-decoration: none; }
 .brand h1 { font-family: var(--f-display); font-weight: 800; font-size: 22px; letter-spacing: .01em; }
 .brand .kanji { font-family: var(--f-display); color: var(--ai); font-size: 18px; }
 nav.tabs { display: flex; gap: 4px; margin-left: auto; flex-wrap: wrap; }
