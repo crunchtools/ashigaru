@@ -25,7 +25,9 @@ seat-state.json hooks and keep their rules.
                   A Stop answered 409 stale-session (the Desk ended this
                   session, as when an assign took its item from it) prints
                   the stale notice on stderr and exits 2, which tells the
-                  model before it stops; not again on the Stop that causes.
+                  model before it stops; once a session, kept as a mark on
+                  tmpfs, so a resumed session the Desk ended is not told on
+                  every turn (it stays missing on the board until a /clear).
   next            SessionStart (startup, clear, resume), registered async with
                   asyncRewake: waits up to NEXT_SECONDS for the Desk to hand
                   this free seat its next queued item, then prints the brief
@@ -53,7 +55,7 @@ seat's pre-push chain: see prepush.py.
 
 Every request names the session the hook runs for as X-Ashigaru-Session, which
 is all the Desk fences on: nothing is kept on disk but tmpfs state, the status
-line's throttle and the marks of sessions registered.
+line's throttle and the marks of sessions registered and told they are stale.
 
 A hook must never stand between a person and their prompt: the whole run is
 bounded at HOOK_SECONDS, every failure (no config, no network, a refusal) goes
@@ -314,10 +316,11 @@ def _idle(desk: Desk, path: str, body: dict[str, Any]) -> None:
         desk.request("PATCH", path, body={key: value for key, value in body.items() if key != "said"})
 
 
-def _stop(event: dict[str, Any], desk: Desk, path: str) -> str | None:
+def _stop(event: dict[str, Any], desk: Desk, path: str, env: Mapping[str, str]) -> str | None:
     """Turn idle. A Stop the Desk answers stale-session (it ended this session: its item was
     reassigned, or its lease lapsed) returns the notice, which blocks the stop and tells the model,
-    once: not on the Stop that notice itself caused, and not when a newer session holds the seat."""
+    once a session (`_mark_told_once`): not on the Stop that notice itself caused, not on any later
+    turn's, and not when a newer session holds the seat."""
     kind = event.get("hook_event_name")
     if kind == "Notification":
         seat = desk.get(path)
@@ -333,7 +336,8 @@ def _stop(event: dict[str, Any], desk: Desk, path: str) -> str | None:
         if error.status != HTTPStatus.CONFLICT or error.code != STALE or kind not in (None, "Stop"):
             raise
         stale = _Stale(error.detail, error.session)
-        if event.get("stop_hook_active") or stale.superseded(str(event.get("session_id") or "") or None):
+        session = str(event.get("session_id") or "") or None
+        if event.get("stop_hook_active") or stale.superseded(session) or not _mark_told_once(session, env):
             raise
         return _stale(error.detail)
     return None
@@ -550,6 +554,20 @@ def _put(path: Path, text: str, failed: str) -> bool:
     return True
 
 
+def told_mark(session: str, env: Mapping[str, str]) -> Path:
+    """The mark that a Stop told this session it is stale: a later Stop of it says nothing."""
+    return _state(env) / f"told-{UNSAFE.sub('_', session)}"
+
+
+def _mark_told_once(session: str | None, env: Mapping[str, str]) -> bool:
+    """Write the mark that the session was told it is stale, a side effect, and return True only when
+    this call wrote it. A session without an id, a mark already there or tmpfs refusing it is False,
+    so a Stop blocks at most once. Call it last: a Stop that passes for another reason leaves no mark."""
+    if not session or _kept(mark := told_mark(session, env)) is not None:
+        return False
+    return _put(mark, "", f"session {session} is not marked told")
+
+
 def _latest_is(session: str, env: Mapping[str, str]) -> bool:
     """Record the session as the latest started, before session-start posts. When tmpfs refuses, no
     session of the seat's rejoins."""
@@ -667,7 +685,8 @@ def _throttled(event: dict[str, Any], env: Mapping[str, str]) -> bool:
     partial = state_path.with_suffix(".tmp")
     partial.write_text(json.dumps(state))
     partial.replace(state_path)
-    for old in [*state_path.parent.glob("usage-*.json"), *state_path.parent.glob("registered-*")]:
+    kept = ("usage-*.json", "registered-*", "told-*")
+    for old in [path for pattern in kept for path in state_path.parent.glob(pattern)]:
         if now - old.stat().st_mtime > STATE_KEPT.total_seconds():
             old.unlink(missing_ok=True)
     return False
@@ -676,7 +695,6 @@ def _throttled(event: dict[str, Any], env: Mapping[str, str]) -> bool:
 Handler = Callable[[dict[str, Any], Desk, str], str | None]
 HANDLERS: dict[str, Handler] = {
     "prompt-submit": _prompt,
-    "stop": _stop,
     "statusline": _statusline,
 }
 
@@ -701,6 +719,8 @@ def _report(name: str, stdin: TextIO, env: Mapping[str, str] | None, transport: 
         if name == "session-start":
             _start(event, desk, path, state)
             return None
+        if name == "stop":
+            return _stop(event, desk, path, state)
         return HANDLERS[name](event, desk, path)
     finally:
         desk.close()

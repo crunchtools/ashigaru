@@ -1227,6 +1227,44 @@ def test_a_stale_stop_is_not_told_twice_or_to_a_session_that_was_superseded(
     assert len(patches(seat)) == 1
 
 
+def test_a_resumed_stale_session_is_told_once_not_every_turn(
+    seat: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """a2126: a seat restarted into a session the Desk ended had every turn's Stop blocked with the
+    notice, so it looped on /clear. It is told on the first, then each Stop passes."""
+    seat.on("PATCH", "/v1/seats/Max%201", took_over(None))
+    assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1"}) == hooks.WAKE
+    assert capsys.readouterr().err.startswith(f"{hooks.WAKE_MARK}\nAshigaru Desk: this session is stale")
+    for _ in range(3):
+        assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1"}) == 0
+        assert "this session is stale" not in capsys.readouterr().err
+    assert hook("stop", {"hook_event_name": "Stop", "session_id": "s2"}) == hooks.WAKE
+
+
+def test_a_stale_stop_the_hook_caused_leaves_the_notice_to_the_next_stop(
+    seat: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A Stop with stop_hook_active passes without marking the session told, so the session's next
+    ordinary Stop still gets the notice."""
+    seat.on("PATCH", "/v1/seats/Max%201", took_over(None))
+    assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1", "stop_hook_active": True}) == 0
+    assert not hooks.told_mark("s1", os.environ).exists()
+    capsys.readouterr()
+    assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1"}) == hooks.WAKE
+    assert capsys.readouterr().err.startswith(f"{hooks.WAKE_MARK}\nAshigaru Desk: this session is stale")
+
+
+def test_a_stale_stop_without_a_session_or_its_mark_blocks_nothing(
+    seat: FakeDesk, capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seat.on("PATCH", "/v1/seats/Max%201", took_over(None))
+    assert hook("stop", {"hook_event_name": "Stop"}) == 0
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "file"))
+    assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1"}) == 0
+    assert "this session is stale" not in capsys.readouterr().err
+
+
 def test_a_slow_desk_never_holds_a_hook(seat: FakeDesk, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hooks, "HOOK_SECONDS", 0.3)
     seat.delay = 2.0
@@ -1763,13 +1801,15 @@ def test_the_status_line_is_silent_on_every_failure(
 
 
 def test_the_status_line_drops_state_a_day_old(statusline_seat: FakeDesk, tmp_path: Path) -> None:
-    stale = hooks.usage_state("gone", {"XDG_RUNTIME_DIR": str(tmp_path / "run")})
+    env = {"XDG_RUNTIME_DIR": str(tmp_path / "run")}
+    stale = hooks.usage_state("gone", env)
     stale.parent.mkdir(parents=True)
-    stale.write_text("{}")
     day_ago = time.time() - hooks.STATE_KEPT.total_seconds() - 60
-    os.utime(stale, (day_ago, day_ago))
+    for old in (stale, hooks.told_mark("gone", env)):
+        old.write_text("{}")
+        os.utime(old, (day_ago, day_ago))
     hook("statusline", statusline())
-    assert not stale.exists()
+    assert not stale.exists() and not hooks.told_mark("gone", env).exists()
     assert hooks.usage_state("s1", {"XDG_RUNTIME_DIR": str(tmp_path / "run")}).exists()
 
 
