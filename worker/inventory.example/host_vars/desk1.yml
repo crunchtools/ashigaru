@@ -8,6 +8,9 @@ seat_services_dir: /home/alice/services
 seat_agents_dir: /home/alice/services/agents
 seat_identity_dir: /home/alice/services/agents/identity
 seat_skills_dir: /home/alice/services/skills
+# The seats read seat_skills_dir and never write it. true: a host timer keeps
+# it on main (a2191). false only where a Prime writes it, as on Dolza.
+seat_skills_sync: true
 seat_ssh_config_dir: /home/alice/services/agents-ssh
 seat_shortcut_script: /var/lib/ashigaru/libexec/ashigaru-seat-attach
 # always: any seat may be picked; scott-first: the host's owner comes first.

@@ -266,6 +266,38 @@
   register: seat_image_pull
   changed_when: seat_image_pull.stdout == 'pulled'
 
+# Seats mount seat_skills_dir read-only and only relink it, so a host with no
+# Prime writing it needs this, or its seats keep the skills it first had.
+- name: The seats' josui-skills checkout is kept on its default branch
+  ansible.builtin.template:
+    src: ashigaru-skills-sync.service.j2
+    dest: "/home/{{ seat_user }}/.config/systemd/user/ashigaru-skills-sync.service"
+    owner: "{{ seat_user }}"
+    group: "{{ seat_user }}"
+    mode: "0644"
+  when: seat_skills_sync | bool
+
+- name: Every 10 minutes
+  ansible.builtin.copy:
+    src: ashigaru-skills-sync.timer
+    dest: "/home/{{ seat_user }}/.config/systemd/user/ashigaru-skills-sync.timer"
+    owner: "{{ seat_user }}"
+    group: "{{ seat_user }}"
+    mode: "0644"
+  when: seat_skills_sync | bool
+
+- name: The skills sync runs
+  ansible.builtin.systemd_service:
+    name: ashigaru-skills-sync.timer
+    state: started
+    enabled: true
+    scope: user
+    daemon_reload: true
+  become_user: "{{ seat_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ seat_user_uid }}"
+  when: seat_skills_sync | bool
+
 - name: podman reads hooks from the root-owned directories only
   ansible.builtin.copy:
     src: 60-seat-fence-hooks.conf

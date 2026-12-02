@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Seats on a Worker host without a Prime now get josui-skills merges (a2191). Every Worker seat mounts the host's skills checkout read-only and only relinks it, and nothing on the host wrote it, so breetai's seats ran whatever was cloned there once (its `/cc` had no seat mode). The host var `seat_skills_sync: true` makes host.yml install a user timer that runs the seat image's own `claude-skills-sync` against the checkout every 10 minutes, fetching from `seat_skills_url` directly; it is off by default so Dolza, whose Josui Prime keeps the checkout, is unchanged.
+
 ### Added
 
 - The Worker can give a seat kind `/etc/hosts` entries and pin host keys for every seat of a host (a2134): a `seat_kinds` entry's `add_hosts` (`"name:address"`) become its quadlet's `AddHost=` lines, and the host var `seat_known_hosts` lines are kept in `seat_ssh_config_dir/known_hosts`. Seats have no DNS, so this is how Vertex seats reach Red Hat GitLab over ssh by name.

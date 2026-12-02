@@ -4,3 +4,8 @@ seat_image: quay.io/crunchtools/claude:latest
 # image carries them: the role then only checks they are there.
 seat_host_install_packages: false
 seat_host_packages: [audit, audispd-plugins, rsyslog, python3, python3-pyyaml, jq, nftables, podman, openssh-server, curl]
+# Keep seat_skills_dir on the default branch of seat_skills_url from a host
+# timer (a2191). On for every host where no Prime writes it (Dolza's
+# hand-deployed Josui Prime does): the seats only read it.
+seat_skills_sync: false
+seat_skills_url: https://github.com/crunchtools/josui-skills
