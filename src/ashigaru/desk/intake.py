@@ -20,7 +20,11 @@ closed state under `extra`. A subject first seen closed is not queued, nor is a 
 the trusted authors (Dependabot's and Renovate's PRs are their own to land), nor is one of the record issues
 the sweep keeps (RECORDS): the inbox and the red issue carry strangers' text, and their author, the
 app's bot, would make them trusted and claimable. One queued before that is held on its next delivery,
-for good: nothing it carries can trust it again.
+for good: nothing it carries can trust it again. Nor is a subject the forge says nobody invited (an
+issue without the `desk` label), whoever opened or touched it: issues reach the Desk only when Scott,
+or Josui on his word, labels them, or when Josui creates the item for one a seat filed. Adding the
+label later queues it on that delivery; removing it changes nothing about an item that exists. PRs
+are queued as before, label or not.
 
 A release PR (a trusted bot's, the app's own, on the head branch `ashigaru/release-<version>`, naming no
 item) for the version of its repo's lease in flight, which has claimed no PR yet, is not queued either:
@@ -370,7 +374,8 @@ def _untrusted_bot(item: IntakeItem) -> bool:
 
 
 def upsert(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
-    """The id of the item the subject maps to, or None when it was closed or a record on first sight.
+    """The id of the item the subject maps to, or None when it was closed, a record or not invited on
+    first sight.
     The caller holds the transaction; an item is written only when something changed."""
     existing = store.item_by_subject(conn, item.subject_key)
     if existing is None:
@@ -379,7 +384,7 @@ def upsert(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
             return linked
         if (lease := lease_of(conn, item)) is not None:
             return _ship(conn, lease, item)
-        if item.closed or RECORDS & set(item.labels) or _untrusted_bot(item):
+        if item.closed or RECORDS & set(item.labels) or not item.invited or _untrusted_bot(item):
             return None
         if _awaiting(conn, item):
             _mark_unlinked(conn, item)

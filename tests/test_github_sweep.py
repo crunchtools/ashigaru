@@ -147,6 +147,17 @@ def test_updated_fields_and_query(monkeypatch: pytest.MonkeyPatch) -> None:
     assert draft.item.updated_at == "2026-11-19T11:00:00Z" and draft.item.author == "alice"
 
 
+def test_only_an_issue_with_the_desk_label_is_invited(monkeypatch: pytest.MonkeyPatch) -> None:
+    items = [
+        hit(1),
+        hit(2, labels=[{"name": "bug"}, {"name": "Desk"}]),
+        hit(3, pull_request={"merged_at": None}),
+    ]
+    install(monkeypatch, lambda url: {"items": items})
+    found = github.FORGE.updated("crunchtools", SINCE, "token").hits[: len(items)]
+    assert [one.item.invited for one in found] == [False, True, True]
+
+
 def test_updated_paginates_until_short_page(monkeypatch: pytest.MonkeyPatch) -> None:
     def route(url: str) -> Any:
         page = int(query(url)["page"][0])

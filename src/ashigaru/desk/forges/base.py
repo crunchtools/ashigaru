@@ -70,6 +70,9 @@ class IntakeItem:
     """The subject's text (an issue's or a PR's description), empty when it has none."""
     head_ref: str | None = None
     """A PR's head branch name, where the forge says."""
+    invited: bool = True
+    """False for a subject the forge says nobody has put on the Desk (an issue without the forge's
+    opt-in label): intake never makes an item for it, though it links one that names an item."""
     author_writes: bool = False
     """Set by the Desk, never by an adapter's parse: the author may write to the repo."""
     approved: bool = False

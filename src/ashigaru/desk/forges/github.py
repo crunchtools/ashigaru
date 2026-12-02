@@ -44,6 +44,8 @@ ACCOUNT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
 REPO = re.compile(r"^[a-z0-9_.-]+/[a-z0-9_.-]+$")
 ACTIONS_APP = "github-actions"
 LANE_LABEL = "lane:"
+DESK_LABEL = "desk"
+"""The label that puts an issue on the Desk, Scott's call: an issue without it is not `invited`."""
 REVIEWS = frozenset({"approved", "changes_requested"})
 NOT_A_COLLABORATOR = 404
 NOT_FOUND = 404
@@ -364,6 +366,7 @@ def _item(thing: Mapping[str, Any], repo: str, kind: Kind, what: str, *, merged_
         head=head.lower() if isinstance(head := payload_get(thing, "head", "sha"), str) else None,
         body=body if isinstance(body := thing.get("body"), str) else "",
         head_ref=ref if isinstance(ref := payload_get(thing, "head", "ref"), str) else None,
+        invited=kind is Kind.STORY or DESK_LABEL in {label.casefold() for label in labels},
     )
 
 

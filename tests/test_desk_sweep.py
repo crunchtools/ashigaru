@@ -151,6 +151,26 @@ def test_the_search_queues_writers_and_only_lists_everyone_else(conn: sqlite3.Co
     ]
 
 
+def test_the_search_queues_a_members_issue_only_once_it_is_invited(
+    conn: sqlite3.Connection, db: Path
+) -> None:
+    """An issue without the `desk` label (not `invited`) stays off the Desk whether touched or not."""
+    hits = [
+        Found(subject(1, Kind.OUTCOME, invited=False), "MEMBER", ""),
+        Found(subject(2, Kind.OUTCOME), "MEMBER", ""),
+        Found(subject(3), "MEMBER", ""),
+    ]
+    sweeping(db, FakeForge(hits=hits))
+    assert {row["subject_key"] for row in store.list_items(conn)} == {"crunchtools/x#2", "crunchtools/x#3"}
+    known = {2: hits[1].item, 3: hits[2].item}
+    touched = Found(subject(1, Kind.OUTCOME, invited=False, updated_at="2026-11-29T10:00:00Z"), "MEMBER", "")
+    sweeping(db, FakeForge(subjects=known, hits=[touched]))
+    assert store.item_by_subject(conn, "crunchtools/x#1") is None
+    labeled = Found(subject(1, Kind.OUTCOME, updated_at="2026-11-29T11:00:00Z"), "MEMBER", "")
+    sweeping(db, FakeForge(subjects={**known, 1: labeled.item}, hits=[labeled]))
+    assert store.item_by_subject(conn, "crunchtools/x#1") is not None
+
+
 def test_a_writers_pr_naming_an_item_becomes_its_pr(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
 ) -> None:

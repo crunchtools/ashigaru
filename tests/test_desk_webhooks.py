@@ -633,6 +633,60 @@ def test_an_issue_from_a_writer_is_a_claimable_outcome_once_triaged(
     assert "approved_by" not in item["extra"]
 
 
+UNINVITED = [{"name": "enhancement"}, {"name": "lane:dolza-max"}]
+"""The issue fixture's labels without `desk`: nobody has put it on the Desk."""
+
+
+@pytest.mark.parametrize("action", ["opened", "edited", "reopened", "assigned"])
+def test_a_writers_issue_without_the_desk_label_is_never_queued(
+    trusting: TestClient, conn: sqlite3.Connection, action: str
+) -> None:
+    """An old issue a member touches stays off the Desk."""
+    deliver(trusting, "issues", payload("issues", labels=UNINVITED), "d-1")
+    touched = {**payload("issues", labels=UNINVITED), "action": action, "sender": {"login": "maintainer"}}
+    deliver(trusting, "issues", touched, "d-2")
+    assert store.item_by_subject(conn, f"{REPO}#190") is None
+
+
+def test_adding_the_desk_label_later_queues_the_issue(trusting: TestClient, conn: sqlite3.Connection) -> None:
+    deliver(trusting, "issues", payload("issues", labels=UNINVITED), "d-1")
+    labeled = {
+        **payload("issues", labels=[*UNINVITED, {"name": "Desk"}]),
+        "action": "labeled",
+        "sender": {"login": "maintainer"},
+        "label": {"name": "Desk"},
+    }
+    deliver(trusting, "issues", labeled, "d-2")
+    item = store.item_by_subject(conn, f"{REPO}#190") or {}
+    assert (item["state"], item["lane"], item["mode"]) == ("triage", "dolza-max", "auto")
+
+
+def test_removing_the_desk_label_leaves_the_item_alone(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    deliver(trusting, "issues", payload("issues"), "d-1")
+    before = store.item_by_subject(conn, f"{REPO}#190") or {}
+    unlabeled = {
+        **payload("issues", labels=UNINVITED),
+        "action": "unlabeled",
+        "sender": {"login": "maintainer"},
+        "label": {"name": "desk"},
+    }
+    deliver(trusting, "issues", unlabeled, "d-2")
+    after = store.item_by_subject(conn, f"{REPO}#190") or {}
+    assert (after["id"], after["state"], after["lane"], after["mode"]) == (
+        before["id"],
+        "triage",
+        "dolza-max",
+        "auto",
+    )
+
+
+def test_a_pr_is_queued_without_the_desk_label(trusting: TestClient, conn: sqlite3.Connection) -> None:
+    deliver(trusting, "pull_request", payload("pull_request", labels=[]))
+    assert pr_item(conn)["kind"] == "story"
+
+
 def test_the_forge_is_asked_only_about_a_new_open_subject(
     trusting: TestClient, conn: sqlite3.Connection, permissions: Permissions
 ) -> None:
