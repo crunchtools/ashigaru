@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A seat can finish its wrap-up after Prime closes its item (a2189). Prime marks an item done (or won't-do) after the merge and then sends `/cc seat`, but the Desk refused every seat write to a closed item, so the seat's CC-DONE came back 403 and the wrap waited on `--force`. A seat may now record CC-DONE, and only that, on the item it holds while the item is done or won't-do and being wrapped; any other write to a closed item stays admin-only.
 - The Desk no longer queues GitHub issues on its own (Scott, 2026-12-02, a2178). Neither the org webhook nor the sweep makes an item for an issue unless it carries the `desk` label, which Scott adds, or Prime on his word; adding the label later queues the issue on that delivery, and removing it leaves an existing item alone. An issue a seat files under approved work reaches the Desk on its report's `Filed:` line, as a `create`. PRs are tracked as before, and issues already on the Desk are untouched.
 - The Board's last station is titled "Shipped Recently (24 Hours)", not "Shipped today": it always held the last 24 hours, not the calendar day (a2170).
 - A History line on the Item page whose quoted text was clipped with "…" opens to the whole of it on a tap or Enter, and closes again with "Show less" (a2170).

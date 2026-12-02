@@ -161,6 +161,49 @@ def test_wrap_marks_wrapping_then_clears_once_memorized_and_idle(
     assert client.get(f"/v1/seats/{SEAT}", headers=keys["ci"]).json()["status"] == "free"
 
 
+@pytest.mark.parametrize("closed", ["done", "wontdo"])
+def test_a_seat_reports_cc_done_on_its_item_closed_and_wrapping(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, closed: str
+) -> None:
+    # a2189: Josui closes after the merge, then sends /cc seat; the seat's CC-DONE was refused as closed.
+    up_seat(conn, SEAT, lane="exedore-max")
+    own = started(client, keys, SEAT)
+    item = record(client, {"task": "t", "lane": "exedore-max"}).json()
+    path = f"/v1/items/{item['id']}"
+    client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
+    client.patch(path, headers=keys[JOSUI], json={"state": closed})
+    early = client.post(f"{path}/report", headers=own, json={"verb": "CC-DONE"})
+    assert early.status_code == FORBIDDEN and "is closed" in early.json()["detail"]
+
+    client.post(f"{path}/wrap", headers=keys[JOSUI], json={"stage": "wrapping"})
+    reported = client.post(f"{path}/report", headers=own, json={"verb": "CC-DONE"})
+    assert reported.status_code == OK
+    assert (reported.json()["state"], reported.json()["wrap"], reported.json()["memorized"]) == (
+        closed,
+        "wrapping",
+        True,
+    )
+
+
+def test_a_closed_wrapping_item_takes_no_other_seat_write(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, SEAT, lane="exedore-max")
+    own = started(client, keys, SEAT)
+    item = record(client, {"task": "t", "lane": "exedore-max"}).json()
+    path = f"/v1/items/{item['id']}"
+    client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
+    client.patch(path, headers=keys[JOSUI], json={"state": "done"})
+    client.post(f"{path}/wrap", headers=keys[JOSUI], json={"stage": "wrapping"})
+    for body in ({"verb": "WORKING", "text": "again"}, {"verb": "CC-DONE", "next": "more"}):
+        refused = client.post(f"{path}/report", headers=own, json=body)
+        assert refused.status_code == FORBIDDEN and "is closed" in refused.json()["detail"]
+    reopened = client.patch(path, headers=own, json={"state": "working"})
+    assert reopened.status_code == FORBIDDEN
+    after = client.get(path, headers=keys["ci"]).json()
+    assert (after["state"], after["memorized"], after["note"]) == ("done", False, None)
+
+
 def clear(client: TestClient, keys: Keys, name: str, session: str = "s2") -> None:
     """The seat's SessionStart for a /clear that landed in its pane."""
     body = {"session_id": session, "source": "clear"}

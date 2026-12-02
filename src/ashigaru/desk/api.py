@@ -209,13 +209,29 @@ UNGUARDED = Guard()
 """The Guard of a call that names nothing: an MCP tool's, or an internal one."""
 
 
+WRAP_REPORT = {"memorized": True}
+"""The one write a seat may make to its closed item: CC-DONE, while Josui wraps it (`wrap_report`)."""
+WRAPPED_STATES = frozenset({State.DONE, State.WONTDO})
+
+
+def wrap_report(item: Mapping[str, Any], fields: Mapping[str, Any] | None) -> bool:
+    """Whether `fields` is the CC-DONE of /cc seat on an item Josui closed done or wontdo and is
+    wrapping: Josui closes after the merge, then sends /cc seat, so the seat's report comes after."""
+    return fields == WRAP_REPORT and item["state"] in WRAPPED_STATES and item["wrap"] == Wrap.WRAPPING
+
+
 def writable_item(
-    conn: sqlite3.Connection, item_id: str, who: auth.Caller, checked: Guard = UNGUARDED
+    conn: sqlite3.Connection,
+    item_id: str,
+    who: auth.Caller,
+    checked: Guard = UNGUARDED,
+    fields: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The item, if `who` may write it: admins any, a seat only its own and only while it is open.
-    Once Josui closes an item (done, wontdo, abandoned) or clears it, a seat cannot reopen it. A seat
-    naming its session (or a 5.0 client its epoch) must be in the current one, and the one that took
-    the item; any caller
+    Once Josui closes an item (done, wontdo, abandoned) or clears it, a seat cannot reopen it; the one
+    write it may still make is the CC-DONE of a wrap (`wrap_report`), naming the `fields` it sends. A
+    seat naming its session (or a 5.0 client its epoch) must be in the current one, and the one that
+    took the item; any caller
     naming a version must have read the item at it."""
     item = _found(store.get_item(conn, item_id), "item")
     try:
@@ -226,7 +242,8 @@ def writable_item(
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, f"{item_id} belongs to {item['seat'] or 'no seat'}"
             )
-        if item["state"] in CLOSED or item["wrap"] == Wrap.CLEARED:
+        closed = item["state"] in CLOSED or item["wrap"] == Wrap.CLEARED
+        if closed and not wrap_report(item, fields):
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, f"{item_id} is closed; only an admin may change it"
             )
@@ -294,7 +311,7 @@ def _patch_item(
     nothing is written. An admin's move is Josui's override, kept in the item's events. Once a move to
     done has committed, the write-back wakes to close the item's subject at its source (writeback.kick)."""
     with store.transaction(conn):
-        item = writable_item(conn, item_id, who, checked)
+        item = writable_item(conn, item_id, who, checked, fields)
         fields = _seat_checked(who, item, fields)
         if item["state"] == State.TRIAGE:
             leaving = fields.get("state", State.TRIAGE)
