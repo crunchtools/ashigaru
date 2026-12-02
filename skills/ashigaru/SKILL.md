@@ -82,8 +82,10 @@ free (`ashigaru assign a7 --seat "Dolza 1 - Max"`), never the reverse.
 - **Items** are `a1`, `a2`, ..., numbered by the Desk. `mode` is `auto` (Prime
   runs it to ground) or `manual` (Scott is driving). `state` moves `triage` →
   `queued` → `assigned` → `working` → `review` → `done`, or `blocked`, `wontdo`,
-  `abandoned`. Every new item comes from intake (an issue, a PR, an RT ticket) or `create`
-  and starts in `triage` (an RT ticket from the Professional queue arrives by
+  `abandoned`. Every new item comes from intake (an issue, a PR, an RT ticket) or `create`. A GitHub issue reaches intake only with the `desk` label
+  (Scott adds it, or Prime on his word; adding it later queues it, removing it
+  changes nothing); an issue a seat files under approved work arrives on its
+  report's `Filed:` line, and Prime `create`s the item for it. Every new item starts in `triage` (an RT ticket from the Professional queue arrives by
   the RT scrip, and its subject gets ` (aN)`; one not from Scott or Josui is
   held for Scott); nothing assigns or claims it until Prime sizes it
   (`--size`, points) and moves it to `queued`. A seat's DONE reaches `review`
@@ -270,7 +272,7 @@ sweep that used to run here is `work`'s catch-up.
 `ashigaru sweep`: the Desk's own sweep of GitHub, when it has an org and a
 token. It re-reads every open item's subject and PR, searches the org for
 issues and PRs updated since the `sweep-search` mark (queuing a member's or a
-trusted author's, held unless the author writes to that repo; anyone else's, other bots included, is only listed under NEEDS
+trusted author's PR, and their issue only when it carries the `desk` label, held unless the author writes to that repo; anyone else's, other bots included, is only listed under NEEDS
 YOU as `outsider`, never stored: if it is work, `create` an item for it), and
 settles everything. A writer's PR links to the open item it names (an
 `Ashigaru-Item: a7` trailer, a branch `fix/a7-<slug>`, or `(a7)`) as that item's

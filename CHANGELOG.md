@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The Desk no longer queues GitHub issues on its own (Scott, 2026-12-02, a2178). Neither the org webhook nor the sweep makes an item for an issue unless it carries the `desk` label, which Scott adds, or Prime on his word; adding the label later queues the issue on that delivery, and removing it leaves an existing item alone. An issue a seat files under approved work reaches the Desk on its report's `Filed:` line, as a `create`. PRs are tracked as before, and issues already on the Desk are untouched.
 - The Board's last station is titled "Shipped Recently (24 Hours)", not "Shipped today": it always held the last 24 hours, not the calendar day (a2170).
 - A History line on the Item page whose quoted text was clipped with "…" opens to the whole of it on a tap or Enter, and closes again with "Show less" (a2170).
 - A job's budget stops counting while it waits on Scott (a2169). Burn, and the stop rule that reads it, now count the hours a seat held the item, paused only while it is blocked on Scott (or in review, as before); a wait on CI, or a block on Prime or the seat, still counts, since that is what shows a seat hung on a pending check. Before, the stop rule counted every hour since the seat took the item, so a slow answer from Scott tripped the over-budget stop, and the burn meter paused for any block.
