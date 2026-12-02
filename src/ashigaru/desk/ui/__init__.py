@@ -44,6 +44,7 @@ from .. import auth, catalogue, ci, dispatch, health, releases, store, subjects
 from .. import outcomes as served
 from ..model import (
     CLOSED,
+    BlockedOn,
     CIResult,
     CIStatus,
     Health,
@@ -413,11 +414,11 @@ def _card(
     sized = {"text": f"{size_label(row['size'])} · {row['size']}", "tone": ""} if row.get("size") else None
     pills = (
         (sealed, None),
+        (state == State.BLOCKED, {"text": f"blocked {_age(row.get('since'))}".strip(), "tone": "bad"}),
         (
             (row.get("mode") == Mode.MANUAL or row.get("seat") in owned) and not held(row),
             {"text": "manual", "tone": "ai"},
         ),
-        (state == State.BLOCKED, {"text": f"blocked {_age(row.get('since'))}".strip(), "tone": "bad"}),
         (bool(meter and meter["ratio"] > 1), {"text": "past its estimate", "tone": "warn"}),
         (state == State.TRIAGE and bool(triage.get("awaiting")), {"text": "needs you", "tone": "warn"}),
         (
@@ -430,7 +431,11 @@ def _card(
         "id": row["id"],
         "title": _private_title(row, owned) if private(row, owned) else _clip(_title(row), TITLE_WIDTH),
         "href": f"/ui/items/{row['id']}",
-        "seat": _seat_label(row["seat"]) if row.get("seat") else None,
+        "seat": f"Blocked on {waits_on(row)}"
+        if state == State.BLOCKED
+        else _seat_label(row["seat"])
+        if row.get("seat")
+        else None,
         "pill": pill,
         "light": _light(conn, row, roster.get(row.get("seat") or "")),
         "now": _now(conn, row, roster.get(row.get("seat") or ""), private(row, owned)),
@@ -483,10 +488,28 @@ def _now(
 
 
 def private(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
-    """Scott's own: held by a seat he holds, manual, or in the Vertex (Red Hat) lane. A subject held for
-    his approval is manual only until he approves it: it is not his session."""
-    mine = row.get("seat") in owned or row.get("mode") == Mode.MANUAL
+    """Scott's own: held by a seat he holds, a hold the Desk opened from his prompt (`inferred`), or in
+    the Vertex (Red Hat) lane. A subject held for his approval is manual only until he approves it: it
+    is not his session. Work Prime filed or triaged and handed him shows its text."""
+    mine = row.get("seat") in owned or inferred(row)
     return row.get("lane") == Lane.VERTEX or (mine and not held(row))
+
+
+def inferred(row: Mapping[str, Any]) -> bool:
+    """A hold the Desk opened from Scott's typed prompt on a seat (dispatch._prompted): manual work no
+    one filed and triage never saw."""
+    extra = row.get("extra") or {}
+    return row.get("mode") == Mode.MANUAL and not row.get("filed_by") and "triage" not in extra
+
+
+def waits_on(row: Mapping[str, Any]) -> str:
+    """Who a blocked item waits on, as dispatch.who_acts reads it: Scott for his manual work or a
+    block on him, its seat for a block on the seat, else Prime."""
+    if row.get("mode") == Mode.MANUAL or row.get("blocked_on") == BlockedOn.SCOTT:
+        return "Scott"
+    if row.get("blocked_on") == BlockedOn.SEAT:
+        return _seat_label(row["seat"]) if row.get("seat") else "its seat"
+    return "Prime"
 
 
 def held(row: Mapping[str, Any]) -> bool:
@@ -676,7 +699,7 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
             "question": None if hidden else _question(found),
             "where": None if hidden else _where(conn, found),
             "pills": [pill for pill in (_state_pill(found), _size_pill(found)) if pill],
-            "steps": _steps(found["state"]),
+            "steps": _steps(found),
             "light": _light(conn, found, holder),
             "now": _now(conn, found, holder, hidden),
             "meter": _big_meter(conn, found),
@@ -756,16 +779,19 @@ def _size_pill(row: Mapping[str, Any]) -> dict[str, str] | None:
     return {"text": f"{size_label(size)} · {size} points", "tone": ""} if size else None
 
 
-def _steps(state: str) -> list[dict[str, str]]:
+def _steps(row: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The step bar: a blocked item's step reads blocked, and on whom, never Working."""
+    state = row["state"]
     now = STEP_OF.get(State(state))
+    blocked = state == State.BLOCKED
     return [
         {
-            "label": label,
+            "label": f"Blocked on {waits_on(row)}" if blocked and i == now else label,
             "status": ""
             if now is None
             else "done"
             if i < now or state == State.DONE
-            else "now"
+            else ("blocked" if blocked else "now")
             if i == now
             else "",
         }
@@ -784,6 +810,8 @@ def _big_meter(conn: sqlite3.Connection, row: Mapping[str, Any]) -> dict[str, An
     ratio = meter["ratio"]
     detail = (
         "Past twice its estimate: the Desk returns it to triage."
+        if ratio >= OVER and row.get("mode") == Mode.AUTO
+        else "Past twice its estimate."
         if ratio >= OVER
         else "Past its estimate."
         if ratio > 1

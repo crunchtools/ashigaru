@@ -126,6 +126,8 @@ nav.tabs a[aria-current="page"] { background: var(--ai); color: var(--sheet); }
 .step.done b { background: var(--ai); }
 .step.now b { background: var(--warn); }
 .step.now { color: var(--ink); font-weight: 600; }
+.step.blocked b { background: var(--bad); }
+.step.blocked { color: var(--ink); font-weight: 600; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
 .facts dt { color: var(--ink-2); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

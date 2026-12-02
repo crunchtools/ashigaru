@@ -168,6 +168,24 @@ def test_scotts_own_manual_block_is_his_whoever_it_names(
     assert board(conn) == ([("blocked", work)], [])
 
 
+def test_a_manual_block_that_names_nobody_waits_on_scott(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    """The stored waiter agrees with who_acts, so burn and the page read his blocked work as his (a2194):
+    blocked as manual, handed to him blocked, or filed blocked; named otherwise, it stays named."""
+    blocked, handed, named = make(client, mode="manual"), make(client), make(client, mode="manual")
+    block(conn, blocked)
+    block(conn, handed)
+    block(conn, named, blocked_on="prime")
+    with store.transaction(conn):
+        store.update_item(conn, handed, {"mode": "manual"}, JOSUI)
+    filed = make(client, mode="manual", state="blocked", blocked_reason="needs a key")
+    waits = {
+        work: (store.get_item(conn, work) or {})["blocked_on"] for work in (blocked, handed, named, filed)
+    }
+    assert waits == {blocked: "scott", handed: "scott", named: "prime", filed: "scott"}
+
+
 def test_a_block_named_again_without_a_waiter_goes_back_to_prime(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:
