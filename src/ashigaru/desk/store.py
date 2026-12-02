@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .model import CLOSED, BlockedOn, State, Wrap
+from .model import CLOSED, BlockedOn, Mode, State, Wrap
 
 MIGRATIONS: tuple[str, ...] = (
     """
@@ -934,6 +934,8 @@ def insert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str, so
     fields.setdefault("id", next_id(conn))
     fields.setdefault("state", State.QUEUED)
     fields.setdefault("created_at", at)
+    if fields["state"] == State.BLOCKED and fields.get("blocked_on") is None:
+        fields["blocked_on"] = _waits_on(fields.get("mode"))
     fields = _stamp(_seated({**ITEM_DEFAULTS, **fields}, _asked(fields, actor, at)), at)
     _busy(conn, {**ITEM_DEFAULTS, **fields})
     try:
@@ -983,17 +985,24 @@ def _asked(patch: dict[str, Any], actor: str, at: str) -> dict[str, Any]:
     return {**patch, "question": question, "question_by": question and actor, "question_at": question and at}
 
 
+def _waits_on(mode: str | None) -> BlockedOn:
+    """Who a block that names nobody waits on: Scott for his manual work, as dispatch.who_acts reads
+    it, else Prime."""
+    return BlockedOn.SCOTT if mode == Mode.MANUAL else BlockedOn.PRIME
+
+
 def _blocking(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
-    """Who the item waits on moves with its block: a move to blocked that names nobody waits on Prime,
-    and a move out of blocked waits on no one. Conflict (not-blocked) for a `blocked_on` on an item
-    that stays out of blocked."""
+    """Who the item waits on moves with its block: a move to blocked that names nobody, or a blocked
+    item handed to Scott that names nobody, waits on `_waits_on` its mode, and a move out of blocked
+    waits on no one. Conflict (not-blocked) for a `blocked_on` on an item that stays out of blocked."""
     state = patch.get("state", current["state"])
     if state != State.BLOCKED:
         if patch.get("blocked_on") is not None:
             raise Conflict(f"{current['id']} is {state}: only a blocked item waits on someone", "not-blocked")
         return {**patch, "blocked_on": None} if current.get("blocked_on") is not None else patch
-    if patch.get("state") == State.BLOCKED and "blocked_on" not in patch:
-        return {**patch, "blocked_on": BlockedOn.PRIME}
+    handed = patch.get("mode") == Mode.MANUAL and current.get("mode") != Mode.MANUAL
+    if (patch.get("state") == State.BLOCKED or handed) and "blocked_on" not in patch:
+        return {**patch, "blocked_on": _waits_on(patch.get("mode", current.get("mode")))}
     return patch
 
 

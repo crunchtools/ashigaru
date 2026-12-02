@@ -1065,3 +1065,65 @@ def test_answering_with_no_open_question_is_409(
 ) -> None:
     found = post(signed, conn, desk["queued"], "answer", note="Yes")
     assert found.status_code == HTTPStatus.CONFLICT and "has no open question" in found.text
+
+
+# Work Prime handed Scott, and a blocked item (a2194)
+
+
+def test_work_prime_handed_scott_shows_its_text_and_his_own_hold_does_not(
+    ui: TestClient, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    handed = put(
+        conn,
+        task="Rotate the deploy key",
+        state="blocked",
+        mode="manual",
+        lane=WORKING_LANE,
+        filed_by="josui",
+        blocked_reason="needs Scott's key",
+        extra={"triage": {"size": 2}},
+    )
+    hold = put(conn, task="SECRET-TASK-RH", state="working", mode="manual", lane=WORKING_LANE, seat=HOLDER)
+    page = body(ui, f"/ui/items/{handed}")
+    assert "Rotate the deploy key" in page and "its text stays off this page" not in page
+    mine = body(ui, f"/ui/items/{hold}")
+    assert "SECRET-TASK-RH" not in mine and "its text stays off this page" in mine
+
+
+def test_a_manual_item_past_twice_its_estimate_is_not_threatened_with_triage(
+    conn: sqlite3.Connection,
+) -> None:
+    """The stop rule only returns auto work to triage, so only auto work's meter says it will."""
+    row = {"burn": 22.0, "size": 5, "mode": "manual"}
+    manual, auto = ui_module._big_meter(conn, row), ui_module._big_meter(conn, {**row, "mode": "auto"})
+    assert manual and manual["detail"] == "Past twice its estimate."
+    assert auto and "returns it to triage" in auto["detail"]
+
+
+@pytest.mark.parametrize(
+    ("fields", "who"),
+    [
+        ({"mode": "manual"}, "Scott"),
+        ({"mode": "auto", "blocked_on": "prime", "seat": HOLDER}, "Prime"),
+        ({"mode": "auto", "blocked_on": "seat", "seat": HOLDER}, "Exedore 1 · Max"),
+    ],
+)
+def test_a_blocked_item_reads_blocked_and_on_whom_never_working(
+    ui: TestClient, conn: sqlite3.Connection, fields: dict[str, Any], who: str
+) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(
+        conn,
+        task="Wire the audit",
+        state="blocked",
+        lane=WORKING_LANE,
+        filed_by="josui",
+        blocked_reason="needs a key",
+        **fields,
+    )
+    steps = body(ui, f"/ui/items/{work}").split('<div class="steps"', 1)[1].split("</div>\n  </div>", 1)[0]
+    assert f'class="step blocked"><b></b>Blocked on {who}<' in steps and "Working" not in steps
+    pipe = body(ui, "/ui").split('class="pipe"', 1)[1]
+    card = pipe.split(f'href="/ui/items/{work}"', 1)[1].split("</a>", 1)[0]
+    assert f"Blocked on {who}" in card and ">blocked" in card

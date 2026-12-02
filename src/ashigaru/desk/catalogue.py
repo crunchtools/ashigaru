@@ -151,32 +151,41 @@ def rate(conn: sqlite3.Connection) -> tuple[float | None, float | None]:
 HELD_SPELLS = """
     SELECT e.item_id, e.at, json_extract(e.patch, '$.state') AS state,
         json_extract(e.patch, '$.blocked_on') AS blocked_on,
-        json_type(e.patch, '$.blocked_on') IS NOT NULL AS names_blocked_on
+        json_type(e.patch, '$.blocked_on') IS NOT NULL AS names_blocked_on,
+        json_extract(e.patch, '$.seat') IS NOT NULL AS seated,
+        json_type(e.patch, '$.seat') IS NOT NULL AS names_seat
     FROM events e JOIN json_each(:taken) t ON e.item_id = t.key AND e.at >= t.value
     WHERE json_extract(e.patch, '$.state') IS NOT NULL OR json_type(e.patch, '$.blocked_on') IS NOT NULL
+        OR json_type(e.patch, '$.seat') IS NOT NULL
     ORDER BY e.item_id, e.seq
 """
-"""Each state change of the items since a seat took them, and who each block waits on, in order."""
+"""Each state change of the items since a seat took them, who each block waits on, and each time a
+seat took or let go of them, in order."""
 
 
-def _burning(state: str | None, blocked_on: str | None) -> bool:
-    """A seat's clock runs on an item it holds, and on one blocked on anyone but Scott."""
-    return state in HELD or (state == "blocked" and blocked_on != "scott")
+def _burning(state: str | None, blocked_on: str | None, seated: bool) -> bool:
+    """A seat's clock runs on an item a seat holds: in hand, or blocked on anyone but Scott."""
+    return seated and (state in HELD or (state == "blocked" and blocked_on != "scott"))
 
 
 def held_hours(conn: sqlite3.Connection, items: list[dict[str, Any]], now: datetime) -> dict[str, float]:
     """The hours a seat has held each item since it took it: its spells in `assigned` or `working`, or
     blocked on anyone but Scott, summed. A spell ends when the item moves on (to review, closed, or
-    blocked on Scott) and one still open runs to now, so time waiting on Prime's merge or release, or
-    on Scott's answer, is not the seat's, and a fix-up after review, or a wait on CI, is."""
+    blocked on Scott) or no seat holds it, and one still open runs to now, so time waiting on Prime's
+    merge or release, on Scott's answer, or on no seat at all is not the seat's, and a fix-up after
+    review, or a wait on CI, is."""
     taken = {item["id"]: item["assigned_at"] for item in items if item.get("id") and item.get("assigned_at")}
     hours = dict.fromkeys(taken, 0.0)
     since: dict[str, datetime | None] = dict.fromkeys(taken)
-    state: dict[str, tuple[str | None, str | None]] = dict.fromkeys(taken, (None, None))
+    state: dict[str, tuple[str | None, str | None, bool]] = dict.fromkeys(taken, (None, None, True))
     for row in conn.execute(HELD_SPELLS, {"taken": json.dumps(taken)}).fetchall():
         item, at, start = row["item_id"], parse(row["at"]), since[row["item_id"]]
-        was, on = state[item]
-        state[item] = (row["state"] or was, row["blocked_on"] if row["names_blocked_on"] else on)
+        was, on, seated = state[item]
+        state[item] = (
+            row["state"] or was,
+            row["blocked_on"] if row["names_blocked_on"] else on,
+            bool(row["seated"]) if row["names_seat"] else seated,
+        )
         if _burning(*state[item]):
             since[item] = start or at
         elif start is not None:

@@ -483,6 +483,23 @@ def test_a_block_on_scott_stops_the_clock_and_any_other_does_not(
     assert burned == pytest.approx(3.5 / per_hour, abs=0.2), "hours waiting on Scott are not the seat's"
 
 
+def test_the_clock_stops_when_no_seat_holds_a_blocked_item(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """Seat time is a seat's: a block on Prime that no seat holds, and a manual item handed to Scott,
+    burn nothing (a2194)."""
+    item = held_for(conn, client, 6.0)
+    per_hour, _ = catalogue.rate(conn)
+    assert per_hour is not None
+    with store.transaction(conn):
+        when = _stamp(datetime.now(UTC) - timedelta(hours=5))
+        store.update_item(conn, item, {"state": "blocked", "blocked_on": "prime", "at": when}, JOSUI)
+        when = _stamp(datetime.now(UTC) - timedelta(hours=4))
+        store.update_item(conn, item, {"seat": None, "mode": "manual", "at": when}, JOSUI)
+    burned = client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["burn"]
+    assert burned == pytest.approx(2.0 / per_hour, abs=0.2), "four hours with no seat are no seat's"
+
+
 def test_a_seat_waiting_on_scott_is_not_stopped(client: TestClient, conn: sqlite3.Connection) -> None:
     item = held_for(conn, client, 10 * envelope(conn))
     with store.transaction(conn):
