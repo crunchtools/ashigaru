@@ -38,7 +38,10 @@ seat-state.json hooks and keep their rules.
                   NEXT_CHECK_IN; a busy or held seat is asked again with
                   backoff. On a 409 stale-session it stops silently if the
                   Desk names a newer session as the seat's (a /clear), else
-                  exits 2 with a notice that the Desk ended this session. A
+                  exits 2 with a notice that the Desk ended this session,
+                  once a session by the same tmpfs mark `stop` keeps: every
+                  Stop starts another `next`, so without it an ended seat
+                  left alone woke itself on every turn it ended (a2181). A
                   startup or clear session that session-start did not mark
                   registered (its POST ran out of time), and is still the
                   latest session session-start recorded, is not the older
@@ -447,8 +450,10 @@ def _next(
     """The brief of the item the Desk hands this seat, or None once the wait runs out. Every request
     ends before NEXT_SECONDS, so no claim lands on a hook already gone. While the seat cannot take work
     it checks in every NEXT_CHECK_IN, which keeps its lease. On a stale-session answer it returns the
-    notice for the model, unless the answer names another session as the seat's: a newer session on
-    this seat (`session` is this one) took over, and it stops silently. `source` is that of a new
+    notice for the model, once a session (`_mark_told_once`, shared with `stop`: each Stop starts a
+    `next`, so a notice every time would wake the seat on every turn it ends), unless the answer names
+    another session as the seat's: a newer session on this seat (`session` is this one) took over,
+    and it stops silently. `source` is that of a new
     session (startup, clear): until an answer that is not stale-session proves the Desk has it, and
     marks it, such an answer with no mark registers it (`_Rejoin`), and it asks again. A rejoin
     refused (a 4xx but 408 and 429, another 409) is said on stderr and tried again at the check-in cadence;
@@ -480,7 +485,9 @@ def _next(
                 return brief
             time.sleep(NEXT_PAUSE)
     except _Stale as stale:
-        return None if stale.superseded(session) else _stale(stale.detail)
+        if stale.superseded(session) or not _mark_told_once(session, state):
+            return None
+        return _stale(stale.detail)
     except _Deadline:
         return None
 
