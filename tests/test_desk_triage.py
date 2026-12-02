@@ -110,6 +110,22 @@ def test_a_hold_is_scotts_and_a_duplicate_closes(client: TestClient, keys: Keys)
     assert again.status_code == CONFLICT and again.json()["code"] == "not-triage"
 
 
+def test_a_held_item_whose_pr_merges_stays_held_for_scott(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    held = in_triage(client)
+    triaged(client, keys, held, size=2, task=TASK, hold="an outsider's change to the release workflow")
+    pr = IntakeItem(f"{REPO}#997", "t", "u", "github", REPO, Kind.STORY, merged=True, head="cd" * 20)
+    with store.transaction(conn):
+        store.update_item(conn, held, {"pr": pr.subject_key}, JOSUI)
+        subjects.record(conn, pr, "webhook")
+        subjects.settle(conn)
+    found = store.get_item(conn, held) or {}
+    assert (found["state"], found["mode"], found["verified_by"]) == ("triage", "manual", None)
+    assert found["landed_at"] and found["extra"]["triage"]["awaiting"] == "held"
+    assert needs(client, keys) == [("triage-held", held)]
+
+
 def test_only_an_admin_triages(client: TestClient, keys: Keys) -> None:
     item = in_triage(client)
     refused = client.post(f"/v1/items/{item}/triage", headers=keys[MINE], json={"size": 1, "task": TASK})

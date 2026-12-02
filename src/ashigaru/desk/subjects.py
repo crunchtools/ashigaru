@@ -10,8 +10,8 @@ A subject intake did not queue because a seat may have opened it carries `unlink
 (intake.unlinked lists those no item names); recording never touches it.
 
 Settling never touches what a person holds. A seat's item whose subject or PR
-merged is marked `landed_at` and waits for its wrap, and so does one the stop
-rule took back and holds for Scott: the hold is his, merged or not. A seatless item nobody has
+merged is marked `landed_at` and waits for its wrap, and so does one triage holds for Scott, by its
+verdict or because the stop rule took it back: the hold is his, merged or not. A seatless item nobody has
 started (auto, or manual still queued or proposed) is closed: done when its
 subject merged (or, for an issue, closed), wontdo when its PR closed unmerged.
 One settling closed (by the event history, not by `verified_by`, which others
@@ -59,18 +59,16 @@ UPSERT = """
 """
 
 OPEN = "coalesce(i.wrap, '') != 'cleared' AND i.state NOT IN ('done', 'wontdo', 'abandoned')"
-STOPPED = (
-    "i.state = 'triage' AND json_extract(i.extra, '$.stop.reason') IS NOT NULL"
-    " AND json_extract(i.extra, '$.triage.awaiting') IS 'held'"
-)
-"""The stop rule took the item back from its seat and holds it for Scott (dispatch.halt)."""
+HOLD = "i.state = 'triage' AND json_extract(i.extra, '$.triage.awaiting') IS 'held'"
+"""Triage holds the item for Scott: its verdict held it (triage._routed), or the stop rule took it
+back from its seat (dispatch.halt)."""
 PARKED = (
-    f"i.seat IS NULL AND (i.mode = 'auto' OR i.state IN ('proposed', 'triage', 'queued')) AND NOT ({STOPPED})"
+    f"i.seat IS NULL AND (i.mode = 'auto' OR i.state IN ('proposed', 'triage', 'queued')) AND NOT ({HOLD})"
 )
 """Nobody holds the item: settling closes it, as nobody would. A manual one waiting for Scott counts;
 one he has started (assigned, working, blocked, review) is his, and is only marked landed. One in
-triage is nobody's yet, so it settles too, unless the stop rule holds it for Scott (STOPPED): that one
-is his call too, its merge or not, and is only marked landed."""
+triage is nobody's yet, so it settles too, unless triage holds it for Scott (HOLD): that one is his
+call too, its merge or not, and is only marked landed."""
 UNHELD = (State.PROPOSED, State.TRIAGE, State.QUEUED)
 CLOSED_HERE = """(
     SELECT e.actor || ' ' || e.source FROM events e
@@ -205,7 +203,7 @@ def transition(due: dict[str, Any]) -> dict[str, Any]:
     if due["due_state"] == SubjectState.OPEN:
         return {"source_closed_at": None}
     started = due["mode"] != Mode.AUTO and due["state"] not in UNHELD  # Scott's, under way
-    if due["seat"] is not None or started or _stopped(due):
+    if due["seat"] is not None or started or _held(due):
         return {"landed_at": store.now()}
     if due["due_state"] == SubjectState.MERGED:
         state, why = State.DONE, f"merged at {(due['due_head'] or '')[:12]}".strip()
@@ -218,10 +216,9 @@ def transition(due: dict[str, Any]) -> dict[str, Any]:
     return {"state": state, "result": due["result"] or why, "verified_by": ACTOR}
 
 
-def _stopped(item: dict[str, Any]) -> bool:
-    """STOPPED, of a decoded item."""
-    stop, asked = item["extra"].get("stop") or {}, item["extra"].get("triage") or {}
-    return item["state"] == State.TRIAGE and bool(stop.get("reason")) and asked.get("awaiting") == "held"
+def _held(item: dict[str, Any]) -> bool:
+    """HOLD, of a decoded item."""
+    return item["state"] == State.TRIAGE and (item["extra"].get("triage") or {}).get("awaiting") == "held"
 
 
 def recut(conn: sqlite3.Connection, key: str | None = None) -> list[str]:
