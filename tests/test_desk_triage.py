@@ -266,6 +266,26 @@ def test_past_twice_the_envelope_goes_back_to_triage_held(
     assert needs(client, keys) == [("triage-held", item)]
 
 
+@pytest.mark.parametrize("merged_first", [True, False])
+def test_a_landed_item_sent_back_stays_held_for_scott(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path, merged_first: bool
+) -> None:
+    item = held_for(conn, client, 2.0)
+    pr = IntakeItem(f"{REPO}#998", "t", "u", "github", REPO, Kind.STORY, merged=True, head="ab" * 20)
+    with store.transaction(conn):
+        store.update_item(conn, item, {"pr": pr.subject_key}, JOSUI)
+        subjects.record(conn, pr, "webhook")
+        if merged_first:  # it landed while its seat held it, then ran on past its stop mark
+            subjects.settle(conn)
+    assert reconcile.triage_pass(str(db))["stopped"] == 1
+    with store.transaction(conn):
+        subjects.settle(conn)
+    found = store.get_item(conn, item) or {}
+    assert (found["state"], found["seat"], found["verified_by"]) == ("triage", None, None)
+    assert found["landed_at"] and found["extra"]["triage"]["awaiting"] == "held"
+    assert needs(client, keys) == [("triage-held", item)]
+
+
 def envelope(conn: sqlite3.Connection, size: int = 1) -> float:
     """The hours the stop rule measures an item of `size` against."""
     hours, _ = triage._envelope(size, catalogue.envelopes(conn), catalogue.rate(conn))
