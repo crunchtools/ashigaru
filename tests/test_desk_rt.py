@@ -571,7 +571,8 @@ def test_an_item_closed_done_resolves_its_ticket_at_once_not_at_the_next_sweep(
     closed = desk.patch(f"/v1/items/{outcome}", headers=keys["Josui Prime"], json={"state": "done"})
     assert closed.status_code == OK, closed.text
     assert eventually(lambda: resolved_puts(fake_rt)) == [(7, {"Status": "resolved"})]
-    assert "finished_at_source" in item_for(conn, "RT#7")["extra"]
+    # The PUT lands before the close is recorded: wait for the record, not just the PUT.
+    assert eventually(lambda: "finished_at_source" in item_for(conn, "RT#7")["extra"])
 
 
 def test_every_new_delivery_wakes_the_write_back(

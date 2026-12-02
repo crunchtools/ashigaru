@@ -53,7 +53,10 @@ def test_a_silent_turn_past_the_limit_ends_without_touching_updated_at(
 
 
 @pytest.mark.parametrize(
-    ("started", "written"), [(ago(hours=4), ago(minutes=2)), (ago(hours=1), ago(minutes=30))]
+    ("started", "written"),
+    [(ago(hours=4), ago(minutes=2)), (ago(hours=1), ago(minutes=30))],
+    # Named, not the times: xdist's workers collect separately and must agree on every id.
+    ids=["heard-from", "within-the-limit"],
 )
 def test_a_turn_still_heard_from_or_within_the_limit_is_left(
     conn: sqlite3.Connection, db: Path, started: str, written: str
