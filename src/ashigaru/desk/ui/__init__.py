@@ -828,21 +828,27 @@ def _forge_url(key: str, kind: str) -> str | None:
 
 def _event(event: Mapping[str, Any], hidden: bool) -> dict[str, Any]:
     """One history line: who, and what moved; free text only when the item is not private. `quiet`
-    when it changed only BOOKKEEPING."""
+    when it changed only BOOKKEEPING. `full` is the line with its quotes unclipped, when clipping cut
+    one, for the page to open on a tap."""
     patch = event["patch"]
     shown = [key for key in FIELDS if not (hidden and key == "pr")]
     named = [f"{key} {patch[key]}" for key in shown if patch.get(key) not in (None, "")]
     if "created_at" in patch:
         named.insert(0, "created")
-    spoken = [] if hidden else [f"“{_clip(patch[key], TEXT_WIDTH)}”" for key in SPOKEN if patch.get(key)]
+    said = [] if hidden else [str(patch[key]).strip() for key in SPOKEN if patch.get(key)]
+    spoken = [f"“{_clip(text, TEXT_WIDTH)}”" for text in said]
     rest = sorted(set(patch) - set(FIELDS) - set(SPOKEN) - QUIET - {"created_at"})
     if not named and not spoken:
         named = [("changed " + ", ".join(rest)) if rest else "touched"]
     when = re.match(r"\d{4}-(\d\d-\d\d)T(\d\d:\d\d)", event["at"])
+    head = f"{event['actor']}: "
     return {
         "at": f"{when[1]} {when[2]} UTC" if when else event["at"],
         "iso": event["at"],
-        "text": f"{event['actor']}: " + " · ".join([*named, *spoken]),
+        "text": head + " · ".join([*named, *spoken]),
+        "full": head + " · ".join([*named, *(f"“{text}”" for text in said)])
+        if any(len(" ".join(text.split())) > TEXT_WIDTH for text in said)
+        else None,
         "quiet": set(patch) <= BOOKKEEPING,
     }
 

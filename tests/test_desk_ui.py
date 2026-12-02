@@ -988,6 +988,27 @@ def test_bookkeeping_is_behind_show_all(ui: TestClient, conn: sqlite3.Connection
     assert "changed check_after" in everything and "changed extra, verified_by" in everything
 
 
+def test_a_long_history_line_opens_to_its_whole_text(
+    ui: TestClient, conn: sqlite3.Connection, working: str
+) -> None:
+    told = "Wiring the audit step <b>now</b>. " + "Then the retries. " * 20 + "And the very end."
+    reported(conn, working, told)
+    page = body(ui, f"/ui/items/{working}")
+    line = page.split('<details class="whole">', 1)[1].split("</details>", 1)[0]
+    clipped, whole = line.split("</summary>", 1)
+    assert "…" in clipped and "And the very end." not in clipped
+    assert "And the very end.”" in whole, "the whole text, unclipped"
+    assert "&lt;b&gt;now&lt;/b&gt;" in whole and "<b>now</b>" not in page, "escaped as the page escapes"
+
+
+def test_a_short_history_line_has_nothing_to_open(
+    ui: TestClient, conn: sqlite3.Connection, working: str
+) -> None:
+    reported(conn, working, "Wiring the audit step")
+    page = body(ui, f"/ui/items/{working}")
+    assert "Wiring the audit step" in page and '<details class="whole">' not in page
+
+
 def test_a_history_with_no_bookkeeping_has_no_show_all(ui: TestClient, conn: sqlite3.Connection) -> None:
     page = body(ui, f"/ui/items/{put(conn, task='Plain', mode='auto')}")
     assert "Josui Prime: created" in page and "Show all" not in page
