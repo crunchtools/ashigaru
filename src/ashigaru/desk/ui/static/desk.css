@@ -136,6 +136,11 @@ nav.tabs a[aria-current="page"] { background: var(--ai); color: var(--sheet); }
 .timeline li { display: grid; gap: 2px; position: relative; }
 .timeline li::before { content: ""; position: absolute; left: -20px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--sheet); border: 2px solid var(--ai); }
 .timeline time { font-family: var(--f-mono); font-size: 12px; color: var(--ink-2); }
+.timeline .whole summary { cursor: pointer; overflow-wrap: anywhere; }
+.timeline .whole summary:focus-visible { outline: 2px solid var(--ai); outline-offset: 2px; border-radius: 2px; }
+.timeline .whole .fewer, .timeline .whole[open] .clipped { display: none; }
+.timeline .whole[open] .fewer { display: inline; color: var(--ink-2); font-size: 12px; }
+.timeline .whole p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .panel .label + .timeline, .panel .label + .empty { margin-top: 8px; display: grid; }
 
 /* seats */

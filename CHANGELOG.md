@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The Board's last station is titled "Shipped Recently (24 Hours)", not "Shipped today": it always held the last 24 hours, not the calendar day (a2170).
+- A History line on the Item page whose quoted text was clipped with "…" opens to the whole of it on a tap or Enter, and closes again with "Show less" (a2170).
 - The stop rule lets a seat finish its turn (a2151). Past twice its envelope, an item a seat holds mid-turn stays with it until that turn ends, so the seat can push its branch and report where the work is; then the item goes back to triage, held for Scott, and the session ends, from the Stop hook or the next pass that finds the seat idle. The grace ends at the latest 30 minutes after it began or 50 points of its envelope later, whatever the turn is doing. Before, the session ended at once and a push hook in flight was refused, stranding finished commits. An XL, which had no envelope and so was never stopped, now has its points at the catalogue's rate per point: past twice that it keeps running and lists under NEEDS YOU as `checkpoint`; past three times it goes back like any other, with the same grace, unless Scott raised its size first. A mark whose item falls back under its envelope clears.
 - The README's Development commands run the gate image's own checks, so they work on a seat behind the gateway; the old recipe pulled from Docker Hub and its tests lacked the Desk's dependencies and `git` (a2127).
 - Work goes amber (`stalled`) after 15 minutes without a word on the item, not 30, and an active turn alone no longer counts as progress (Scott, 2026-12-01).

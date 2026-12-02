@@ -96,7 +96,7 @@ PAGES = ("board", "item", "seats")
 SHIPPED_FOR = timedelta(days=1)
 """How long a done item stays on the board's last station."""
 SHIPPED_READ = 200
-"""How many of the newest done items the board reads to find the last day's."""
+"""How many of the newest done items the board reads to find those of the last 24 hours."""
 HISTORY = 60
 """How many of an item's latest events its page shows."""
 TITLE_WIDTH = 140
@@ -125,14 +125,14 @@ STAGES = (
     ("Queued", (State.QUEUED,), "Nothing queued."),
     ("Working", (State.ASSIGNED, State.WORKING, State.BLOCKED), "No seat is working."),
     ("Finished", (State.REVIEW,), "Nothing waits to merge."),
-    ("Shipped", (State.DONE,), "Nothing shipped today."),
+    ("Shipped", (State.DONE,), "Nothing shipped in the last 24 hours."),
 )
 """The pipeline, left to right: each stage's label, the states it holds, and what an empty station
 says. The board's stations and an item's step bar both come from it; the board's last station holds
-only the done items of the last day."""
+only the done items of the last 24 hours."""
 STEP_OF = {state: i for i, (_, states, _) in enumerate(STAGES) for state in states}
 HOT = ("Working", "Finished")
-SHIPPED = "Shipped today"
+SHIPPED = "Shipped Recently (24 Hours)"
 """The board's last station: its done items carry the seal."""
 NEEDS_TITLE = {
     "blocked": "Blocked",
@@ -349,7 +349,7 @@ SAID = {
 
 
 def board(conn: sqlite3.Connection) -> dict[str, Any]:
-    """NEEDS YOU, a station per stage (the last, the done items of the last day, sealed), and the
+    """NEEDS YOU, a station per stage (the last, the done items of the last 24 hours, sealed), and the
     tally."""
     found, roster = dispatch.status(conn, settle=False), _roster(conn)
     owned = _owners(roster)
@@ -828,21 +828,27 @@ def _forge_url(key: str, kind: str) -> str | None:
 
 def _event(event: Mapping[str, Any], hidden: bool) -> dict[str, Any]:
     """One history line: who, and what moved; free text only when the item is not private. `quiet`
-    when it changed only BOOKKEEPING."""
+    when it changed only BOOKKEEPING. `full` is the line with its quotes unclipped, when clipping cut
+    one, for the page to open on a tap."""
     patch = event["patch"]
     shown = [key for key in FIELDS if not (hidden and key == "pr")]
     named = [f"{key} {patch[key]}" for key in shown if patch.get(key) not in (None, "")]
     if "created_at" in patch:
         named.insert(0, "created")
-    spoken = [] if hidden else [f"“{_clip(patch[key], TEXT_WIDTH)}”" for key in SPOKEN if patch.get(key)]
+    said = [] if hidden else [str(patch[key]).strip() for key in SPOKEN if patch.get(key)]
+    spoken = [f"“{_clip(text, TEXT_WIDTH)}”" for text in said]
     rest = sorted(set(patch) - set(FIELDS) - set(SPOKEN) - QUIET - {"created_at"})
     if not named and not spoken:
         named = [("changed " + ", ".join(rest)) if rest else "touched"]
     when = re.match(r"\d{4}-(\d\d-\d\d)T(\d\d:\d\d)", event["at"])
+    head = f"{event['actor']}: "
     return {
         "at": f"{when[1]} {when[2]} UTC" if when else event["at"],
         "iso": event["at"],
-        "text": f"{event['actor']}: " + " · ".join([*named, *spoken]),
+        "text": head + " · ".join([*named, *spoken]),
+        "full": head + " · ".join([*named, *(f"“{text}”" for text in said)])
+        if any(len(" ".join(text.split())) > TEXT_WIDTH for text in said)
+        else None,
         "quiet": set(patch) <= BOOKKEEPING,
     }
 

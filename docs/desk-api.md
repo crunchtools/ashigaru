@@ -154,8 +154,8 @@ pages. The secret opens nothing under `/v1`, `/mcp` or `/webhook/`, and an API k
 
 | Route | |
 |---|---|
-| `GET /ui` | the Board: NEEDS YOU, then the pipeline as six stations (Intake, Triage, Queued, Working, Review, Shipped today), each card with its seat, a pill and a burn meter (full at twice its size's envelope, the tick at the envelope); shipped work carries the seal |
-| `GET /ui/items/{id}` | one item: its phase, burn against its envelope, facts (seat, blocker, PR and its state, source, done-when, NEXT, result) and its last 60 events; 404 for none |
+| `GET /ui` | the Board: NEEDS YOU, then the pipeline as six stations (Intake, Triage, Queued, Working, Review, Shipped Recently (24 Hours)), each card with its seat, a pill and a burn meter (full at twice its size's envelope, the tick at the envelope); shipped work carries the seal |
+| `GET /ui/items/{id}` | one item: its phase, burn against its envelope, facts (seat, blocker, PR and its state, source, done-when, NEXT, result) and its last 60 events, a line whose quoted text was clipped opening to the whole of it on a tap; 404 for none |
 | `GET /ui/seats` | every seat by host: status, its work, context use, last check-in and session cost |
 | `GET /ui/fragment/{page}` | the live part of `board`, `seats` or `item` (`?id=`) alone, which the page's script swaps in every 15 s; `X-Desk-Updated` says when its data was read |
 | `GET /ui/static/{file}` | `desk.css` and `desk.js`, behind the same front |

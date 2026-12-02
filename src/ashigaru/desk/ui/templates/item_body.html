@@ -36,7 +36,7 @@
   <div><span class="label">History</span>
     {% if item.history %}
     <ol class="timeline">
-      {% for h in item.history %}<li><time datetime="{{ h.iso }}">{{ h.at }}</time>{{ h.text }}</li>
+      {% for h in item.history %}<li><time datetime="{{ h.iso }}">{{ h.at }}</time>{% if h.full %}<details class="whole"><summary><span class="clipped">{{ h.text }}</span><span class="fewer">Show less</span></summary><p>{{ h.full }}</p></details>{% else %}{{ h.text }}{% endif %}</li>
       {% endfor %}
     </ol>
     {% else %}
@@ -45,7 +45,7 @@
     {% if item.all_history %}
     <details class="all-history"><summary>Show all {{ item.all_history | length }}, bookkeeping included</summary>
       <ol class="timeline">
-        {% for h in item.all_history %}<li><time datetime="{{ h.iso }}">{{ h.at }}</time>{{ h.text }}</li>
+        {% for h in item.all_history %}<li><time datetime="{{ h.iso }}">{{ h.at }}</time>{% if h.full %}<details class="whole"><summary><span class="clipped">{{ h.text }}</span><span class="fewer">Show less</span></summary><p>{{ h.full }}</p></details>{% else %}{{ h.text }}{% endif %}</li>
         {% endfor %}
       </ol>
     </details>
