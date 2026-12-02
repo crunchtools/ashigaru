@@ -204,7 +204,8 @@ def transition(due: dict[str, Any]) -> dict[str, Any]:
         return {"state": State.QUEUED, "result": None, "verified_by": None, "closed_at": None}
     if due["due_state"] == SubjectState.OPEN:
         return {"source_closed_at": None}
-    if due["seat"] is not None or due["mode"] != Mode.AUTO and due["state"] not in UNHELD or _stopped(due):
+    started = due["mode"] != Mode.AUTO and due["state"] not in UNHELD  # Scott's, under way
+    if due["seat"] is not None or started or _stopped(due):
         return {"landed_at": store.now()}
     if due["due_state"] == SubjectState.MERGED:
         state, why = State.DONE, f"merged at {(due['due_head'] or '')[:12]}".strip()
