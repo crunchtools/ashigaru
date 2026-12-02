@@ -17,12 +17,20 @@
       - seat_network is defined
       - seat_services_dir is defined
       - seat_pools is defined
-      - seat_fence_ssh.max is defined and seat_fence_ssh.vertex is defined
       - seat_desktops is defined
       - seat_root_from is defined
     fail_msg: "host_vars for {{ inventory_hostname }} are incomplete (worker/README.md, Inventory)"
 
-- name: Seat ssh stays inside this server's boundary
+- name: seat_fence_ssh is gone from the inventory
+  ansible.builtin.assert:
+    that: seat_fence_ssh is not defined
+    fail_msg: >-
+      {{ inventory_hostname }} still defines seat_fence_ssh: remove it. Seat ssh
+      now goes through the gateway's ssh egress, whose grants and the seat-ssh
+      keys bound it, and the seat fence no longer has an ssh list (a2171).
+    quiet: true
+
+- name: No seat_access_targets entry names a desktop
   ansible.builtin.import_tasks: boundary.yml
 
 - name: Installed packages

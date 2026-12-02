@@ -1,5 +1,5 @@
-"""The Worker's seat ssh boundary (a2070, #292): access follows the server a
-seat runs on, not its billing, and seat-ssh alone writes a desktop's keys.
+"""The Worker's seat ssh boundary (a2070, #292; a2171): the gateway's ssh grants
+bound which servers a seat reaches, and seat-ssh alone writes a desktop's keys.
 The filters are pure Python; the roles are read as text to prove they use them."""
 
 import importlib.util
@@ -20,48 +20,28 @@ seat_access = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(seat_access)
 
 DESKTOPS = {"dolza": ["192.0.2.20"], "breetai": ["192.0.2.30"]}
-GLOVAL = "192.0.2.1 . 22"
-BOTH_DESKTOPS = [GLOVAL, "192.0.2.20 . 22", "192.0.2.30 . 22"]
 SERVERS = [{"host": "gloval", "users": ["root"], "kinds": ["max", "vertex", "prime"]}]
 
 
-def violations(host: str, fence: dict, targets: list | None = None) -> list[str]:
-    return seat_access.seat_boundary_violations(
-        host, fence, DESKTOPS, SERVERS if targets is None else targets
-    )
+def violations(targets: list | None = None) -> list[str]:
+    return seat_access.seat_boundary_violations(DESKTOPS, SERVERS if targets is None else targets)
 
 
 class BoundaryTest(unittest.TestCase):
-    def test_an_exedore_inventory_that_names_dolza_is_rejected(self) -> None:
-        found = violations("exedore", {"max": [GLOVAL, "192.0.2.20 . 22"], "vertex": [GLOVAL]})
-        self.assertEqual(found, ["exedore is not a desktop: seat_fence_ssh.max must not reach dolza"])
-
-    def test_exedore_reaching_only_servers_holds(self) -> None:
-        self.assertEqual(violations("exedore", {"max": [GLOVAL], "vertex": [GLOVAL]}), [])
-
-    def test_a_desktop_reaches_both_desktops_whatever_the_billing(self) -> None:
-        self.assertEqual(violations("dolza", {"max": BOTH_DESKTOPS, "vertex": BOTH_DESKTOPS}), [])
-
-    def test_a_desktops_max_list_missing_its_own_desktop_is_rejected(self) -> None:
-        # a1769's mistake: billing, not the server, locked Dolza's Max seats out of Dolza.
-        found = violations("dolza", {"max": [GLOVAL, "192.0.2.30 . 22"], "vertex": BOTH_DESKTOPS})
-        self.assertEqual(found, ["dolza is a desktop: seat_fence_ssh.max must reach dolza (192.0.2.20)"])
+    def test_servers_only_holds(self) -> None:
+        self.assertEqual(violations(), [])
 
     def test_seat_access_targets_naming_a_desktop_is_rejected(self) -> None:
         targets = [*SERVERS, {"host": "dolza", "users": ["root"], "kinds": ["vertex"]}]
-        found = violations("exedore", {"max": [GLOVAL], "vertex": [GLOVAL]}, targets)
-        self.assertEqual(found, ["seat_access_targets names desktop dolza: seat-ssh alone writes its keys"])
-
-    def test_the_example_inventory_holds(self) -> None:
-        text = (WORKER / "inventory.example" / "host_vars" / "desk1.yml").read_text()
-        fence = {
-            k: re.findall(r'"([^"]+)"', v) for k, v in re.findall(r"^  (max|vertex): (\[.*\])$", text, re.M)
-        }
-        self.assertEqual(set(fence), {"max", "vertex"})
-        found = seat_access.seat_boundary_violations(
-            "desk1", fence, {"desk1": ["192.0.2.20"]}, [{"host": "server1"}]
+        self.assertEqual(
+            violations(targets), ["seat_access_targets names desktop dolza: seat-ssh alone writes its keys"]
         )
-        self.assertEqual(found, [])
+
+    def test_the_example_inventory_has_no_fence_ssh_list(self) -> None:
+        text = (WORKER / "inventory.example" / "host_vars" / "desk1.yml").read_text()
+        self.assertNotIn("seat_fence_ssh", text)
+        vm = (WORKER / "tests" / "vm" / "inventory" / "host_vars" / "vm.yml").read_text()
+        self.assertNotIn("seat_fence_ssh", vm)
 
 
 class DesktopKeysTest(unittest.TestCase):
@@ -115,21 +95,21 @@ ANSIBLE_PLAYBOOK = Path(sys.executable).parent / "ansible-playbook"
 
 
 class BoundaryThroughAnsibleTest(unittest.TestCase):
-    """seat_host's boundary.yml, run by Ansible with the Worker's ansible.cfg: the
-    filter plugin loads and the assert passes or fails with its message."""
+    """seat_host's boundary.yml and its seat_fence_ssh assert, run by Ansible with
+    the Worker's ansible.cfg: the filter plugin loads and the asserts pass or fail
+    with their messages."""
 
-    def play(self, host: str, fence: dict) -> subprocess.CompletedProcess:
+    def play(self, task: Path, extra: dict) -> subprocess.CompletedProcess:
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         hostvars = {
             "ansible_connection": "local",
             "ansible_python_interpreter": sys.executable,
-            "seat_fence_ssh": fence,
             "seat_desktops": DESKTOPS,
             "seat_access_targets": SERVERS,
+            **extra,
         }
-        (tmp / "inventory.json").write_text(json.dumps({"all": {"hosts": {host: hostvars}}}))
-        task = WORKER / "roles" / "seat_host" / "tasks" / "boundary.yml"
+        (tmp / "inventory.json").write_text(json.dumps({"all": {"hosts": {"exedore": hostvars}}}))
         play = [
             {"hosts": "all", "gather_facts": False, "tasks": [{"ansible.builtin.include_tasks": str(task)}]}
         ]
@@ -144,16 +124,31 @@ class BoundaryThroughAnsibleTest(unittest.TestCase):
         argv = [str(ANSIBLE_PLAYBOOK), "-i", str(tmp / "inventory.json"), str(tmp / "play.yml")]
         return subprocess.run(argv, env=env, capture_output=True, text=True, timeout=300)
 
-    def test_a_desktop_reaching_both_desktops_passes(self) -> None:
-        r = self.play("dolza", {"max": BOTH_DESKTOPS, "vertex": BOTH_DESKTOPS})
+    def boundary(self, extra: dict) -> subprocess.CompletedProcess:
+        return self.play(WORKER / "roles" / "seat_host" / "tasks" / "boundary.yml", extra)
+
+    def test_servers_only_passes(self) -> None:
+        r = self.boundary({})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_an_exedore_inventory_that_names_dolza_fails_with_the_message(self) -> None:
-        r = self.play("exedore", {"max": [GLOVAL, "192.0.2.20 . 22"], "vertex": [GLOVAL]})
+    def test_a_desktop_in_seat_access_targets_fails_with_the_message(self) -> None:
+        r = self.boundary({"seat_access_targets": [{"host": "dolza", "users": ["root"]}]})
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn(
-            "exedore is not a desktop: seat_fence_ssh.max must not reach dolza", r.stdout + r.stderr
-        )
+        self.assertIn("seat_access_targets names desktop dolza", r.stdout + r.stderr)
+
+    def test_a_defined_seat_fence_ssh_fails_the_seat_host_assert(self) -> None:
+        tasks = (WORKER / "roles" / "seat_host" / "tasks" / "main.yml").read_text()
+        block = next(b for b in re.split(r"\n(?=- name:)", tasks) if "seat_fence_ssh is not defined" in b)
+        self.assertNotIn("seat_fence_ssh.max", tasks)
+        task = Path(tempfile.mkdtemp()) / "gone.yml"
+        self.addCleanup(shutil.rmtree, task.parent, True)
+        task.write_text("---\n" + block)
+        ok = self.play(task, {})
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        r = self.play(task, {"seat_fence_ssh": {"max": [], "vertex": []}})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("still defines seat_fence_ssh: remove it", " ".join((r.stdout + r.stderr).split()))
+        self.assertIn("a2171", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":
