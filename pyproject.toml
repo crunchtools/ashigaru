@@ -46,6 +46,7 @@ dev = [
     "ashigaru[desk,mcp]",
     "mypy>=1.14",
     "pytest>=8.3",
+    "pytest-xdist>=3.6",
     "pyyaml>=6.0.3",
 ]
 
@@ -106,7 +107,8 @@ tag = "localhost/ashigaru:py315"
 [tool.sdlc.ci.py315]
 kind = "command"
 image = "localhost/ashigaru:py315"
-argv = ["uv", "run", "--locked", "--python", "/usr/bin/python3", "pytest", "-q", "-p", "no:cacheprovider"]
+# -n: across every CPU the lane has, as the gate's own pytest runs (pytest-xdist is in the lock).
+argv = ["uv", "run", "--locked", "--python", "/usr/bin/python3", "pytest", "-q", "-p", "no:cacheprovider", "-n", "auto"]
 env = { UV_PROJECT_ENVIRONMENT = "/tmp/venv", UV_PYTHON_DOWNLOADS = "never" }
 # uv sync fetches uv.lock's wheels from PyPI.
 network = true

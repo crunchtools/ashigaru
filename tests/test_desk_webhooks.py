@@ -482,13 +482,25 @@ def test_a_wait_held_for_a_required_check_ends_on_the_delivery_that_reports_it(
     monkeypatch.setattr(ci, "RECHECK", 60.0)
     required_checks.rules["main"] = ("sdlc ci",)
     app = create_app(db, webhook_secrets={"github": [SECRET]})
+    # The first delivery must land after the waiter's first read, or that read already sees it
+    # and the wake it leaves asks the forge a second time; a sleep only guesses at that.
+    reads: list[None] = []
+    read = ci.result
+
+    def counted(*args: Any) -> Any:
+        found = read(*args)
+        reads.append(None)
+        return found
+
+    monkeypatch.setattr(ci, "result", counted)
 
     async def scenario() -> dict[str, Any]:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://desk") as client:
             params: dict[str, str | int] = {"repo": REPO, "sha": SHA, "timeout": 60}
             waiting = asyncio.create_task(client.get("/v1/ci/wait", headers=keys["ci"], params=params))
-            await asyncio.sleep(0.2)
+            while not reads:
+                await asyncio.sleep(0.01)
             await deliver(client, "check_suite", payload("check_suite", conclusion="success"), "d-1")
             await asyncio.sleep(0.3)
             assert not waiting.done()
