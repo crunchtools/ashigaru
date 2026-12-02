@@ -96,7 +96,7 @@ PAGES = ("board", "item", "seats")
 SHIPPED_FOR = timedelta(days=1)
 """How long a done item stays on the board's last station."""
 SHIPPED_READ = 200
-"""How many of the newest done items the board reads to find the last day's."""
+"""How many of the newest done items the board reads to find those of the last 24 hours."""
 HISTORY = 60
 """How many of an item's latest events its page shows."""
 TITLE_WIDTH = 140
@@ -129,7 +129,7 @@ STAGES = (
 )
 """The pipeline, left to right: each stage's label, the states it holds, and what an empty station
 says. The board's stations and an item's step bar both come from it; the board's last station holds
-only the done items of the last day."""
+only the done items of the last 24 hours."""
 STEP_OF = {state: i for i, (_, states, _) in enumerate(STAGES) for state in states}
 HOT = ("Working", "Finished")
 SHIPPED = "Shipped Recently (24 Hours)"
@@ -349,7 +349,7 @@ SAID = {
 
 
 def board(conn: sqlite3.Connection) -> dict[str, Any]:
-    """NEEDS YOU, a station per stage (the last, the done items of the last day, sealed), and the
+    """NEEDS YOU, a station per stage (the last, the done items of the last 24 hours, sealed), and the
     tally."""
     found, roster = dispatch.status(conn, settle=False), _roster(conn)
     owned = _owners(roster)
