@@ -125,14 +125,14 @@ STAGES = (
     ("Queued", (State.QUEUED,), "Nothing queued."),
     ("Working", (State.ASSIGNED, State.WORKING, State.BLOCKED), "No seat is working."),
     ("Finished", (State.REVIEW,), "Nothing waits to merge."),
-    ("Shipped", (State.DONE,), "Nothing shipped today."),
+    ("Shipped", (State.DONE,), "Nothing shipped in the last 24 hours."),
 )
 """The pipeline, left to right: each stage's label, the states it holds, and what an empty station
 says. The board's stations and an item's step bar both come from it; the board's last station holds
 only the done items of the last day."""
 STEP_OF = {state: i for i, (_, states, _) in enumerate(STAGES) for state in states}
 HOT = ("Working", "Finished")
-SHIPPED = "Shipped today"
+SHIPPED = "Shipped Recently (24 Hours)"
 """The board's last station: its done items carry the seal."""
 NEEDS_TITLE = {
     "blocked": "Blocked",

@@ -97,7 +97,15 @@ def body(ui: TestClient, path: str) -> str:
 
 def test_the_board_shows_needs_you_and_every_station(ui: TestClient, seeded: dict[str, str]) -> None:
     page = body(ui, "/ui")
-    for label in ("Needs you", "Intake", "Triage", "Queued", "Working", "Finished", "Shipped today"):
+    for label in (
+        "Needs you",
+        "Intake",
+        "Triage",
+        "Queued",
+        "Working",
+        "Finished",
+        "Shipped Recently (24 Hours)",
+    ):
         assert label in page
     shown = (
         "Retry PyPI timeouts in the audit step",
