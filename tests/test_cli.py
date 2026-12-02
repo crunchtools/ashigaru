@@ -1396,7 +1396,7 @@ def test_next_tells_the_model_its_session_was_ended(
     waking: FakeDesk, capsys: pytest.CaptureFixture[str]
 ) -> None:
     waking.on("POST", NEXT, stale())
-    assert hook("next", {}) == hooks.WAKE
+    assert hook("next", {"session_id": "s1"}) == hooks.WAKE
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err.startswith(
         f"{hooks.WAKE_MARK}\nAshigaru Desk: this session is stale: the Desk"
@@ -1411,6 +1411,44 @@ def test_next_stops_silently_when_a_newer_session_took_the_seat(
     assert hook("next", {"session_id": "s1"}) == 0
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err == "" and len(waking.calls("POST", NEXT)) == 1
+
+
+def test_an_ended_seat_left_alone_wakes_once_not_every_turn(
+    waking: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """a2181: every Stop starts a `next`, and each answered stale-session woke the seat again, so an
+    ended seat looped on "needs a /clear" until someone cleared it. Whichever hook tells it first
+    wakes it; every later Stop and `next` of that session passes, and a new session is told again."""
+    waking.on("PATCH", "/v1/seats/Max%201", took_over(None))
+    waking.on("POST", NEXT, took_over(None))
+    assert hook("next", {"hook_event_name": "Stop", "session_id": "s1"}) == hooks.WAKE
+    assert capsys.readouterr().err.startswith(f"{hooks.WAKE_MARK}\nAshigaru Desk: this session is stale")
+    for _ in range(3):
+        assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1"}) == 0
+        assert hook("next", {"hook_event_name": "Stop", "session_id": "s1"}) == 0
+        assert "this session is stale" not in capsys.readouterr().err
+    assert hook("next", {"hook_event_name": "Stop", "session_id": "s2"}) == hooks.WAKE
+
+
+def test_a_stale_next_told_after_its_stop_stays_quiet(
+    waking: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The Stop's own notice is the one wake: the `next` that Stop started says nothing."""
+    waking.on("PATCH", "/v1/seats/Max%201", took_over(None))
+    waking.on("POST", NEXT, took_over(None))
+    assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1"}) == hooks.WAKE
+    capsys.readouterr()
+    assert hook("next", {"hook_event_name": "Stop", "session_id": "s1"}) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_a_stale_next_without_a_session_wakes_nothing(
+    waking: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A notice that cannot be marked told could not be told only once."""
+    waking.on("POST", NEXT, stale())
+    assert hook("next", {}) == 0
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize("current", [None, "s1"])
