@@ -17,7 +17,9 @@ verdict (`ruling`), Prime's through `ashigaru triage`, or the Desk's own for the
 
 What sizes mean is the catalogue (catalogue.py). The stop rule (`stop_rule`) reads its envelopes on
 every reconcile:
-an auto item a seat holds past 100% of its size's envelope is flagged for Scott (`over-envelope`); past
+an auto item a seat holds past 100% of its size's envelope, in the hours its seat held it (never while it
+waits on Scott's answer or on Prime's review: catalogue.held_hours), is flagged for Scott
+(`over-envelope`); past
 200% it goes back to triage, held for Scott, so it cannot burn again, and its seat's session ends. A
 seat mid-turn finishes that turn first (`grace`), so it can push its branch and report where the work
 is: the item goes back when the turn ends (dispatch.halt, from the Stop hook, or the next pass that
@@ -230,14 +232,14 @@ def _burn(
     row: dict[str, Any],
     sizes: dict[str, Envelope],
     rates: tuple[float | None, float | None],
-    now: datetime,
+    hours: float | None,
 ) -> tuple[float, dict[str, Any]]:
-    """How much of its envelope the item has burned, as a fraction, and what that is measured on."""
+    """How much of its envelope the item has burned, as a fraction, and what that is measured on:
+    `hours`, the hours its seat held it (catalogue.held_hours)."""
     hours_bound, usd_bound = _envelope(row["size"], sizes, rates)
-    if hours_bound is None or not row["started"]:
+    if hours_bound is None or not row["started"] or hours is None:
         return 0.0, {}
     limit = max(hours_bound, ENVELOPE_FLOOR)
-    hours = (now - catalogue.parse(row["started"])).total_seconds() / 3600
     burned = hours / limit
     if usd_bound and row["cost_usd"]:
         burned = max(burned, row["cost_usd"] / usd_bound)
@@ -295,9 +297,10 @@ def stop_rule(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str
     now = now or datetime.now(UTC)
     sizes, rates = catalogue.envelopes(conn), catalogue.rate(conn)
     done: dict[str, list[str]] = {"over": [], "grace": [], "stopped": [], "held": []}
-    for found in conn.execute(HELD).fetchall():
-        row = dict(found)
-        burned, measured = _burn(row, sizes, rates, now)
+    rows = [dict(found) for found in conn.execute(HELD).fetchall()]
+    worked = catalogue.held_hours(conn, rows, now)
+    for row in rows:
+        burned, measured = _burn(row, sizes, rates, worked.get(row["id"]))
         label = size_label(row["size"])
         level, extra = _level(burned, label == "XL"), json.loads(row["extra"])
         marked = extra.get("stop") or {}
