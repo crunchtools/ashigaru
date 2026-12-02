@@ -150,7 +150,8 @@ def rate(conn: sqlite3.Connection) -> tuple[float | None, float | None]:
 
 HELD_SPELLS = """
     SELECT e.item_id, e.at, json_extract(e.patch, '$.state') AS state,
-        json_extract(e.patch, '$.blocked_on') AS blocked_on, json_type(e.patch, '$.blocked_on') AS rerouted
+        json_extract(e.patch, '$.blocked_on') AS blocked_on,
+        json_type(e.patch, '$.blocked_on') IS NOT NULL AS names_blocked_on
     FROM events e JOIN json_each(:taken) t ON e.item_id = t.key AND e.at >= t.value
     WHERE json_extract(e.patch, '$.state') IS NOT NULL OR json_type(e.patch, '$.blocked_on') IS NOT NULL
     ORDER BY e.item_id, e.seq
@@ -175,7 +176,7 @@ def held_hours(conn: sqlite3.Connection, items: list[dict[str, Any]], now: datet
     for row in conn.execute(HELD_SPELLS, {"taken": json.dumps(taken)}).fetchall():
         item, at, start = row["item_id"], parse(row["at"]), since[row["item_id"]]
         was, on = state[item]
-        state[item] = (row["state"] or was, row["blocked_on"] if row["rerouted"] else on)
+        state[item] = (row["state"] or was, row["blocked_on"] if row["names_blocked_on"] else on)
         if _burning(*state[item]):
             since[item] = start or at
         elif start is not None:
