@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Seats on a Worker host without a Prime now get josui-skills merges (a2191). Every Worker seat mounts the host's skills checkout read-only and only relinks it, and nothing on the host wrote it, so breetai's seats ran whatever was cloned there once (its `/cc` had no seat mode). The host var `seat_skills_sync: true` makes host.yml install a user timer that runs the seat image's own `claude-skills-sync` against the checkout every 10 minutes, fetching from `seat_skills_url` directly; it is off by default so Dolza, whose Josui Prime keeps the checkout, is unchanged.
+- Seats on a Worker host without a Prime now get josui-skills merges (a2191). Every Worker seat mounts the host's skills checkout read-only and only relinks it, and nothing on the host wrote it, so breetai's seats ran whatever was cloned there once (its `/cc` had no seat mode). The host var `seat_skills_sync: true` makes host.yml install a user oneshot, started by every seat before it runs, that runs the seat image's own `claude-skills-sync` against the checkout in a memory-, CPU- and pid-limited container, fetching from `seat_skills_url` directly; it is off by default so Dolza, whose Josui Prime keeps the checkout, is unchanged.
 
 ### Added
 

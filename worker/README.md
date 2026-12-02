@@ -79,9 +79,9 @@ seat kind is a new `seat_kinds` entry; a new host is a new `host_vars` file.
 
 Skills: every seat mounts `seat_skills_dir` read-only and only relinks it, so
 something else has to keep it current. With `seat_skills_sync: true`,
-host.yml installs a user timer (`ashigaru-skills-sync`) that runs the seat
-image's `claude-skills-sync` against it every 10 minutes: it clones an empty
-directory and fast-forwards a checkout to `seat_skills_url`'s default branch,
+host.yml installs a user oneshot (`ashigaru-skills-sync`) that every seat
+starts before it runs, running the seat image's `claude-skills-sync` against
+the checkout: it clones an empty directory and fast-forwards a checkout to `seat_skills_url`'s default branch,
 never merging a diverged one. Leave it false only where a Prime already writes
 the checkout (Dolza's Josui Prime); a host with neither runs its seats on the
 skills it started with.
