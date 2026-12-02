@@ -462,6 +462,43 @@ def test_burn_counts_only_the_hours_a_seat_held_it(
     assert burn() == pytest.approx(2.5 / per_hour, abs=0.2), "back in the seat's hands, it runs to now"
 
 
+def test_a_block_on_scott_stops_the_clock_and_any_other_does_not(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = held_for(conn, client, 6.0)
+    per_hour, _ = catalogue.rate(conn)
+    assert per_hour is not None
+
+    def moved(hours_ago: float, **patch: Any) -> None:
+        with store.transaction(conn):
+            when = _stamp(datetime.now(UTC) - timedelta(hours=hours_ago))
+            store.update_item(conn, item, {**patch, "at": when}, JOSUI)
+
+    moved(5.0, state="blocked", blocked_on="scott")
+    moved(4.0, blocked_on="prime")  # Prime takes the question back: the seat's clock runs again
+    moved(3.0, state="working")
+    moved(2.0, state="blocked", blocked_on="seat")
+    moved(1.5, blocked_on="scott")
+    burned = client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["burn"]
+    assert burned == pytest.approx(3.5 / per_hour, abs=0.2), "hours waiting on Scott are not the seat's"
+
+
+def test_a_seat_waiting_on_scott_is_not_stopped(client: TestClient, conn: sqlite3.Connection) -> None:
+    item = held_for(conn, client, 10 * envelope(conn))
+    with store.transaction(conn):
+        asked = _stamp(datetime.now(UTC) - timedelta(hours=10 * envelope(conn) - 0.1))
+        store.update_item(conn, item, {"state": "blocked", "blocked_on": "scott", "at": asked}, JOSUI)
+        answered = _stamp(datetime.now(UTC) - timedelta(minutes=6))
+        store.update_item(conn, item, {"state": "working", "at": answered}, JOSUI)
+        assert triage.stop_rule(conn) == NOTHING, "ten envelopes held, most of it waiting on Scott"
+
+
+def test_a_seat_waiting_on_ci_burns_on(client: TestClient, conn: sqlite3.Connection) -> None:
+    item = held_for(conn, client, 2.0 * envelope(conn), turn="idle")
+    with store.transaction(conn):
+        assert triage.stop_rule(conn)["stopped"] == [item], "an idle seat's clock still runs"
+
+
 def test_burn_ignores_what_happened_before_the_seat_took_it(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
