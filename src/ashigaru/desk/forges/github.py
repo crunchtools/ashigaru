@@ -366,7 +366,7 @@ def _item(thing: Mapping[str, Any], repo: str, kind: Kind, what: str, *, merged_
         head=head.lower() if isinstance(head := payload_get(thing, "head", "sha"), str) else None,
         body=body if isinstance(body := thing.get("body"), str) else "",
         head_ref=ref if isinstance(ref := payload_get(thing, "head", "ref"), str) else None,
-        invited=kind is Kind.STORY or DESK_LABEL in {label.casefold() for label in labels},
+        invited=kind is Kind.STORY or any(label.casefold() == DESK_LABEL for label in labels),
     )
 
 

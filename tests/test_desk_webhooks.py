@@ -1385,6 +1385,16 @@ def test_a_trailer_naming_a_closed_item_links_nothing(trusting: TestClient, conn
     assert pr_item(conn)["extra"]["trusted"] is True
 
 
+def test_an_uninvited_issue_naming_an_item_still_links_to_it(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    """Linking runs before the `desk` gate: a writer's issue that names an item belongs to it."""
+    work = seated(conn, seat=None)
+    deliver(trusting, "issues", payload("issues", labels=UNINVITED, body=f"Ashigaru-Item: {work}"))
+    assert all_items(conn) == [work]
+    assert f"{REPO}#190" in store.subjects_of(conn, work)
+
+
 def test_a_second_pr_naming_an_item_with_a_pr_is_linked_and_keeps_its_pr(
     trusting: TestClient, conn: sqlite3.Connection
 ) -> None:
