@@ -110,8 +110,8 @@ def copies(read: Read, inits: list[str]) -> dict[str, set[str]]:
         found[CONTAINERFILE] = labels
     try:
         server = json.loads(read(SERVER_JSON) or "null")
-    except ValueError:
-        server = None
+    except ValueError as error:
+        raise Unparsable(f"{SERVER_JSON} does not parse ({error}): fix it, then release") from error
     if isinstance(server, dict) and isinstance(server.get("version"), str):
         listed = server.get("packages")
         packages = listed if isinstance(listed, list) else []
@@ -161,10 +161,10 @@ def _listed(read: Read, listed: list[str], now: str) -> list[str]:
     return found
 
 
-def _copies(read: Read, inits: list[str], listed: list[str], where: str, now: str) -> list[str]:
+def _copies(carried: dict[str, set[str]], listed: list[str], where: str, now: str) -> list[str]:
     """Each copy of the version the release would leave behind, or that disagrees already."""
     found = []
-    for path, versions in copies(read, inits).items():
+    for path, versions in carried.items():
         if path not in listed:
             found.append(
                 f"{path} carries the version but is not in [tool.sdlc] version-files, so the release "
@@ -174,13 +174,14 @@ def _copies(read: Read, inits: list[str], listed: list[str], where: str, now: st
     return found
 
 
-def refusals(read: Read, version: str, inits: list[str]) -> list[str]:
+def refusals(read: Read, version: str, inits: list[str], hand_made: bool = False) -> list[str]:
     """Each reason sdlc's gates would refuse releasing `version` from the tree `read` reads, one
-    sentence each naming the fix; [] when there is none. `inits` are the tree's PACKAGE_INITS."""
+    sentence each naming the fix; [] when there is none. `inits` are the tree's PACKAGE_INITS;
+    `hand_made`, the tree is `chore/release-<version>`, whose release commit states `version` already."""
     if not SEMVER.fullmatch(version):
         return [f"{version} is not X.Y.Z"]
     try:
-        tree, listed = stated(read), version_files(read)
+        tree, listed, carried = stated(read), version_files(read), copies(read, inits)
     except Unparsable as error:
         return [str(error)]
     if tree is None:
@@ -188,10 +189,15 @@ def refusals(read: Read, version: str, inits: list[str]) -> list[str]:
     where, now = tree
     if not SEMVER.fullmatch(now):
         return [f"{where} states {now!r}, not X.Y.Z"]
-    if _triple(version) < _triple(now):
-        return [f"{version} is older than {now}, which {where} states"]
+    if _triple(version) < _triple(now) or version == now and not hand_made:
+        older = f"{version} is older than {now}, which {where} states"
+        return [
+            older
+            if version != now
+            else f"{where} states {version} already: it is released, or name the next version"
+        ]
     return [*_changelog(read(CHANGELOG), version, now), *_listed(read, listed, now),
-            *_copies(read, inits, listed, where, now)]  # fmt: skip
+            *_copies(carried, listed, where, now)]  # fmt: skip
 
 
 def _git(*args: str, cwd: Path | None = None) -> str:
@@ -201,22 +207,23 @@ def _git(*args: str, cwd: Path | None = None) -> str:
             env=os.environ | {"GIT_TERMINAL_PROMPT": "0"},
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError) as error:
-        detail = getattr(error, "stderr", None) or str(error)
-        raise PreflightError(f"git {args[0]}: {detail.strip().splitlines()[-1:] or error}") from error
+        lines = (getattr(error, "stderr", None) or "").strip().splitlines()
+        raise PreflightError(f"git {args[0]}: {lines[-1] if lines else error}") from error
     return done.stdout
 
 
 @contextmanager
-def tree(repo: str, version: str, url: str | None = None) -> Iterator[Path]:
-    """A shallow clone of the repo's `chore/release-<version>` branch when it has one, else its default
-    branch, from GitHub unless `url` says where; PreflightError when it cannot be read."""
+def tree(repo: str, version: str, url: str | None = None) -> Iterator[tuple[Path, bool]]:
+    """(root, hand_made): a shallow clone of the repo's `chore/release-<version>` branch when it has one
+    (hand_made), else its default branch, from GitHub unless `url` says where; PreflightError when it
+    cannot be read."""
     url = url or f"https://github.com/{repo}"
     branch = f"chore/release-{version}"
     hand_made = bool(_git("ls-remote", "--heads", url, branch).strip())
     with tempfile.TemporaryDirectory(prefix="ashigaru-preflight-") as scratch:
         root = Path(scratch) / "tree"
         _git("clone", "--quiet", "--depth", "1", *(["--branch", branch] if hand_made else []), url, str(root))
-        yield root
+        yield root, hand_made
 
 
 def reader(root: Path) -> Read:
@@ -233,6 +240,6 @@ def reader(root: Path) -> Read:
 
 def check(repo: str, version: str) -> list[str]:
     """`refusals` for releasing `version` of `repo`, read from GitHub (`tree`)."""
-    with tree(repo, version) as root:
+    with tree(repo, version) as (root, hand_made):
         inits = sorted({str(p.relative_to(root)) for glob in PACKAGE_INITS for p in root.glob(glob)})
-        return refusals(reader(root), version, inits)
+        return refusals(reader(root), version, inits, hand_made)

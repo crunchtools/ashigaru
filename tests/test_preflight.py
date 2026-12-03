@@ -19,9 +19,9 @@ def write(root: Path, files: dict[str, str]) -> Path:
     return root
 
 
-def refused(root: Path, version: str = "1.3.0") -> list[str]:
+def refused(root: Path, version: str = "1.3.0", hand_made: bool = False) -> list[str]:
     inits = sorted({str(p.relative_to(root)) for g in preflight.PACKAGE_INITS for p in root.glob(g)})
-    return preflight.refusals(preflight.reader(root), version, inits)
+    return preflight.refusals(preflight.reader(root), version, inits, hand_made)
 
 
 @pytest.fixture
@@ -83,10 +83,15 @@ def test_an_empty_unreleased_or_a_changelog_out_of_step_is_refused(repo: Path) -
 
 
 def test_a_hand_made_release_branch_needs_its_section(repo: Path) -> None:
-    assert refused(repo, "1.2.3") == []
-    assert refused(repo, "1.2.3") == preflight.refusals(preflight.reader(repo), "1.2.3", [])
+    assert refused(repo, "1.2.3", hand_made=True) == []
     write(repo, {"pyproject.toml": PYPROJECT.format(listed="[]").replace("1.2.3", "1.4.0")})
-    assert refused(repo, "1.4.0") == ["CHANGELOG.md has no `## [1.4.0]` section to release"]
+    assert refused(repo, "1.4.0", hand_made=True) == ["CHANGELOG.md has no `## [1.4.0]` section to release"]
+
+
+def test_the_version_the_default_branch_states_is_released_already(repo: Path) -> None:
+    assert refused(repo, "1.2.3") == [
+        "pyproject.toml states 1.2.3 already: it is released, or name the next version"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -135,15 +140,20 @@ def test_the_tree_is_the_hand_made_branch_when_there_is_one(tmp_path: Path) -> N
     subprocess.run([*git, "commit", "-qm", "release"], check=True)
     subprocess.run([*git, "checkout", "-q", "main"], check=True)
     url = origin.as_uri()
-    with preflight.tree(url, "1.3.0", url=url) as root:
-        assert (root / "marker").read_text() == "hand-made"
-    with preflight.tree(url, "1.4.0", url=url) as root:
-        assert not (root / "marker").exists()
-    with pytest.raises(preflight.PreflightError), preflight.tree(url, "1.3.0", url=url + "-gone"):
+    with preflight.tree(url, "1.3.0", url=url) as (root, hand_made):
+        assert ((root / "marker").read_text(), hand_made) == ("hand-made", True)
+    with preflight.tree(url, "1.4.0", url=url) as (root, hand_made):
+        assert (root / "marker").exists() is hand_made is False
+    with (
+        pytest.raises(preflight.PreflightError, match=r"^git ls-remote: [^[]"),
+        preflight.tree(url, "1.3.0", url=url + "-gone"),
+    ):
         pass
 
 
-@pytest.mark.parametrize(("path", "text"), [("pyproject.toml", "[project\n"), ("package.json", "{not json")])
+@pytest.mark.parametrize(
+    ("path", "text"), [("pyproject.toml", "[project\n"), ("package.json", "{not json"), ("server.json", "{")]
+)
 def test_a_file_that_does_not_parse_is_named(tmp_path: Path, path: str, text: str) -> None:
     write(tmp_path, {path: text, "CHANGELOG.md": LOG})
     [reason] = refused(tmp_path)
