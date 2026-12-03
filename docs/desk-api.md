@@ -633,7 +633,7 @@ Settings are flags on `ashigaru-desk serve`, else these environment variables:
 | `ASHIGARU_FORGE_TOKEN_RT` | an RT auth token (RT::Authen::Token) for a user with SeeQueue, ShowTicket and ModifyTicket on that queue | none: RT is not swept or written |
 | `ASHIGARU_FORGE_TOKEN_RT_FILE` | a file holding that token | none |
 | `ASHIGARU_FORGE_AUTHORS_RT` | comma-separated addresses (or RT user names) whose tickets are a writer's: Scott's and Josui's; matched without case or surrounding quotes | none: every ticket is held |
-| `ASHIGARU_MATRIX_HOMESERVER` | the Matrix homeserver whose room Josui's RCS bridge carries to Scott's phone; with the next three, the Desk sends an L's approval ask (`extra.triage.phone`) there itself and applies his one-word answer as triage's `reply` | none: Prime relays the ask and the answer |
+| `ASHIGARU_MATRIX_HOMESERVER` | the Matrix homeserver whose room Josui's RCS bridge carries to Scott's phone; with the next three, the Desk sends an L's approval ask (`extra.triage.phone`) there itself and applies his one-word answer as triage's `reply`. It must be `https`, or `http` to a loopback or private address such as the bridge's local homeserver on its podman network (anything else stops `serve`); a redirect is refused, so the token never leaves for another host | none: Prime relays the ask and the answer |
 | `ASHIGARU_MATRIX_ROOM` | that room's ID | none |
 | `ASHIGARU_MATRIX_TOKEN_FILE` | a file holding the Desk bot's access token, kept in OpenBao and mounted as a podman secret; one that cannot be read stops `serve` | none |
 | `ASHIGARU_MATRIX_SCOTT` | Scott's ID in the room, the bridge's stand-in for his number: only his messages are answers | none |

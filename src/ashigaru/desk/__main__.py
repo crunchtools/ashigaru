@@ -215,7 +215,9 @@ def phoner(db: str) -> phone.Phone | None:
         token = held.readline().strip()
     if not token:
         return None
-    settings = phone.Settings(token=token, **found)
+    settings = phone.Settings(
+        homeserver=found["homeserver"], room=found["room"], token=token, scott=found["scott"]
+    )
     return phone.Phone(db, settings, phone.Matrix(settings))
 
 

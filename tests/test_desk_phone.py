@@ -3,8 +3,10 @@ catalogue counts only his own approvals as his review."""
 
 import json
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from http.client import OK
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -193,6 +195,66 @@ def test_the_phone_runs_only_with_every_setting(
     assert found is not None and found.settings == phone.Settings(
         homeserver="http://127.0.0.1:6167", room="!room:josui.local", token="syt_secret", scott=SCOTT
     )
+
+
+@pytest.mark.parametrize(
+    ("homeserver", "safe"),
+    [
+        ("https://matrix.example.org", True),
+        ("http://127.0.0.1:6167", True),
+        ("http://10.89.20.7:6167", True),
+        ("http://matrix.example.org", False),
+        ("http://8.8.8.8", False),
+        ("ftp://10.89.20.7", False),
+    ],
+)
+def test_the_token_goes_only_over_tls_or_to_a_local_address(homeserver: str, safe: bool) -> None:
+    settings = phone.Settings(homeserver=homeserver, room="!r:x", token="t", scott=SCOTT)
+    if safe:
+        assert phone.Matrix(settings).base == homeserver + "/_matrix/client/v3"
+    else:
+        with pytest.raises(phone.Unsafe):
+            phone.Matrix(settings)
+
+
+class Homeserver(BaseHTTPRequestHandler):
+    """Takes a send and records it; answers anything else with a redirect elsewhere."""
+
+    heard: list[tuple[str, str, str, dict[str, Any]]] = []
+
+    def do_PUT(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.heard.append((self.command, self.path, self.headers["Authorization"], body))
+        raw = json.dumps({"event_id": "$sent"}).encode()
+        self.send_response(OK)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self) -> None:
+        self.send_response(302)
+        self.send_header("Location", "http://8.8.8.8/steal")
+        self.end_headers()
+
+    def log_message(self, *_: Any) -> None:
+        pass
+
+
+def test_the_client_sends_with_its_token_and_follows_no_redirect() -> None:
+    server = HTTPServer(("127.0.0.1", 0), Homeserver)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        homeserver = f"http://127.0.0.1:{server.server_port}"
+        matrix = phone.Matrix(phone.Settings(homeserver=homeserver, room="!r:x", token="syt", scott=SCOTT))
+        assert matrix.send("Approve?", "a7-2026") == "$sent"
+        assert Homeserver.heard == [
+            ("PUT", "/_matrix/client/v3/rooms/%21r%3Ax/send/m.room.message/a7-2026", "Bearer syt",
+             {"msgtype": "m.text", "body": "Approve?"}),
+        ]  # fmt: skip
+        with pytest.raises(OSError, match="302"):
+            matrix.me()
+    finally:
+        server.shutdown()
 
 
 def test_the_mark_holds_where_the_room_was_read(conn: sqlite3.Connection, db: Path, room: FakeRoom) -> None:

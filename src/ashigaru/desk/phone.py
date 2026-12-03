@@ -21,13 +21,15 @@ Scott's answer by hand (`ashigaru triage --reply`), as before.
 
 import asyncio
 import dataclasses
+import http.client
+import ipaddress
 import json
 import logging
 import re
 import sqlite3
 import urllib.parse
-import urllib.request
 from collections.abc import Iterable
+from http import HTTPStatus
 from typing import Any, Protocol
 
 from starlette.concurrency import run_in_threadpool
@@ -47,8 +49,8 @@ ANSWER = re.compile(r"^\s*(?P<word>yes|y|no|n)\b[\s.!,]*(?P<item>a\d+)?[\s.!]*$"
 """An answer: the one word, then the item's id if he named it. Anything else is not for the Desk."""
 LOG = logging.getLogger(__name__)
 
-ASKS = """
-    SELECT * FROM items
+ASKS = f"""
+    SELECT *, {store.VERSION} FROM items
     WHERE state = 'triage' AND json_extract(extra, '$.triage.awaiting') = 'approval'
       AND json_extract(extra, '$.triage.phone') IS NOT NULL
     ORDER BY created_at, id
@@ -77,22 +79,50 @@ class Room(Protocol):
     def me(self) -> str: ...
 
 
+class Unsafe(ValueError):
+    """A homeserver the bot's token may not be sent to: not https, and not a local address."""
+
+
+def checked(homeserver: str) -> str:
+    """The homeserver, if the token may go to it: https, or http to a loopback or private address (the
+    bridge's local homeserver on its podman network). Unsafe otherwise."""
+    url = urllib.parse.urlsplit(homeserver)
+    if url.scheme == "https" and url.hostname:
+        return homeserver
+    try:
+        local = url.scheme == "http" and ipaddress.ip_address(url.hostname or "").is_private
+    except ValueError:
+        local = False
+    if not local:
+        raise Unsafe(f"{homeserver}: the token goes only over https, or over http to a local address")
+    return homeserver
+
+
 class Matrix:
     """Room over the Matrix client-server API, standard library only."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.base = checked(settings.homeserver).rstrip("/") + "/_matrix/client/v3"
         self._me: str | None = None
 
     def _call(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        url = self.settings.homeserver.rstrip("/") + "/_matrix/client/v3" + path
-        payload = json.dumps(body).encode() if body is not None else None
-        request = urllib.request.Request(url, data=payload, method=method)
-        request.add_header("Authorization", f"Bearer {self.settings.token}")
-        if payload is not None:
-            request.add_header("Content-Type", "application/json")
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            return dict(json.load(response))
+        """One request to the homeserver named, over http.client, which follows no redirect: the token
+        never leaves for another host. Raises OSError on any answer but 200."""
+        url = urllib.parse.urlsplit(self.base + path)
+        kind = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+        connection = kind(url.netloc, timeout=TIMEOUT)
+        headers = {"Authorization": f"Bearer {self.settings.token}", "Content-Type": "application/json"}
+        try:
+            payload = json.dumps(body).encode() if body is not None else None
+            connection.request(method, url.path + (f"?{url.query}" if url.query else ""), payload, headers)
+            response = connection.getresponse()
+            answered = response.read()
+        finally:
+            connection.close()
+        if response.status != HTTPStatus.OK:
+            raise OSError(f"{method} {url.path}: {response.status} {answered[:200]!r}")
+        return dict(json.loads(answered))
 
     def me(self) -> str:
         if self._me is None:
@@ -123,7 +153,7 @@ def _mark(conn: sqlite3.Connection) -> dict[str, Any]:
 
 def asks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Every item waiting on Scott's answer to a phone ask, oldest first."""
-    return [item for row in conn.execute(ASKS).fetchall() if (item := store.get_item(conn, row["id"]))]
+    return [store.decode(row) for row in conn.execute(ASKS).fetchall()]
 
 
 def txn(item: dict[str, Any]) -> str:
@@ -166,7 +196,7 @@ def answer(conn: sqlite3.Connection, body: str, spoke_last: bool) -> str | None:
     if chosen is None:
         return instead
     try:
-        fields = triage.ruling(conn, chosen, TriageRequest(reply=said["word"]), ACTOR)
+        fields = triage.ruling(conn, chosen, TriageRequest.model_validate({"reply": said["word"]}), ACTOR)
     except (triage.Unfit, store.Conflict) as error:
         return f"Could not apply that to {chosen['id']}: {error}"
     store.update_item(conn, chosen["id"], fields, ACTOR, source="triage")
