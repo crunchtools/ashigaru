@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 
 import common
 from ashigaru.desk import __main__ as desk_main
-from ashigaru.desk import ci, dispatch, intake, store, webhooks
+from ashigaru.desk import ci, dispatch, intake, reviews, store, webhooks
 from ashigaru.desk.api import create_app
 from ashigaru.desk.forges import FORGES, CIUpdate, github
 from ashigaru.desk.model import Verdict
@@ -1398,6 +1398,23 @@ def test_a_closed_pr_files_no_review(trusting: TestClient, conn: sqlite3.Connect
     work = seated(conn, extra=GATED, lane="exedore-max")
     deliver(trusting, "pull_request", seat_pr("closed", body=f"Ashigaru-Item: {work}", state="closed"))
     assert reviews_of(conn, work) == []
+
+
+def test_a_closed_items_pr_files_no_review(trusting: TestClient, conn: sqlite3.Connection) -> None:
+    work = seated(conn, extra=GATED, lane="exedore-max", pr=PR_KEY, seat=None, state="done")
+    deliver(trusting, "pull_request", seat_pr("ready_for_review", body=f"Ashigaru-Item: {work}"))
+    assert reviews_of(conn, work) == []
+
+
+def test_a_reviews_task_names_the_pr_and_quotes_a_long_task_cut_short(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, extra=GATED, lane="exedore-max", task="do\n  " + "x" * 300)
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
+    (review,) = reviews_of(conn, work)
+    quoted = "do " + "x" * (reviews.BRIEF - 4) + "…"
+    assert review["task"].startswith(f"Second-seat check of {PR_KEY} ({work}: {quoted}). ")
+    assert review["done_when"] == reviews.DONE_WHEN
 
 
 def test_a_vertex_items_review_lands_in_the_exedore_max_lane(
