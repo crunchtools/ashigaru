@@ -1,9 +1,8 @@
 """Auto-merge: the Desk merges a seat's small, clean PR itself, so only the rest wake Prime.
 
 Behind the `automerge` mark (`ashigaru mark automerge --set on`; any other value, or none, is off). A PR is
-due once it is the `pr` of an open auto item a seat holds, not blocked, open and out of draft, with no
-second-seat review still open and, for an item triaged `gatehouse+ai`, its own second-seat review
-(reviews.py) done, and every check the Desk holds on its head has passed (dispatch.GREENED). It is
+due once it is the `pr` of an open auto item a seat holds, not blocked, open and out of draft, and every
+check the Desk holds on its head has passed (dispatch.GREENED). It is
 then read back from the forge, and merged, squashed and pinned to that head, only when all of these
 hold (`refusal`):
 
@@ -31,7 +30,7 @@ from typing import Any
 
 from . import ci, store, writeback
 from .forges import Forge, Merging, Pull, Token
-from .model import ReviewTier, Verdict
+from .model import Verdict
 
 LOG = logging.getLogger(__name__)
 MARK = "automerge"
@@ -42,26 +41,20 @@ PASSED = frozenset({Verdict.SUCCESS, Verdict.SKIPPED, Verdict.NEUTRAL})
 ACTOR = "desk"
 SOURCE = "automerge"
 NOT_GREEN = ", ".join(f"'{verdict}'" for verdict in sorted(ci.NOT_GREEN))
-LINKED = "r.filed_under = i.id AND json_extract(r.extra, '$.second_seat.pr') = i.pr"
-"""A review item the Desk filed as this item's second seat on this PR (reviews.py)."""
 DUE = f"""
     SELECT i.id, i.pr, lower(s.head_sha) AS sha FROM (SELECT * FROM items WHERE {store.OPEN}) i
     JOIN subjects s ON s.subject_key = i.pr
     JOIN ci_checks c ON c.repo = lower(substr(i.pr, 1, instr(i.pr, '#') - 1)) AND c.sha = lower(s.head_sha)
     WHERE i.mode = 'auto' AND i.seat IS NOT NULL AND i.state != 'blocked' AND i.pr LIKE '%#%'
       AND s.state = 'open' AND coalesce(s.draft, 0) = 0
-      AND NOT EXISTS (SELECT 1 FROM items r WHERE {LINKED} AND r.state NOT IN ('done', 'wontdo', 'abandoned'))
-      AND (json_extract(i.extra, '$.triage.review') IS NOT '{ReviewTier.GATEHOUSE_AI.value}'
-           OR EXISTS (SELECT 1 FROM items r WHERE {LINKED} AND r.state = 'done'))
     GROUP BY i.id
     HAVING sum(c.verdict IN ({NOT_GREEN})) = 0 AND (
         json_extract(i.extra, '$.automerge.sha') IS NOT lower(s.head_sha)
         OR json_extract(i.extra, '$.automerge.at') < max(c.received_at))
     ORDER BY i.id
 """
-"""Open auto items a seat holds, not blocked, whose open PR has no second-seat review still open and,
-when triaged gatehouse+ai, one done (wontdo or abandoned is not done), and whose head passes every
-check the Desk holds, not yet judged on that head, or judged before its latest check landed."""
+"""Open auto items a seat holds, not blocked, whose open PR's head passes every check the Desk holds,
+not yet judged on that head, or judged before its latest check landed."""
 
 
 def enabled(conn: sqlite3.Connection) -> bool:

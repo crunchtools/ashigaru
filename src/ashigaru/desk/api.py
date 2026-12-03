@@ -167,14 +167,18 @@ async def _problem(request: Request, error: Exception) -> JSONResponse:
     return JSONResponse(body, status_code=status_code)
 
 
+CONFLICT_STATUS = {
+    "version": status.HTTP_412_PRECONDITION_FAILED,
+    dispatch.SECOND_SEAT: status.HTTP_422_UNPROCESSABLE_ENTITY,
+}
+"""The status of a Conflict whose code is not 409's: the version the caller named moved (412), or the
+item would be a second seat on another item's PR, which no retry or version makes right (422)."""
+
+
 def _conflict(error: store.Conflict) -> ProblemError:
-    """409 with the Conflict's code; 412 when what conflicts is the version the caller named."""
-    moved = error.code == "version"
+    """409 with the Conflict's code, or its CONFLICT_STATUS."""
     return ProblemError(
-        status.HTTP_412_PRECONDITION_FAILED if moved else status.HTTP_409_CONFLICT,
-        str(error),
-        error.code,
-        error.session,
+        CONFLICT_STATUS.get(error.code or "", status.HTTP_409_CONFLICT), str(error), error.code, error.session
     )
 
 
@@ -429,7 +433,8 @@ def with_outcome(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -
 def create_item(conn: Conn, who: Admin, body: ItemCreate) -> Item:
     """Josui or Scott records work that has no issue, PR or ticket behind it, a finding above all, so
     nothing has to be filed to reach the Desk. It lands in `triage` whatever the body says, unassigned
-    and seatless: triage sizes and queues it, and `assign` hands it out. A subject_key is intake's."""
+    and seatless: triage sizes and queues it, and `assign` hands it out. A subject_key is intake's. 422
+    `second-seat-prohibited` for one whose `ref` or `pr` is another item's PR (dispatch.one_seat)."""
     fields = body.model_dump(exclude_unset=True)
     if fields.get("assign") is not None or fields.get("seat"):
         raise HTTPException(
@@ -439,6 +444,10 @@ def create_item(conn: Conn, who: Admin, body: ItemCreate) -> Item:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "a subject_key comes from intake")
     fields.pop("assign", None)
     with store.transaction(conn):
+        try:
+            dispatch.one_seat(conn, fields)
+        except store.Conflict as error:
+            raise _conflict(error) from error
         fields = with_outcome(conn, {**fields, "state": State.TRIAGE}, who.name)
         item_id = store.insert_item(conn, fields, who.name, "create")
     return Item.model_validate(store.get_item(conn, item_id))
@@ -911,8 +920,9 @@ async def next_item(
     listening, and a claim made as it left is handed back); 409 when the seat cannot take work, its
     `code` saying why: busy or held (for now: ask again later), unseen or no-lane, or stale-session for
     a session the Desk has ended. Asking renews the seat's lease. The seat's next turn acknowledges a
-    claim; one not acknowledged in ACK_AFTER goes back to the queue. A busy seat whose auto item has
-    gone `stalled` is answered once per stall with that item and a nudge as its `brief`
+    claim; one not acknowledged in ACK_AFTER goes back to the queue. An item that would be a second
+    seat on another item's PR is never claimed (dispatch.one_seat): the next ready one is. A busy seat
+    whose auto item has gone `stalled` is answered once per stall with that item and a nudge as its `brief`
     (`dispatch.nudge`), which wakes the seat as a brief does; nothing is claimed. An idle seat's own
     wrap comes first (`dispatch.self_wrap`): an auto item that landed is answered with the /cc seat
     brief and moves to `wrapping`; once its CC-DONE is CLEAR_GRACE old, with `clear` and no brief, for
@@ -1020,13 +1030,14 @@ def outcomes(conn: Conn, who: Who) -> list[OutcomeRow]:
     return [OutcomeRow.model_validate(row) for row in dispatch.outcomes(conn)]
 
 
-@router.post("/v1/items/{item_id}/assign", tags=["items"], responses=errors(401, 403, 404, 409, 412))
+@router.post("/v1/items/{item_id}/assign", tags=["items"], responses=errors(401, 403, 404, 409, 412, 422))
 def assign(conn: Conn, who: Admin, item_id: str, body: Assign, checked: Guarded = UNGUARDED) -> Item:
     """Admin: give an open item whose `after` items are all done to a seat, in the seat's current
     session. With no seat named, picks the seat in the lane that has been free longest, is idle and
     up (its lease live) and is not held by Scott; 409 when none is, or the seat named is missing. An
     item another seat holds is 409 `taken` unless If-Match names the version read; then that seat
-    loses it, and if it was under way, its session."""
+    loses it, and if it was under way, its session. 422 `second-seat-prohibited` for an item that works
+    on another item's PR (dispatch.one_seat)."""
     try:
         dispatch.assign(conn, item_id, body.model_dump(), who.name, checked.version)
     except KeyError as error:
@@ -1055,12 +1066,13 @@ def wrap(conn: Conn, who: Admin, item_id: str, body: WrapUp, checked: Guarded = 
     return Item.model_validate(store.get_item(conn, item_id))
 
 
-@router.post("/v1/items/{item_id}/claim", tags=["items"], responses=errors(401, 403, 404, 409, 412))
+@router.post("/v1/items/{item_id}/claim", tags=["items"], responses=errors(401, 403, 404, 409, 412, 422))
 def claim(conn: Conn, who: Who, item_id: str, checked: Guarded = UNGUARDED) -> Item:
     """desk_claim: the calling seat takes a queued, unowned, auto item in its lane whose `after` items
     are done. Atomic: of two seats claiming one item, one gets 409. The seat must be free, unheld and
     in a lane; an item with no lane is never claimed, only assigned. Josui Prime claims an auto item to
-    work it itself (dispatch.prime_claim): working on no seat, so Prime's own seat keeps Scott's hold."""
+    work it itself (dispatch.prime_claim): working on no seat, so Prime's own seat keeps Scott's hold. 422
+    `second-seat-prohibited` for an item that works on another item's PR (dispatch.one_seat)."""
     if who.role != Role.SEAT and who.name != dispatch.PRIME_SEAT:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "only a seat or Prime claims; an admin assigns")
     try:

@@ -352,3 +352,12 @@ def test_the_skill_and_the_cli_doc_name_the_cli_only_commands() -> None:
     for text in (SKILL, CLI_DOC):
         assert "desk_<command>" in text
         assert all(f"`{command}`" in text for command in CLI_ONLY)
+
+
+def test_the_playbook_prescribes_no_second_seat() -> None:
+    flat = " ".join(SKILL.split())
+    assert "No second-seat review: CI is the merge gate" in flat
+    assert "`second-seat-prohibited`" in flat
+    assert "the only escalation is budget" in flat
+    assert "files the second-seat review" not in flat
+    assert "second-seat review" not in flat.replace("No second-seat review", "")

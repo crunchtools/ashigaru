@@ -151,45 +151,14 @@ def test_refusal(
     assert automerge.refusal(Forge(**pull).pr, SHA, required, writes) == why
 
 
-def review(conn: sqlite3.Connection, of: str, state: str = "queued", linked: bool = True) -> str:
-    """A second-seat review of the PR: filed under `of` by the Desk, or by hand with no link."""
-    fields: dict[str, Any] = {"task": "review", "state": state, "ref": PR}
-    if linked:
-        fields |= {"filed_under": of, "extra": {"second_seat": {"of": of, "pr": PR}}}
-    with store.transaction(conn):
-        return str(store.insert_item(conn, fields, "desk"))
-
-
 def tier(conn: sqlite3.Connection, item: str, value: str) -> None:
     conn.execute("UPDATE items SET extra = json_set(extra, '$.triage.review', ?) WHERE id = ?", (value, item))
 
 
-def test_an_open_second_seat_review_holds_the_pr(conn: sqlite3.Connection, work: str) -> None:
-    made = review(conn, work)
-    switch(conn, "on")
-    assert automerge.run(conn, Forge(), "token") == ([], [])
-    conn.execute("UPDATE items SET state = 'done' WHERE id = ?", (made,))
-    assert automerge.run(conn, Forge(), "token") == ([work], [])
-
-
-@pytest.mark.parametrize(
-    ("state", "linked", "merges"),
-    [
-        (None, True, False),  # never filed
-        ("done", False, False),  # filed by hand, not linked to the item
-        ("wontdo", True, False),
-        ("abandoned", True, False),
-        ("done", True, True),
-    ],
-)
-def test_a_gatehouse_ai_item_needs_its_second_seat_review_done(
-    conn: sqlite3.Connection, work: str, state: str | None, linked: bool, merges: bool
-) -> None:
+def test_a_gatehouse_ai_item_is_due_without_a_second_seat_review(conn: sqlite3.Connection, work: str) -> None:
     tier(conn, work, "gatehouse+ai")
-    if state is not None:
-        review(conn, work, state, linked)
     switch(conn, "on")
-    assert automerge.run(conn, Forge(), "token") == (([work] if merges else []), [])
+    assert automerge.run(conn, Forge(), "token") == ([work], [])
 
 
 def test_changes_requested_are_read_from_the_forge_at_merge_time(conn: sqlite3.Connection, work: str) -> None:
