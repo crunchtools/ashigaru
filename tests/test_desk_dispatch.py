@@ -677,6 +677,8 @@ def test_a_typed_prompt_on_an_assigned_auto_item_queues_it_and_opens_scotts(
     assert (back["state"], back["seat"]) == ("queued", None)
 
 
+# scott-rule
+# Guards Scott's decision: no second seat on a PR, CI is the merge gate; these tests hold the Desk to it
 PR = "crunchtools/x#1"
 PR_URL = "https://github.com/crunchtools/x/pull/1"
 SECOND_SEAT = "second-seat-prohibited"
@@ -823,6 +825,9 @@ def test_the_item_that_owns_the_pr_is_assigned_claimed_and_handed_out_again(
     assert client.post(f"/v1/items/{mine}/assign", headers=keys[JOSUI], json={"seat": MINE}).status_code == OK
     client.patch(f"/v1/items/{mine}", headers=keys[JOSUI], json={"state": "queued"})
     assert next_item(client, keys, MINE).json()["item"]["id"] == mine
+
+
+# /scott-rule
 
 
 def landed(conn: sqlite3.Connection, work: str) -> None:

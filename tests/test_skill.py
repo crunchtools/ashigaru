@@ -354,6 +354,8 @@ def test_the_skill_and_the_cli_doc_name_the_cli_only_commands() -> None:
         assert all(f"`{command}`" in text for command in CLI_ONLY)
 
 
+# scott-rule
+# Guards Scott's decision: no second seat on a PR, CI is the merge gate; the playbook must say so
 def test_the_playbook_prescribes_no_second_seat() -> None:
     flat = " ".join(SKILL.split())
     assert "No second-seat review: CI is the merge gate" in flat
@@ -361,3 +363,6 @@ def test_the_playbook_prescribes_no_second_seat() -> None:
     assert "the only escalation is budget" in flat
     assert "files the second-seat review" not in flat
     assert "second-seat review" not in flat.replace("No second-seat review", "")
+
+
+# /scott-rule
