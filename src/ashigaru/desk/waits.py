@@ -32,6 +32,7 @@ from collections.abc import Iterable
 from enum import StrEnum
 from typing import Any
 
+from . import store
 from .model import CLOSED, BlockedOn, Lane, Mode, State, Turn, Verdict, Wrap
 
 PRIME_SEAT = "Josui Prime"
@@ -68,9 +69,9 @@ PENDING = f"""
 """
 """The open PRs among :prs whose head has a check still running, as ci.status_of says pending, and
 since when: the oldest pending check's arrival, since a finished one's upsert moves its own."""
-UNDONE = """
+UNDONE = f"""
     SELECT id, state FROM items
-    WHERE id IN (SELECT value FROM json_each(:ids)) AND state != 'done'
+    WHERE id IN (SELECT value FROM json_each(:ids)) AND id NOT IN ({store.SETTLED})
 """
 STRANDED_PRS = """
     WITH links (subject_key, item_id, at) AS (

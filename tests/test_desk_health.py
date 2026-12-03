@@ -375,9 +375,32 @@ def test_a_seat_in_another_lane_gets_nothing(client: TestClient, conn: sqlite3.C
     seat(conn, lane="dolza-max")
     free_for(conn, MINE, minutes=20)
     work = make(client)
-    ready(conn, work, minutes=20)
+    ready(conn, work, minutes=19)
     assert dispatch.auto_assign(conn) == []
     assert (store.get_item(conn, work) or {})["state"] == "queued"
+
+
+def test_the_other_max_lane_lends_an_item_queued_twenty_minutes(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    seat(conn, lane="dolza-max")
+    free_for(conn, MINE, minutes=30)
+    vertex, work = make(client, lane="vertex"), make(client)
+    ready(conn, vertex, minutes=60)
+    ready(conn, work, minutes=21)
+    assert dispatch.auto_assign(conn) == [(work, MINE)]
+    assert (store.get_item(conn, vertex) or {})["state"] == "queued"
+
+
+def test_a_landed_predecessor_lets_its_follower_go(client: TestClient, conn: sqlite3.Connection) -> None:
+    seat(conn)
+    free_for(conn, MINE, minutes=20)
+    blocker = make(client, lane="dolza-max")
+    waiting = make(client, after=[blocker])
+    ready(conn, waiting, minutes=15)
+    assert dispatch.auto_assign(conn) == []
+    conn.execute("UPDATE items SET landed_at = ? WHERE id = ?", (store.now(), blocker))
+    assert dispatch.auto_assign(conn) == [(waiting, MINE)]
 
 
 def test_each_lane_assigns_its_own_oldest_item(client: TestClient, conn: sqlite3.Connection) -> None:

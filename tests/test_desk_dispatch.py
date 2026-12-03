@@ -3,6 +3,7 @@
 import asyncio
 import sqlite3
 import time
+from datetime import UTC, datetime, timedelta
 from http.client import CONFLICT, FORBIDDEN, NO_CONTENT, NOT_FOUND, OK, UNPROCESSABLE_ENTITY
 from pathlib import Path
 from typing import Any, cast
@@ -178,6 +179,53 @@ def test_next_takes_the_oldest_ready_auto_item_in_the_seats_lane(
     ready = item(client, keys, lane="exedore-max")
     item(client, keys, lane="exedore-max")
     assert next_item(client, keys, MINE).json()["item"]["id"] == ready
+
+
+def test_an_after_is_settled_once_its_predecessor_lands(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    switch(client, keys, "on")
+    blocker = item(client, keys, lane="dolza-max")
+    waiting = item(client, keys, lane="exedore-max", after=[blocker])
+    assert client.post(f"/v1/items/{waiting}/claim", headers=keys[MINE]).status_code == CONFLICT
+    assert next_item(client, keys, MINE).status_code == NO_CONTENT
+    conn.execute("UPDATE items SET landed_at = ? WHERE id = ?", (store.now(), blocker))
+    assert next_item(client, keys, MINE).json()["item"]["id"] == waiting
+
+
+def lent(conn: sqlite3.Connection, work: str, minutes: int) -> None:
+    """The item has waited `minutes` in its queue."""
+    queued = dispatch.stamp(datetime.now(UTC) - timedelta(minutes=minutes))
+    conn.execute("UPDATE items SET queued_at = ? WHERE id = ?", (queued, work))
+
+
+def test_a_max_item_queued_twenty_minutes_is_lent_to_the_other_max_lane(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    seat(conn, OTHER)
+    switch(client, keys, "on")
+    theirs = item(client, keys, lane="dolza-max")
+    vertex = item(client, keys, lane="vertex")
+    lent(conn, vertex, 60)
+    lent(conn, theirs, 19)
+    assert client.post(f"/v1/items/{theirs}/claim", headers=keys[MINE]).status_code == CONFLICT
+    assert next_item(client, keys, MINE).status_code == NO_CONTENT
+    lent(conn, theirs, 21)
+    mine = item(client, keys, lane="exedore-max")
+    assert next_item(client, keys, MINE).json()["item"]["id"] == mine
+    taken = next_item(client, keys, OTHER).json()["item"]
+    assert (taken["id"], taken["seat"], taken["lane"]) == (theirs, OTHER, "dolza-max")
+    assert client.post(f"/v1/items/{vertex}/claim", headers=keys[OTHER]).status_code == CONFLICT
+
+
+def test_a_lent_item_can_be_claimed_by_id(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
+    seat(conn, MINE)
+    theirs = item(client, keys, lane="dolza-max")
+    lent(conn, theirs, 21)
+    claimed = client.post(f"/v1/items/{theirs}/claim", headers=keys[MINE])
+    assert claimed.status_code == OK and claimed.json()["seat"] == MINE
 
 
 def test_next_refuses_a_seat_that_cannot_take_work(

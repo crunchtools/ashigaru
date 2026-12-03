@@ -167,6 +167,13 @@ def test_an_item_after_an_undone_one_waits_on_its_seat_and_after_a_done_one_on_t
     assert waiting(conn, then) == ("seat", "next free seat in exedore-max")
 
 
+def test_an_item_after_a_landed_one_waits_on_the_lane(client: TestClient, conn: sqlite3.Connection) -> None:
+    first = make(client)
+    then = make(client, after=[first])
+    conn.execute("UPDATE items SET landed_at = ? WHERE id = ?", (store.now(), first))
+    assert waiting(conn, then) == ("seat", "next free seat in exedore-max")
+
+
 def test_a_review_whose_pr_checks_run_waits_on_the_machine_then_on_prime(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:
