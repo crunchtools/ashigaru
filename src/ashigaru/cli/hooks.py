@@ -46,7 +46,12 @@ seat-state.json hooks and keep their rules.
                   registered (its POST ran out of time), and is still the
                   latest session session-start recorded, is not the older
                   one: the Desk names the session before it, so `next`
-                  registers this one and asks again.
+                  registers this one and asks again. A wait that runs out
+                  wakes the session with a notice to end its turn, whose
+                  Stop starts the next wait (a2219): nothing else would,
+                  and the lease lapses with the seat up. Every `next` holds
+                  a shared lock on tmpfs while it waits, so one that runs
+                  out while another still waits stays quiet.
   statusline      The status line command, not a hook: model, context, session
                   tokens and running cost to POST /v1/seats/{name}/usage. It
                   runs on every refresh, so it posts at most once per
@@ -63,12 +68,13 @@ line's throttle and the marks of sessions registered and told they are stale.
 A hook must never stand between a person and their prompt: the whole run is
 bounded at HOOK_SECONDS, every failure (no config, no network, a refusal) goes
 to stderr, and the exit is 0. `next` alone runs in the background, bounded at
-NEXT_SECONDS, and exits 2 only to hand over a brief; `stop` exits 2 only for a
-stale notice. Nothing goes to stdout, which UserPromptSubmit would add to the
+NEXT_SECONDS, and exits 2 only to hand over a brief, a stale notice or, at its end, a re-arm notice;
+`stop` exits 2 only for a stale notice. Nothing goes to stdout, which UserPromptSubmit would add to the
 conversation.
 """
 
 import dataclasses
+import fcntl
 import json
 import os
 import re
@@ -175,6 +181,14 @@ def _stale(detail: str) -> str:
     return (
         f"Ashigaru Desk: this session is stale: {detail}. Any earlier Desk assignment is no longer "
         "yours: stop work on it and do not push, comment or report on it. Ask for /clear to rejoin."
+    )
+
+
+def _rearm() -> str:
+    """What the model is told when the wait for work ran out: its turn's Stop starts the next one."""
+    return (
+        f"Ashigaru Desk: no work came for this seat in {NEXT_SECONDS / 3600:.0f} hours. This wake only "
+        "keeps the seat checked in to the Desk: do nothing, and end the turn with one word."
     )
 
 
@@ -458,9 +472,12 @@ def _next(
     marks it, such an answer with no mark registers it (`_Rejoin`), and it asks again. A rejoin
     refused (a 4xx but 408 and 429, another 409) is said on stderr and tried again at the check-in cadence;
     one the Desk answers stale-session (the seat has had this session, so a newer one followed) stops
-    it as a newer session would."""
+    it as a newer session would. A wait that runs out returns the re-arm notice when it is the last
+    `next` waiting (`_Waiting`), so the turn it wakes ends in a Stop that starts another: an idle seat
+    has nothing else to keep its lease past NEXT_SECONDS (a2219)."""
     state = os.environ if env is None else env
     deadline = time.monotonic() + NEXT_SECONDS
+    waiting = _Waiting(state)
     time.sleep(NEXT_SETTLE)
     name = seat
     rejoin = _Rejoin(session, source, state)
@@ -489,7 +506,43 @@ def _next(
             return None
         return _stale(stale.detail)
     except _Deadline:
-        return None
+        return _rearm() if waiting.last() else None
+    finally:
+        waiting.close()
+
+
+class _Waiting:
+    """A shared lock on tmpfs that every `next` holds while it waits. One whose wait runs out is the
+    last waiting when it can take the lock exclusively; it keeps it until it exits, so of two running
+    out together, at least one and at most one wakes. Without a private tmpfs every `next` counts as
+    the last: a turn too many beats a seat gone missing."""
+
+    def __init__(self, env: Mapping[str, str]) -> None:
+        self.fd: int | None = None
+        path = _state(env) / "next.lock"
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if _private(path.parent):
+                self.fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                fcntl.flock(self.fd, fcntl.LOCK_SH)
+        except OSError as error:
+            print(f"ashigaru hook next: the wait is not locked: {error}", file=sys.stderr)
+            self.close()
+
+    def last(self) -> bool:
+        if self.fd is None:
+            return True
+        fcntl.flock(self.fd, fcntl.LOCK_UN)
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        return True
+
+    def close(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
 
 
 def _state(env: Mapping[str, str]) -> Path:
