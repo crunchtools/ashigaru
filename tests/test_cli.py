@@ -1775,12 +1775,54 @@ def test_next_finds_its_seat_through_a_restart(desk: FakeDesk, monkeypatch: pyte
     assert hook("next", {}) == hooks.WAKE
 
 
-def test_next_gives_up_at_its_deadline(waking: FakeDesk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_next_wakes_the_seat_to_rearm_at_its_deadline(
+    waking: FakeDesk, run_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setattr(hooks, "NEXT_SECONDS", 0.3)
     waking.on("POST", NEXT, (204, None))
     started = time.monotonic()
-    assert hook("next", {}) == 0
+    assert hook("next", {}) == hooks.WAKE
     assert time.monotonic() - started < 1.0
+    assert capsys.readouterr().err.strip() == f"{hooks.WAKE_MARK}\n{hooks._rearm()}"
+
+
+def test_a_seat_whose_wait_ran_out_keeps_renewing_its_lease(
+    waking: FakeDesk, run_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a2219: Breetai's Vertex seats sat idle 39h and went missing: the wait ended at NEXT_SECONDS and
+    nothing started another. Now its end wakes a turn, and that turn's Stop starts the next wait."""
+    monkeypatch.setattr(hooks, "NEXT_SECONDS", 1.5)
+    monkeypatch.setattr(hooks, "NEXT_GRACE", 1)
+    waking.on("POST", NEXT, (204, None))
+    for _ in range(3):
+        asked = len(waking.calls("POST", NEXT))
+        assert hook("next", {"hook_event_name": "Stop", "session_id": "s1"}) == hooks.WAKE
+        assert len(waking.calls("POST", NEXT)) > asked
+        assert hook("stop", {"hook_event_name": "Stop", "session_id": "s1"}) == 0
+
+
+def test_next_stays_quiet_at_its_deadline_while_another_waits(
+    waking: FakeDesk, run_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(hooks, "NEXT_SECONDS", 0.3)
+    waking.on("POST", NEXT, (204, None))
+    other = hooks._Waiting(os.environ)
+    try:
+        assert hook("next", {}) == 0
+        assert hooks.WAKE_MARK not in capsys.readouterr().err
+    finally:
+        other.close()
+    assert hook("next", {}) == hooks.WAKE
+
+
+def test_next_rearms_without_a_private_tmpfs(
+    waking: FakeDesk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "file"))
+    monkeypatch.setattr(hooks, "NEXT_SECONDS", 0.3)
+    waking.on("POST", NEXT, (204, None))
+    assert hook("next", {}) == hooks.WAKE
 
 
 def test_next_asks_again_after_an_unreachable_desk(waking: FakeDesk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1804,7 +1846,7 @@ def test_next_asks_only_for_waits_that_end_before_its_deadline(
     monkeypatch.setattr(hooks, "NEXT_SECONDS", 3.0)
     monkeypatch.setattr(hooks, "NEXT_GRACE", 1)
     waking.on("POST", NEXT, (204, None))
-    assert hook("next", {}) == 0
+    assert hook("next", {}) == hooks.WAKE
     asks = [int(seen.query["wait"][0]) for seen in waking.calls("POST", NEXT)]
     assert asks and max(asks) < hooks.NEXT_WAIT and all(ask + 1 <= hooks.NEXT_SECONDS for ask in asks)
 
