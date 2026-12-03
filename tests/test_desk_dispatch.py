@@ -771,6 +771,47 @@ def test_of_two_items_with_the_same_pr_the_first_owns_it(
     )
 
 
+@pytest.mark.parametrize(
+    ("arranged", "patch"),
+    [
+        ({"ref": PR_URL}, {"seat": MINE}),
+        ({}, {"pr": PR}),
+        ({}, {"ref": PR_URL}),
+    ],
+)
+def test_a_patch_that_seats_an_item_or_names_a_pr_is_refused_a_second_seat(
+    client: TestClient,
+    keys: Keys,
+    conn: sqlite3.Connection,
+    arranged: dict[str, str],
+    patch: dict[str, str],
+) -> None:
+    seat(conn, MINE)
+    owned(conn)
+    second = queued(conn, **arranged)
+    before = store.get_item(conn, second) or {}
+    assert refused(client.patch(f"/v1/items/{second}", headers=keys[JOSUI], json=patch))
+    after = store.get_item(conn, second) or {}
+    assert (after["seat"], after["pr"], after["ref"], after["version"]) == (
+        before["seat"],
+        before["pr"],
+        before["ref"],
+        before["version"],
+    )
+
+
+def test_a_patch_seating_the_owner_or_naming_another_pr_goes_through(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    mine = owned(conn)
+    other = queued(conn)
+    seated = client.patch(f"/v1/items/{mine}", headers=keys[JOSUI], json={"seat": MINE, "ref": PR_URL})
+    assert seated.status_code == OK and seated.json()["seat"] == MINE
+    named = client.patch(f"/v1/items/{other}", headers=keys[JOSUI], json={"pr": "crunchtools/x#2"})
+    assert named.status_code == OK
+
+
 def test_the_item_that_owns_the_pr_is_assigned_claimed_and_handed_out_again(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:

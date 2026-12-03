@@ -323,14 +323,32 @@ def _seat_checked(who: auth.Caller, item: dict[str, Any], fields: dict[str, Any]
     return asked
 
 
+PR_FIELDS = ("pr", "ref", "subject_key")
+"""The fields that can name a PR an item works on, which a patch is checked against (dispatch.one_seat)."""
+
+
+def _placed(conn: sqlite3.Connection, item: dict[str, Any], fields: dict[str, Any]) -> None:
+    """Check a patch that seats the item or names a PR (dispatch.one_seat), and give a move to another
+    seat that seat's current session (`epoch`). Raises Conflict."""
+    if fields.get("seat") or any(fields.get(field) for field in PR_FIELDS):
+        dispatch.one_seat(conn, {**item, **fields})
+    if fields.get("seat") and fields["seat"] != item["seat"]:
+        taker = store.get_seat(conn, fields["seat"])
+        if taker is None:
+            raise store.Conflict(f"seat {fields['seat']!r} has not reported", "unseen")
+        fields["epoch"] = taker["epoch"]
+
+
 def _patch_item(
     conn: sqlite3.Connection, item_id: str, fields: dict[str, Any], who: auth.Caller, checked: Guard
 ) -> Item:
     """One write to an item. A move to another seat takes that seat's current session (`epoch`); the
     store refuses a seat that holds another open item (409 busy). A seat's move to review, by a DONE
     report or a patch, needs its evidence (`dispatch.unproven`): else 409 unproven, saying why, and
-    nothing is written. An admin's move is Josui's override, kept in the item's events. Once a move to
-    done has committed, the write-back wakes to close the item's subject at its source (writeback.kick)."""
+    nothing is written. An admin's move is Josui's override, kept in the item's events. A write that
+    gives the item a seat, or names a PR (PR_FIELDS), on a PR another item owns is 422
+    `second-seat-prohibited` (dispatch.one_seat), whoever sends it. Once a move to done has committed,
+    the write-back wakes to close the item's subject at its source (writeback.kick)."""
     with store.transaction(conn):
         item = writable_item(conn, item_id, who, checked, fields)
         fields = dispatch.clear_request(item, _seat_checked(who, item, fields), store.now())
@@ -355,11 +373,7 @@ def _patch_item(
             fields = with_outcome(conn, fields, who.name)
             if fields.get("parent") == item_id:
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "an item cannot serve itself")
-            if fields.get("seat") and fields["seat"] != item["seat"]:
-                taker = store.get_seat(conn, fields["seat"])
-                if taker is None:
-                    raise store.Conflict(f"seat {fields['seat']!r} has not reported", "unseen")
-                fields["epoch"] = taker["epoch"]
+            _placed(conn, item, fields)
             store.update_item(conn, item_id, fields, who.name)
         except store.Conflict as error:
             raise _conflict(error) from error
@@ -382,7 +396,10 @@ ERRORS = {
         " claim, wrap or split."
     ),
     412: "The item moved since the version named in If-Match (`code` version): read it again.",
-    422: "A query or body the Desk cannot read, such as a time that is not one.",
+    422: (
+        "A query or body the Desk cannot read, such as a time that is not one, or an item that would put"
+        " a second seat on a PR another item owns (`code` second-seat-prohibited)."
+    ),
 }
 
 

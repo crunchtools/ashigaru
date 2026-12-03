@@ -50,15 +50,16 @@ multi-agent research system"; Claude Code docs, Agent teams.
   Restarting is not clearing: `/clear` still follows the rules above.
 - A PR merges once its required sdlc checks pass and every Gatehouse finding
   is answered. No second-seat review: CI is the merge gate (Scott,
-  2026-11-28); the Desk enforces it: create, assign and claim refuse (422
-  `second-seat-prohibited`) any item working on a PR another item owns, and
-  `next` passes over one. Size never buys a second look: the only escalation
-  is budget. An item whose burn passes its points goes back to Prime under the
-  stop rule, and Prime takes the second look. Only Prime merges, releases and
-  deploys, except that with `ashigaru mark automerge --set on` the Desk merges
-  a seat's green PR itself when Gatehouse is clear, nobody flagged it, its
-  author writes and it is under 150 changed lines; the item's
-  `extra.automerge.why` says why one was left for you.
+  2026-11-28); the Desk enforces it: create, assign, claim and an update that
+  seats an item or names its PR refuse (422 `second-seat-prohibited`) any item
+  working on a PR another item owns, and `next` passes over one. Size never
+  buys a second look: the only escalation is budget. An item whose burn passes
+  its points goes back to Prime under the stop rule, and Prime takes the
+  second look. Only Prime merges, releases and deploys, except that with
+  `ashigaru mark automerge --set on` the Desk merges a seat's green PR itself
+  when Gatehouse is clear, nobody flagged it, its author writes and it is
+  under 150 changed lines; the item's `extra.automerge.why` says why one was
+  left for you.
 - `manual` items are Scott's: report on them, never nudge, `/cc` or clear them.
 - Never label or comment on an issue for bookkeeping; the Desk is the record.
 - A finding is not work. Prime never files an issue, ticket or sandbox issue to

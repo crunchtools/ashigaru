@@ -6154,7 +6154,7 @@
                 }
               }
             },
-            "description": "A query or body the Desk cannot read, such as a time that is not one."
+            "description": "A query or body the Desk cannot read, such as a time that is not one, or an item that would put a second seat on a PR another item owns (`code` second-seat-prohibited)."
           }
         },
         "security": [
@@ -7415,7 +7415,7 @@
                 }
               }
             },
-            "description": "A query or body the Desk cannot read, such as a time that is not one."
+            "description": "A query or body the Desk cannot read, such as a time that is not one, or an item that would put a second seat on a PR another item owns (`code` second-seat-prohibited)."
           }
         },
         "security": [
@@ -7804,7 +7804,7 @@
                 }
               }
             },
-            "description": "A query or body the Desk cannot read, such as a time that is not one."
+            "description": "A query or body the Desk cannot read, such as a time that is not one, or an item that would put a second seat on a PR another item owns (`code` second-seat-prohibited)."
           }
         },
         "security": [
@@ -7956,7 +7956,7 @@
                 }
               }
             },
-            "description": "A query or body the Desk cannot read, such as a time that is not one."
+            "description": "A query or body the Desk cannot read, such as a time that is not one, or an item that would put a second seat on a PR another item owns (`code` second-seat-prohibited)."
           }
         },
         "security": [
@@ -9045,7 +9045,7 @@
                 }
               }
             },
-            "description": "A query or body the Desk cannot read, such as a time that is not one."
+            "description": "A query or body the Desk cannot read, such as a time that is not one, or an item that would put a second seat on a PR another item owns (`code` second-seat-prohibited)."
           }
         },
         "security": [
@@ -10636,7 +10636,7 @@
                 }
               }
             },
-            "description": "A query or body the Desk cannot read, such as a time that is not one."
+            "description": "A query or body the Desk cannot read, such as a time that is not one, or an item that would put a second seat on a PR another item owns (`code` second-seat-prohibited)."
           }
         },
         "security": [
@@ -10721,7 +10721,7 @@
                 }
               }
             },
-            "description": "A query or body the Desk cannot read, such as a time that is not one."
+            "description": "A query or body the Desk cannot read, such as a time that is not one, or an item that would put a second seat on a PR another item owns (`code` second-seat-prohibited)."
           }
         },
         "security": [
