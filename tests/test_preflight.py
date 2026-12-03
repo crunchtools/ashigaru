@@ -75,6 +75,18 @@ def test_a_listed_copy_that_is_stale_or_missing_is_refused(repo: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("text", "carries"),
+    [("1.2.3\n", True), ("tag v1.2.3\n", True), ("at 1.2.3.\n", True), ("1.2.30\n", False),
+     ("1.2.3.1\n", False), ("11.2.3\n", False), ("x1.2.3\n", False), ("dev1.2.3\n", False)],
+)  # fmt: skip
+def test_a_listed_copy_carries_the_version_only_whole(repo: Path, text: str, carries: bool) -> None:
+    write(repo, {"pyproject.toml": PYPROJECT.format(listed='["VERSION"]'), "VERSION": text})
+    assert refused(repo) == (
+        [] if carries else ["VERSION is in [tool.sdlc] version-files but does not carry 1.2.3"]
+    )
+
+
 def test_an_empty_unreleased_or_a_changelog_out_of_step_is_refused(repo: Path) -> None:
     write(repo, {"CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n\n## [1.2.2] - 2026-11-01\n\n- old\n"})
     assert refused(repo) == [
