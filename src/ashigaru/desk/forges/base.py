@@ -230,31 +230,43 @@ class Writer(Protocol):
 
 @dataclass(frozen=True)
 class Pull:
-    """What auto-merge reads of one open PR (automerge.py): its author, head, size, labels and the
-    verdict of each check that reported on the head, by name."""
+    """What auto-merge reads of one open PR (automerge.py), at the moment it judges it."""
 
     author: str
     head_sha: str
+    base: str
+    """The branch it merges into, whose required checks it is judged by."""
     changed: int
-    """Lines added plus lines removed."""
+    """Lines added plus lines removed, a file with no lines (a rename, a mode change, an empty file)
+    counting as one."""
     open: bool
     draft: bool
+    unread: tuple[str, ...] = ()
+    """Files the forge shows no diff for: binary, or too large to show."""
     labels: frozenset[str] = frozenset()
-    checks: Mapping[str, Verdict] = field(default_factory=dict)
+    gatehouse: Verdict | None = None
+    """What Gatehouse's own triage check reported on the head; None when it has not."""
+    changes_requested: frozenset[str] = frozenset()
+    """Reviewers whose latest review requests changes."""
 
 
 @runtime_checkable
 class Merging(Forge, Protocol):
-    """A forge the Desk may merge a PR on (automerge.py). Both raise OSError or ValueError when the
-    forge cannot say."""
+    """A forge the Desk may merge a PR on (automerge.py). `pull` and `merge` raise OSError or
+    ValueError when the forge cannot say."""
+
+    def can_merge(self, token: Token) -> bool:
+        """The Desk's credential can mint a merge token of its own (an App), not a plain token."""
+        ...
 
     def pull(self, repo: str, number: int, token: Token) -> Pull:
-        """The PR as it stands now, its head's checks included."""
+        """The PR as it stands now, its reviews and its head's Gatehouse check included."""
         ...
 
     def merge(self, repo: str, number: int, sha: str, token: Token) -> bool:
-        """Squash-merge the PR only while its head is still `sha`. False when the forge refuses it as
-        not mergeable or as moved; True when it merged."""
+        """Squash-merge the PR only while its head is still `sha`, with a merge token minted for this
+        merge alone. False when the forge refuses it as not mergeable or as moved; True when it
+        merged."""
         ...
 
 
