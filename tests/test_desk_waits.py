@@ -56,6 +56,8 @@ RULES = [
     ("blocked-auto-unnamed", row(state="blocked"), {}, "prime", SINCE),
     ("blocked-manual-unnamed", row(state="blocked", mode="manual"), {}, "scott", SINCE),
     ("release-in-flight", row(state="review"), {"flying": ("o/r 1.2.0", LATER)}, "machine", LATER),
+    ("machine-watch", row(state="review", machine="machine: deploy running"), {}, "machine", SINCE),
+    ("machine-watch-none", row(state="review", machine=None), {}, "prime", SINCE),
     ("triage", row(state="triage"), {}, "prime", SINCE),
     ("triage-held", row(state="triage", extra={"triage": {"awaiting": "held"}}), {}, "scott", SINCE),
     ("triage-approval", row(state="triage", extra={"triage": {"awaiting": "approval"}}), {}, "scott", SINCE),

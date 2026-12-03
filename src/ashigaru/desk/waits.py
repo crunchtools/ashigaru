@@ -7,7 +7,8 @@ that fits:
 
 1. an open question: Scott's, since it was asked;
 2. blocked: its `blocked_on`, else Scott's for manual work and Prime's for auto;
-3. a release it leased in flight: the machine's, since the lease started;
+3. a release it leased in flight: the machine's, since the lease started; else a machine the
+   machine watch (a2210's `machines.mark`) put on the row as `machine`, its text the why;
 4. triage: Scott's when triage holds it for him or waits on his approval of a size (Prime's for a
    writer's own PR, `dispatch.writers_pr`), else Prime's, who triages;
 5. a subject held for a maintainer (`trusted` false, no seat) or proposed: Scott's;
@@ -119,6 +120,12 @@ def _releasing(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:
     return (Owner.MACHINE, f"release {flying[0]} in flight", flying[1]) if flying else None
 
 
+def _watched(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:
+    """a2210's machine watch: a row it marks carries `machine`, the text of what it waits on."""
+    machine = item.get("machine")
+    return (Owner.MACHINE, str(machine), None) if machine else None
+
+
 def _triage(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:
     if item["state"] != State.TRIAGE:
         return None
@@ -187,8 +194,20 @@ def _queued(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:
     return Owner.SEAT, f"next free seat in {item['lane']}", at
 
 
-RULES = (_asked, _blocked, _releasing, _triage, _unapproved, _envelope, _claimed, _held, _review, _queued)
-"""The module's rules 1 to 10, in order: the first that fits names the wait."""
+RULES = (
+    _asked,
+    _blocked,
+    _releasing,
+    _watched,
+    _triage,
+    _unapproved,
+    _envelope,
+    _claimed,
+    _held,
+    _review,
+    _queued,
+)
+"""The module's rules 1 to 10 in order, the machine watch with 3: the first that fits names the wait."""
 
 
 def derive(item: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any] | None:
