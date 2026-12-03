@@ -225,6 +225,23 @@ def test_desk_create_records_a_finding_in_triage_and_is_admin_only(
     assert [tuple(row) for row in conn.execute("SELECT state, subject_key FROM items")] == [("triage", None)]
 
 
+def test_the_mcp_tools_refuse_a_second_seat_on_another_items_pr(
+    client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, SEAT, lane="exedore-max")
+    fields = {"task": "t", "lane": "exedore-max", "mode": "auto", "state": "queued"}
+    with store.transaction(conn):
+        store.insert_item(conn, {**fields, "id": "a1", "pr": "crunchtools/x#1"}, JOSUI)
+        store.insert_item(conn, {**fields, "id": "a2", "ref": "crunchtools/x#1"}, JOSUI)
+    made = call(client, urls[JOSUI], "desk_create", {"fields": {"task": "t", "ref": "crunchtools/x#1"}})
+    claimed = call(client, urls[SEAT], "desk_claim", {"item_id": "a2"})
+    assigned = call(client, urls[JOSUI], "desk_assign", {"item_id": "a2", "seat": SEAT})
+    for refused in (made, claimed, assigned):
+        assert mcp_status(refused) == UNPROCESSABLE_ENTITY
+        assert "second seat" in refused["content"][0]["text"]
+    assert [row[0] for row in conn.execute("SELECT id FROM items ORDER BY id")] == ["a1", "a2"]
+
+
 def test_desk_split_and_desk_release_are_the_routes(
     client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
 ) -> None:

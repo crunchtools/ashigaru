@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 
 import common
 from ashigaru.desk import __main__ as desk_main
-from ashigaru.desk import ci, dispatch, intake, reviews, store, webhooks
+from ashigaru.desk import ci, dispatch, intake, store, webhooks
 from ashigaru.desk.api import create_app
 from ashigaru.desk.forges import FORGES, CIUpdate, github
 from ashigaru.desk.model import Verdict
@@ -1343,89 +1343,6 @@ def test_a_seats_pr_becomes_the_pr_of_the_item_it_names(
     assert (store.get_item(conn, work) or {})["pr"] == PR_KEY
 
 
-GATED = {"triage": {"review": "gatehouse+ai", "size": 5}}
-
-
-def reviews_of(conn: sqlite3.Connection, work: str) -> list[dict[str, Any]]:
-    return [found for found in store.list_items(conn) if found["filed_under"] == work]
-
-
-def test_a_gatehouse_ai_items_pr_files_one_second_seat_review(
-    trusting: TestClient, conn: sqlite3.Connection
-) -> None:
-    work = seated(conn, extra=GATED, lane="exedore-max")
-    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
-    (review,) = reviews_of(conn, work)
-    assert (review["state"], review["mode"], review["size"], review["filed_by"]) == (
-        "queued",
-        "auto",
-        1,
-        "desk",
-    )
-    assert (review["ref"], review["lane"]) == (f"https://github.com/{REPO}/pull/191", "exedore-max")
-    assert review["extra"]["second_seat"] == {"of": work, "pr": PR_KEY, "author": SEAT}
-
-
-def test_a_second_delivery_for_the_same_pr_files_no_second_review(
-    trusting: TestClient, conn: sqlite3.Connection
-) -> None:
-    work = seated(conn, extra=GATED, lane="exedore-max")
-    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"), "d-1")
-    deliver(trusting, "pull_request", seat_pr("edited", body=f"Ashigaru-Item: {work}"), "d-2")
-    deliver(trusting, "pull_request", {**seat_pr("synchronize"), "before": FORK_HEAD}, "d-3")
-    assert len(reviews_of(conn, work)) == 1
-
-
-def test_a_gatehouse_tier_items_pr_files_no_review(trusting: TestClient, conn: sqlite3.Connection) -> None:
-    work = seated(conn, extra={"triage": {"review": "gatehouse", "size": 2}}, lane="exedore-max")
-    other = seated(conn, seat=None, lane="exedore-max")
-    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
-    assert reviews_of(conn, work) == [] and all_items(conn) == sorted([work, other])
-
-
-def test_a_draft_pr_files_its_review_once_it_is_ready_for_review(
-    trusting: TestClient, conn: sqlite3.Connection
-) -> None:
-    work = seated(conn, extra=GATED, lane="exedore-max")
-    body = f"Ashigaru-Item: {work}"
-    deliver(trusting, "pull_request", seat_pr(body=body, draft=True), "d-1")
-    assert reviews_of(conn, work) == []
-    deliver(trusting, "pull_request", seat_pr("ready_for_review", body=body, draft=False), "d-2")
-    assert len(reviews_of(conn, work)) == 1
-
-
-def test_a_closed_pr_files_no_review(trusting: TestClient, conn: sqlite3.Connection) -> None:
-    work = seated(conn, extra=GATED, lane="exedore-max")
-    deliver(trusting, "pull_request", seat_pr("closed", body=f"Ashigaru-Item: {work}", state="closed"))
-    assert reviews_of(conn, work) == []
-
-
-def test_a_closed_items_pr_files_no_review(trusting: TestClient, conn: sqlite3.Connection) -> None:
-    work = seated(conn, extra=GATED, lane="exedore-max", pr=PR_KEY, seat=None, state="done")
-    deliver(trusting, "pull_request", seat_pr("ready_for_review", body=f"Ashigaru-Item: {work}"))
-    assert reviews_of(conn, work) == []
-
-
-def test_a_reviews_task_names_the_pr_and_quotes_a_long_task_cut_short(
-    trusting: TestClient, conn: sqlite3.Connection
-) -> None:
-    work = seated(conn, extra=GATED, lane="exedore-max", task="do\n  " + "x" * 300)
-    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
-    (review,) = reviews_of(conn, work)
-    quoted = "do " + "x" * (reviews.BRIEF - 4) + "…"
-    assert review["task"].startswith(f"Second-seat check of {PR_KEY} ({work}: {quoted}). ")
-    assert review["done_when"] == reviews.DONE_WHEN
-
-
-def test_a_vertex_items_review_lands_in_the_exedore_max_lane(
-    trusting: TestClient, conn: sqlite3.Connection
-) -> None:
-    work = seated(conn, extra=GATED, lane="vertex", seat="Vertex 1")
-    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
-    (review,) = reviews_of(conn, work)
-    assert (review["lane"], review["extra"]["second_seat"]["author"]) == ("exedore-max", "Vertex 1")
-
-
 def test_a_trailer_beats_a_branch_and_a_title(trusting: TestClient, conn: sqlite3.Connection) -> None:
     other, work, third = seated(conn, seat=None), seated(conn, seat=None), seated(conn, seat=None)
     mentioned = seat_pr(body=f"Ashigaru-Item: {work}", ref=f"{other}/x", title=f"t ({third})")
@@ -1772,3 +1689,14 @@ def test_a_later_delivery_still_moves_the_sources_title_and_state(
     deliver(trusting, "issues", later | {"action": "assigned"}, "d-3")
     extra = (store.item_by_subject(conn, f"{REPO}#190") or {})["extra"]
     assert (extra["title"], extra["source_updated_at"]) == ("Renamed", "2026-11-19T10:05:00Z")
+
+
+def test_a_gatehouse_ai_items_pr_is_linked_and_files_no_second_seat(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, extra={"triage": {"review": "gatehouse+ai", "size": 5}}, lane="exedore-max")
+    before = store.count_open(conn)
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
+    assert (store.get_item(conn, work) or {})["pr"] == PR_KEY
+    assert store.count_open(conn) == before
