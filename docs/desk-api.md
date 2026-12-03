@@ -544,6 +544,18 @@ queued: it is recorded as a subject with `unlinked_at` and listed under NEEDS
 YOU as `unlinked` until an item names it (`ashigaru update aN --pr <url>`). The
 app's own bot PRs queue as before.
 
+**Second-seat review.** Once a delivery's PR is the `pr` of an open item
+triaged `gatehouse+ai`, open and out of draft, the Desk files that item's
+second-seat review itself, in the same transaction (`reviews.py`): a story,
+`queued`, `auto`, size 1, `filed_by` `desk`, `filed_under` the item, `ref` the
+PR, in the item's lane when it is a Max lane, else `exedore-max`, with
+`extra.second_seat` `{of, pr, author}` (`author`: the seat holding the item).
+One per item and PR, however many deliveries follow; a draft gets its review
+when it is marked ready. Either Max lane takes it at once (no 20-minute lend
+wait), and no claim, `next`, assign or the Desk's own assign gives it to its
+`author` seat: claim and a named-seat assign are 409 `author`, and a lane
+assign picks another seat.
+
 
 **Intake.** An issue or PR becomes an item keyed `owner/repo#N`, lower case as
 GitHub's names are case-insensitive (`crunchtools/ashigaru#190`): an issue an

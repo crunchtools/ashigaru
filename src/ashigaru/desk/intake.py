@@ -56,7 +56,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import releases, store, subjects
+from . import releases, reviews, store, subjects
 from .forges import IntakeItem
 from .model import CLOSED, Kind, Lane, Mode, State, Wrap
 
@@ -225,16 +225,18 @@ def _ship(conn: sqlite3.Connection, lease: dict[str, Any], item: IntakeItem) -> 
 
 def _attach(conn: sqlite3.Connection, item_id: str, item: IntakeItem) -> None:
     """Link the subject to the item, a new link in the item's history; a PR becomes an open item's `pr`
-    when it has none, whose event names it (a closed item is linked, never reopened). A lease's release
-    PR (releases.claimed) is linked already and is never an item's `pr`: its later deliveries change
-    nothing."""
+    when it has none, whose event names it (a closed item is linked, never reopened), and files its
+    second-seat review when one is due (reviews.spawn). A lease's release PR (releases.claimed) is
+    linked already and is never an item's `pr`: its later deliveries change nothing."""
     if releases.claimed(conn, item.subject_key):
         return
     found = store.get_item(conn, item_id) or {}
     if item.kind == Kind.STORY and not found.get("pr") and found.get("state") not in CLOSED:
         store.update_item(conn, item_id, {"pr": item.subject_key}, ACTOR, SOURCE)
+        found["pr"] = item.subject_key
     elif store.link_subject(conn, item.subject_key, item_id, ACTOR):
         store.record_link(conn, item_id, item.subject_key, ACTOR, SOURCE)
+    reviews.spawn(conn, found, item)
 
 
 def untouched(conn: sqlite3.Connection, existing: dict[str, Any]) -> bool:
