@@ -239,3 +239,10 @@ path = "src/ashigaru/desk/cuts.py"
 item = "_merge"
 justification = "matched against intake.upsert on statement shape alone (a lookup, guards, one transaction writing the outcome); judging and merging a release PR shares no logic with intake"
 classification = "gourmand_bug"
+
+[[exceptions]]
+check = "dead_code_markers"
+path = "tests/test_release.py"
+pattern = "Deprecated"
+justification = "Keep a Changelog's `### Deprecated` heading, a case of the bump parity test between the Desk's cut and scripts/release.py; not a tombstone"
+classification = "gourmand_bug"

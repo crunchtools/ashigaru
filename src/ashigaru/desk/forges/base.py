@@ -250,6 +250,8 @@ class Pull:
     """Reviewers whose latest review requests changes."""
     head_ref: str | None = None
     """The branch it merges from, where the forge says: a release PR's is `ashigaru/release-<version>`."""
+    head_repo: str | None = None
+    """The repo that branch lives in, lower case, where the forge says: a fork's PR names the fork."""
 
 
 @runtime_checkable

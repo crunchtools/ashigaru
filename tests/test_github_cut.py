@@ -180,7 +180,7 @@ def test_a_merged_pr_names_its_commit_and_an_unmerged_one_none(
 def test_a_pull_names_its_head_branch(monkeypatch: pytest.MonkeyPatch) -> None:
     pr = {
         "user": {"login": "a-writer"},
-        "head": {"sha": SHA, "ref": "ashigaru/release-1.2.3"},
+        "head": {"sha": SHA, "ref": "ashigaru/release-1.2.3", "repo": {"full_name": "Example-Org/Fork"}},
         "base": {"ref": "main"},
         "state": "open",
         "additions": 1,
@@ -198,4 +198,5 @@ def test_a_pull_names_its_head_branch(monkeypatch: pytest.MonkeyPatch) -> None:
             f"/commits/{SHA}/status?per_page=100&page=1": {"statuses": []},
         },
     )
-    assert github.FORGE.pull(REPO, 7, "t").head_ref == "ashigaru/release-1.2.3"
+    found = github.FORGE.pull(REPO, 7, "t")
+    assert (found.head_ref, found.head_repo) == ("ashigaru/release-1.2.3", "example-org/fork")

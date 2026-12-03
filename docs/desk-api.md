@@ -598,7 +598,7 @@ branch with `version`, `item` and `includes`; a refused dispatch ends the lease
 changes, or when `release-now` is set after the hold. Once the bot's release PR
 the lease claimed is green on every check the Desk holds, the Desk reads it
 back and squash-merges it pinned to its head when it comes from
-`ashigaru/release-<version>`, every check its base branch requires passed, it
+`ashigaru/release-<version>` in the repo itself (a fork's branch of that name never merges), every check its base branch requires passed, it
 carries no `needs-human` label and no reviewer's latest review requests
 changes; the line cap and the author rule of auto-merge do not apply. Each
 judgment is kept on the lease (`judged`), and a merge ends the lease `merged` at

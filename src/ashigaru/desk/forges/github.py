@@ -617,6 +617,9 @@ class GitHub:
             gatehouse=reported(repo, sha, token).get(GATEHOUSE),
             changes_requested=_changes_requested(base, token),
             head_ref=head_ref if isinstance(head_ref := payload_get(found, "head", "ref"), str) else None,
+            head_repo=home.lower()
+            if isinstance(home := payload_get(found, "head", "repo", "full_name"), str)
+            else None,
         )
 
     def merge(self, repo: str, number: int, sha: str, token: Token) -> bool:

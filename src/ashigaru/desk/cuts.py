@@ -20,8 +20,9 @@ off). Each pass, for a forge that cuts (forges.Cutting):
    again for HOLD unless its batch changes or `release-now` is set after it.
 2. Merge. A lease the Desk took whose claimed release PR (releases.claim) is open, out of draft and
    green on every check the Desk holds is read back and merged, pinned to its head, when it comes
-   from `ashigaru/release-<version>`, every check its base branch requires has passed, nobody
-   flagged it (FLAGS) and nobody's latest review requests changes. The line cap and the trusted
+   from `ashigaru/release-<version>` in the repo itself (never a fork's branch of that name), every
+   check its base branch requires has passed, nobody flagged it (FLAGS) and nobody's latest review
+   requests changes. The line cap and the trusted
    author of automerge.py do not apply: the bot wrote it from the CHANGELOG. Each judgment is kept on
    the lease (`judged` {sha, at, why}); a head is judged again once another check lands on it. A
    merge ends the lease `merged` at once; sdlc's `write` job tags it.
@@ -67,7 +68,6 @@ FILING = "filing"
 """A lease's `deploy` while its ticket is being filed."""
 HOLD = timedelta(hours=1)
 ACTOR = "desk"
-SOURCE = "cuts"
 DRAINING = (State.QUEUED, State.TRIAGE, State.ASSIGNED, State.WORKING)
 """An item of the repo in one of these holds its release: more work for the batch is coming."""
 HANDED = timedelta(days=7)
@@ -251,7 +251,7 @@ def _cleared(conn: sqlite3.Connection, repo: str) -> None:
             store.set_mark(conn, HELD, json.dumps(held, sort_keys=True), ACTOR)
 
 
-def refusal(pull: Any, sha: str, version: str, required: dict[str, Any] | None) -> str | None:
+def refusal(pull: Any, repo: str, sha: str, version: str, required: dict[str, Any] | None) -> str | None:
     """Why the release PR is left for Prime, or None when the Desk may merge it."""
     failing = sorted(name for name, verdict in (required or {}).items() if verdict not in PASSED)
     flagged = sorted(FLAGS & pull.labels)
@@ -260,6 +260,7 @@ def refusal(pull: Any, sha: str, version: str, required: dict[str, Any] | None) 
         (not pull.open or pull.draft, "not open, or a draft"),
         (pull.head_sha != sha, "its head moved"),
         (pull.head_ref != branch, f"it is not from {branch}"),
+        (pull.head_repo != repo.lower(), f"its branch is not in {repo.lower()}: a fork's"),
         (required is None, "the required checks could not be read"),
         (bool(failing), f"required checks not green: {', '.join(failing)}"),
         (bool(flagged), f"flagged {', '.join(flagged)}"),
@@ -282,7 +283,7 @@ def _merge(conn: sqlite3.Connection, forge: Cutting, token: Token, row: sqlite3.
         except (OSError, ValueError) as error:
             LOG.warning("required checks of %s unread: %s", row["pr"], writeback.failed(error))
             required = None
-        why = refusal(pull, row["sha"], row["version"], required)
+        why = refusal(pull, repo, row["sha"], row["version"], required)
     if why is None and not forge.merge(repo, number, row["sha"], token):
         why = "the forge would not merge it"
     with store.transaction(conn):

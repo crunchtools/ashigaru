@@ -46,7 +46,7 @@ class Forge(GitHub):
         self.refuse = False
         self.dispatched: list[tuple[str, dict[str, str]]] = []
         self.pr = Pull(author=BOT, head_sha=HEAD, base="main", changed=4, open=True, draft=False,
-                       head_ref="ashigaru/release-1.3.0")  # fmt: skip
+                       head_ref="ashigaru/release-1.3.0", head_repo=REPO)  # fmt: skip
         self.requires: dict[str, Verdict] = {"sdlc ci": Verdict.SUCCESS}
         self.merged: list[tuple[str, int, str]] = []
         self.trees = 0
@@ -261,6 +261,7 @@ def test_a_refused_dispatch_ends_the_lease(client: TestClient, conn: sqlite3.Con
     ("pull", "required", "why"),
     [
         ({"head_ref": "ashigaru/release-1.3.1"}, {}, "it is not from ashigaru/release-1.3.0"),
+        ({"head_repo": "someone/widgets"}, {}, f"its branch is not in {REPO}: a fork's"),
         ({"labels": frozenset({"needs-human"})}, {}, "flagged needs-human"),
         ({}, {"sdlc ci": Verdict.FAILURE}, "required checks not green: sdlc ci"),
         ({"changes_requested": frozenset({"a"})}, {}, "changes requested by a"),
