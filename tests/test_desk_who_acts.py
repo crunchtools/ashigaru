@@ -62,7 +62,7 @@ def need(why: str, **fields: Any) -> dict[str, Any]:
 # Who acts, one row class at a time
 
 SCOTTS = [
-    need("triage-approval"),
+    need("triage-approval", scotts=True),
     need("triage-held"),
     need("checkpoint"),
     need("held"),
@@ -75,6 +75,7 @@ SCOTTS = [
     need("blocked", mode="manual", blocked_on="prime"),
 ]
 PRIMES = [
+    need("triage-approval"),
     need("unlinked", work=None),
     need("closed-upstream"),
     need("reopened-shipped"),
@@ -241,7 +242,7 @@ def test_the_approval_of_a_writers_own_pr_is_primes(client: TestClient, conn: sq
     conn.execute(
         "UPDATE items SET extra = json(?) WHERE id = ?",
         ('{"author": "someone", "trusted": true, "approved_by": "fatherlinux", "approved_head": "'
-         + "b" * 40 + '", "triage": {"awaiting": "approval", "size": 5}}', stranger),
+         + "b" * 40 + '", "triage": {"awaiting": "approval", "size": 8}}', stranger),
     )  # fmt: skip
     assert dispatch.writers_pr(store.get_item(conn, writer) or {})
     assert board(conn) == ([("triage-approval", stranger)], [("triage-approval", writer)])

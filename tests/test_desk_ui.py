@@ -351,14 +351,14 @@ def desk(conn: sqlite3.Connection) -> dict[str, str]:
             subject_key="o/r#5",
             extra={"trusted": False, "title": "Add a gravel filter"},
         ),
-        "medium": put(
+        "large": put(
             conn,
             task="Rework the sweep",
             state="triage",
             mode="auto",
             lane="exedore-max",
-            size=5,
-            extra={"triage": {"awaiting": "approval", "size": 5}},
+            size=8,
+            extra={"triage": {"awaiting": "approval", "size": 8}},
         ),
         "blocked": put(
             conn,
@@ -409,19 +409,19 @@ def test_approving_a_held_intake_trusts_it_and_hands_it_to_prime(
     lands(signed, found, "Approved for Exedore. Prime sizes it at triage.")
 
 
-def test_approving_a_medium_item_queues_it(
+def test_approving_a_large_item_queues_it(
     signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
 ) -> None:
-    found = post(signed, conn, desk["medium"], "approve", lane="exedore-max")
-    assert row(conn, desk["medium"])["state"] == "queued"
+    found = post(signed, conn, desk["large"], "approve", lane="exedore-max")
+    assert row(conn, desk["large"])["state"] == "queued"
     lands(signed, found, "Approved. It goes to the next free Exedore seat.")
 
 
 def test_sending_an_item_back_keeps_it_in_triage_with_the_note(
     signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
 ) -> None:
-    found = post(signed, conn, desk["medium"], "return", note="Split it in two")
-    after = row(conn, desk["medium"])
+    found = post(signed, conn, desk["large"], "return", note="Split it in two")
+    after = row(conn, desk["large"])
     assert after["state"] == "triage" and after["note"] == "Split it in two"
     assert "awaiting" not in after["extra"]["triage"]
     assert after["extra"]["triage"]["returned_by"] == "Scott"
@@ -721,7 +721,7 @@ def test_signed_pages_carry_the_forms(signed: TestClient, desk: dict[str, str]) 
     board = body(signed, "/ui")
     assert "Sign in to act" not in board
     assert f'action="/ui/items/{desk["intake"]}/approve"' in board
-    assert f'action="/ui/items/{desk["medium"]}/return"' in board
+    assert f'action="/ui/items/{desk["large"]}/return"' in board
     assert f'action="/ui/items/{desk["blocked"]}/requeue"' in body(signed, f"/ui/items/{desk['blocked']}")
     item_page = body(signed, f"/ui/items/{desk['queued']}")
     assert f'action="/ui/items/{desk["queued"]}/reassign"' in item_page

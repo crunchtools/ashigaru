@@ -60,7 +60,20 @@ RULES = [
     ("machine-watch-none", row(state="review", machine=None), {}, "prime", SINCE),
     ("triage", row(state="triage"), {}, "prime", SINCE),
     ("triage-held", row(state="triage", extra={"triage": {"awaiting": "held"}}), {}, "scott", SINCE),
-    ("triage-approval", row(state="triage", extra={"triage": {"awaiting": "approval"}}), {}, "scott", SINCE),
+    (
+        "triage-approval-m",
+        row(state="triage", extra={"triage": {"awaiting": "approval"}}),
+        {},
+        "prime",
+        SINCE,
+    ),
+    (
+        "triage-approval-l",
+        row(state="triage", extra={"triage": {"awaiting": "approval", "size": 8}}),
+        {},
+        "scott",
+        SINCE,
+    ),
     (
         "triage-writers-pr",
         row(state="triage", extra={"trusted": True, "triage": {"awaiting": "approval"}}),
@@ -245,7 +258,7 @@ def test_prime_claims_an_item_in_triage_unless_triage_holds_it_for_scott(
     assert client.post(f"/v1/items/{open_triage}/claim", headers=keys[JOSUI]).json()["state"] == "working"
     for awaiting in ("held", "approval"):
         held = make(client, state="triage")
-        extra = f'{{"triage": {{"awaiting": "{awaiting}"}}}}'
+        extra = f'{{"triage": {{"awaiting": "{awaiting}", "size": 8}}}}'
         conn.execute("UPDATE items SET extra = ? WHERE id = ?", (extra, held))
         assert client.post(f"/v1/items/{held}/claim", headers=keys[JOSUI]).status_code == CONFLICT, awaiting
 

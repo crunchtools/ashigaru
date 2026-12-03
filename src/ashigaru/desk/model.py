@@ -502,8 +502,9 @@ class ReviewTier(StrEnum):
 
 
 class TriageRequest(BaseModel):
-    """POST /v1/items/{id}/triage: Prime's verdict on an item in triage. A duplicate closes; a hold, or a
-    size of M or L without Scott's approval, keeps it in triage for Scott; anything else is queued."""
+    """POST /v1/items/{id}/triage: Prime's verdict on an item in triage. A duplicate closes; a hold, or an
+    L without Scott's approval, keeps it in triage for Scott, the L with the text Prime sends his phone;
+    Scott's one-word reply to that text, relayed, queues it or closes it; anything else is queued."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -521,7 +522,12 @@ class TriageRequest(BaseModel):
     summary: str | None = Field(
         None, description="Two or three plain sentences on what the work achieves and why: set on the item."
     )
-    approve: bool = Field(False, description="Scott approved an M or L: queue it.")
+    approve: bool = Field(False, description="Approved: an M, or an L Scott said yes to; queue it.")
+    reply: str | None = Field(
+        None,
+        min_length=1,
+        description="Scott's one-word answer to the phone ask, relayed: yes queues the item, no closes it.",
+    )
 
 
 class Envelope(BaseModel):

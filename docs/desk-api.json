@@ -5106,11 +5106,11 @@
       },
       "TriageRequest": {
         "additionalProperties": false,
-        "description": "POST /v1/items/{id}/triage: Prime's verdict on an item in triage. A duplicate closes; a hold, or a\nsize of M or L without Scott's approval, keeps it in triage for Scott; anything else is queued.",
+        "description": "POST /v1/items/{id}/triage: Prime's verdict on an item in triage. A duplicate closes; a hold, or an\nL without Scott's approval, keeps it in triage for Scott, the L with the text Prime sends his phone;\nScott's one-word reply to that text, relayed, queues it or closes it; anything else is queued.",
         "properties": {
           "approve": {
             "default": false,
-            "description": "Scott approved an M or L: queue it.",
+            "description": "Approved: an M, or an L Scott said yes to; queue it.",
             "title": "Approve",
             "type": "boolean"
           },
@@ -5172,6 +5172,19 @@
               }
             ],
             "description": "The lane it is queued in; default the item's own."
+          },
+          "reply": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Scott's one-word answer to the phone ask, relayed: yes queues the item, no closes it.",
+            "title": "Reply"
           },
           "review": {
             "anyOf": [

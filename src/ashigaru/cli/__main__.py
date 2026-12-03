@@ -264,7 +264,8 @@ TRIAGE_FLAGS = (
     ("--duplicate-of", {"dest": "duplicate_of", "help": "close it wontdo as a duplicate of this item"}),
     ("--fixes", {"help": "the shipped item it fixes"}),
     ("--summary", {"help": "two or three plain sentences: what the work achieves and why"}),
-    ("--approve", {"action": "store_true", "help": "Scott approved an M or L: queue it"}),
+    ("--approve", {"action": "store_true", "help": "approved: an M, or an L Scott said yes to; queue it"}),
+    ("--reply", {"help": "Scott's one-word answer to the phone ask: yes queues it, no closes it"}),
 )
 """triage's arguments, in order: desk_triage's."""
 

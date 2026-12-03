@@ -10,8 +10,11 @@ verdict (`ruling`), Prime's through `ashigaru triage`, or the Desk's own for the
 3. Its size is points on Cohn's scale (XS=1, S=2-3, M=5, L=8, XL=13+), with a floor of M under
    anything that touches releases, CI, seat images, the Desk or a production host: by what Prime says
    it touches, or by its repo (FLOOR_REPOS). XL is refused (409 `too-big`): split it.
-4. A hold (the security verdict) keeps it in triage for Scott, manual; so does an M or an L until Scott
-   approves it (his review is the second estimate). XS and S go straight to the queue.
+4. A hold (the security verdict) keeps it in triage for Scott, manual. An M is Prime's to approve: its
+   verdict queues it, while the Desk's own (`auto_pass`) waits for Prime's. An L waits for Scott (his
+   review is the second estimate): the verdict carries the text Prime sends his phone (`phone_ask`),
+   and his one-word answer, relayed as `reply`, queues it or closes it (`_replied`). XS and S go
+   straight to the queue.
 5. Triage prescribes the review tier: Gatehouse below M, Gatehouse and sdlc's ai job from M, and for a
    dependency bot's PR, whatever its size.
 
@@ -34,7 +37,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import catalogue, dispatch, store
+from . import catalogue, dispatch, store, waits
 from .model import (
     BOTS,
     CLOSED,
@@ -55,7 +58,12 @@ SCALE = (1, 2, 3, 5, 8)
 FLOOR = 5
 """M: the least an item that touches releases, CI, seat images, the Desk or a host may be."""
 APPROVAL = 5
-"""From M, Scott approves the plan before the item is queued."""
+"""From M, a verdict approves the plan before the item is queued: Prime's own approves an M."""
+PHONE = waits.PHONE
+"""From L, Scott approves it, asked on his phone and answering yes or no."""
+SCOTT = "Scott"
+REPLIES = {"yes": True, "y": True, "no": False, "n": False}
+"""Scott's one-word answers to the phone ask, and whether each approves."""
 TOO_BIG = 13
 """XL: never queued, only split."""
 FLOOR_REPOS = {
@@ -119,20 +127,53 @@ def _size(item: dict[str, Any], asked: TriageRequest) -> tuple[int, Touch | None
     return (max(points, FLOOR) if floored else points), floored
 
 
+def phone_ask(item: dict[str, Any], asked: TriageRequest, size: int) -> str:
+    """The text Prime sends Scott's phone for an L: what it is in plain words, and how to answer."""
+    said = asked.summary or item.get("summary") or asked.task or item["task"]
+    where = f" in {item['repo']}" if item["repo"] else ""
+    return (
+        f"Approve a large job ({size_label(size)}, {size} points){where}? {said} Reply yes or no."
+        f" ({item['id']})"
+    )
+
+
 def _routed(
     item: dict[str, Any], asked: TriageRequest, size: int, who: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Where the verdict sends the item: held for Scott, waiting for his approval, or queued; the
-    fields that says and what the verdict record adds."""
+    """Where the verdict sends the item: held for Scott, waiting for an approval, or queued; the
+    fields that says and what the verdict record adds. An L waits for Scott, with the text that asks
+    him (`phone`); an M waits only on a verdict that is not Prime's."""
     lane = asked.lane or item["lane"]
     if asked.hold:
         return {"mode": Mode.MANUAL}, {"awaiting": "held", "reason": asked.hold}
-    if size >= APPROVAL and not asked.approve:
-        return {}, {"awaiting": "approval"}
+    if size >= APPROVAL and not asked.approve and (size >= PHONE or who != dispatch.PRIME_SEAT):
+        phone = {"phone": phone_ask(item, asked, size)} if size >= PHONE else {}
+        return {}, {"awaiting": "approval", **phone}
     if lane is None:
         raise Unfit(f"{item['id']} has no lane to be queued in: name one")
-    approved = {"approved_by": who} if asked.approve else {}
+    approved = {"approved_by": who} if asked.approve or size >= APPROVAL else {}
     return {"state": State.QUEUED, "mode": Mode.AUTO}, approved
+
+
+def _replied(
+    conn: sqlite3.Connection, item: dict[str, Any], asked: TriageRequest, who: str
+) -> dict[str, Any]:
+    """Scott's answer to the phone ask, relayed by `who`: yes queues the item approved by him, no closes
+    it wontdo. store.Conflict for an item not waiting on an approval (`not-awaiting`); Unfit for any
+    other word."""
+    if item["extra"].get("triage", {}).get("awaiting") != "approval":
+        raise store.Conflict(f"{item['id']} is not waiting for an approval", "not-awaiting")
+    word = asked.reply.strip().strip(".!").lower() if asked.reply else ""
+    if word not in REPLIES:
+        raise Unfit(f"{asked.reply!r} is not an answer: reply yes or no")
+    relayed = {"reply": word, "relayed_by": who}
+    if REPLIES[word]:
+        fields = ruling(conn, item, asked.model_copy(update={"reply": None, "approve": True}), SCOTT)
+        fields["extra"]["triage"] |= relayed
+        return fields
+    record = {**item["extra"]["triage"], "awaiting": None, "rejected_by": SCOTT, **relayed}
+    extra = {**item["extra"], "triage": {key: value for key, value in record.items() if value is not None}}
+    return {"state": State.WONTDO, "result": f"{SCOTT} said no", "seat": None, "extra": extra}
 
 
 def _premises(conn: sqlite3.Connection, item: dict[str, Any], asked: TriageRequest) -> dict[str, Any]:
@@ -161,6 +202,8 @@ def ruling(conn: sqlite3.Connection, item: dict[str, Any], asked: TriageRequest,
     the request lacks."""
     if item["state"] != State.TRIAGE:
         raise store.Conflict(f"{item['id']} is {item['state']}, not in triage", "not-triage")
+    if asked.reply is not None:
+        return _replied(conn, item, asked, who)
     duplicate = _target(conn, item["id"], asked.duplicate_of, "duplicate")
     if duplicate is not None:
         return {"state": State.WONTDO, "result": f"duplicate of {duplicate['id']}", "seat": None}
@@ -189,7 +232,7 @@ UNTRIAGED_BOTS = """
 
 def auto_pass(conn: sqlite3.Connection) -> list[str]:
     """Triage the obvious cases on the Desk's own: a dependency bot's PR is XS, reviewed by Gatehouse and
-    the ai job, in the lane the sweep gave it; in a floor repo it is M and waits for Scott like any M.
+    the ai job, in the lane the sweep gave it; in a floor repo it is M and waits for Prime's approval.
     The caller holds the transaction. Returns the items it triaged."""
     done = []
     for row in conn.execute(UNTRIAGED_BOTS, {"bots": json.dumps(sorted(BOTS))}).fetchall():

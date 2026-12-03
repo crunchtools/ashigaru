@@ -1463,6 +1463,7 @@ def _needs(item: dict[str, Any]) -> dict[str, Any]:
         "why": why,
         "blocked_on": item.get("blocked_on") if blocked and not asked else None,
         "writers_pr": writers_pr(item),
+        "scotts": waits.scotts_approval(item["extra"].get("triage", {})),
         "work": item["id"],
         "seat": item.get("seat"),
         "mode": item["mode"],
@@ -1555,14 +1556,15 @@ def _silent_seat(seat: dict[str, Any], busy: dict[str, Any]) -> dict[str, Any]:
 
 def who_acts(need: dict[str, Any]) -> str:
     """SCOTT or PRIME, whoever moves the row next. Prime's: PRIME_ROWS, a block on auto work that does
-    not wait on Scott (on Prime, a seat, or nobody named), and the approval of a writer's own PR
-    (`writers_pr`). Scott's: the rest, his manual work blocked or not, holds, outsiders, triage's holds
-    and the sizes he approves, and a seat stuck past a nudge."""
+    not wait on Scott (on Prime, a seat, or nobody named), the approval of a writer's own PR
+    (`writers_pr`) and of an M (not `scotts`). Scott's: the rest, his manual work blocked or not,
+    holds, outsiders, triage's holds and the Ls he approves, and a seat stuck past a nudge."""
     why = need["why"]
     if why == "blocked":
         manual = need.get("mode") == Mode.MANUAL
         return SCOTT if manual or need.get("blocked_on") == BlockedOn.SCOTT else PRIME
-    if why in PRIME_ROWS or (why == "triage-approval" and need.get("writers_pr")):
+    primes = need.get("writers_pr") or not need.get("scotts")
+    if why in PRIME_ROWS or (why == "triage-approval" and primes):
         return PRIME
     return SCOTT
 
@@ -1575,7 +1577,7 @@ def route(
     stale = stamp((at or datetime.now(UTC)) - ESCALATE_AFTER)
     scott, prime = [], []
     for need in needs:
-        row = {key: value for key, value in need.items() if key != "writers_pr"}
+        row = {key: value for key, value in need.items() if key not in ("writers_pr", "scotts")}
         if who_acts(need) == SCOTT:
             scott.append({**row, "escalated": False})
         elif need.get("since") and need["since"] <= stale:
