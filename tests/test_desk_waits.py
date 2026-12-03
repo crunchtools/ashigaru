@@ -122,7 +122,7 @@ def test_a_closed_or_cleared_item_waits_on_nobody(item: dict[str, Any]) -> None:
 
 
 def test_the_board_leads_with_the_owner_whose_wait_is_longest() -> None:
-    rows = [
+    rows: list[dict[str, Any]] = [
         {"id": "a1", "waiting_on": "seat", "waiting_since": "2026-12-01T05:00:00Z"},
         {"id": "a2", "waiting_on": "scott", "waiting_since": "2026-12-01T03:00:00Z"},
         {"id": "a3", "waiting_on": "seat", "waiting_since": "2026-12-01T01:00:00Z"},
@@ -142,8 +142,14 @@ def make(client: TestClient, **fields: Any) -> str:
     return str(record(client, {"task": "t", "lane": "exedore-max", **fields}).json()["id"])
 
 
+def annotated(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
+    found = store.get_item(conn, item_id)
+    assert found is not None
+    return waits.annotate(conn, [found])[0]
+
+
 def waiting(conn: sqlite3.Connection, item_id: str) -> tuple[str | None, str | None]:
-    found = waits.annotate(conn, [store.get_item(conn, item_id)])[0]
+    found = annotated(conn, item_id)
     return found["waiting_on"], found["waiting_why"]
 
 
@@ -182,7 +188,7 @@ def test_an_item_whose_release_is_in_flight_waits_on_the_machine(
         "INSERT INTO releases (repo, version, item, started_at, started_by) VALUES ('o/r', '1.2.0', ?, ?, ?)",
         (work, LATER, JOSUI),
     )
-    found = waits.annotate(conn, [store.get_item(conn, work)])[0]
+    found = annotated(conn, work)
     assert (found["waiting_on"], found["waiting_since"]) == ("machine", LATER)
 
 
@@ -221,7 +227,7 @@ def test_prime_claims_a_queued_item_working_on_no_seat_beside_scotts_hold(
         "prime",
         JOSUI,
     )
-    assert store.get_seat(conn, JOSUI)["item"] == held
+    assert (store.get_seat(conn, JOSUI) or {}).get("item") == held
     assert waiting(conn, work) == ("prime", "Prime is working it")
     assert client.get("/v1/status", headers=keys[JOSUI]).json()["waiting"]
 

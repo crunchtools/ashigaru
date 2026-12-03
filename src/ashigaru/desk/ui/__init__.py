@@ -361,7 +361,7 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     held = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
     summary = found["summary"]
     return {
-        "waiting": _waiting(conn, found.get("waiting", []), owned),
+        "waiting": _waiting(found.get("waiting", []), owned),
         "needs": [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)],
         "prime": [_need(conn, need, owned, PRIME_ACTS) for need in found.get("prime", [])],
         "stations": [
@@ -377,30 +377,27 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-def _waiting(
-    conn: sqlite3.Connection, groups: list[Mapping[str, Any]], owned: set[str]
-) -> list[dict[str, Any]]:
+def _waiting(groups: list[Mapping[str, Any]], owned: set[str]) -> list[dict[str, Any]]:
     """WAITING: a block per owner, longest wait first, with up to WAITING_SHOWN items each: the id, how
     long it has waited, why, and the task (Scott's private work shows only its label)."""
     return [
         {
             "title": f"Waiting on {WAITERS.get(group['owner'], group['owner'])} ({len(group['items'])})",
             "more": max(len(group["items"]) - WAITING_SHOWN, 0),
-            "rows": [_waiter(conn, item, owned) for item in group["items"][:WAITING_SHOWN]],
+            "rows": [_waiter(item, owned) for item in group["items"][:WAITING_SHOWN]],
         }
         for group in groups
         if group["items"]
     ]
 
 
-def _waiter(conn: sqlite3.Connection, item: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
-    """One WAITING row. An open PR whose items closed has no item: it links to the forge and carries
-    its title."""
-    found = None if item.get("state") is None else store.get_item(conn, item["id"])
-    row = found or item
-    hidden = private(row, owned)
-    shown = _clip(_title(row), TITLE_WIDTH) if row.get("task") else ""
-    task = _private_title(row, owned) if hidden else shown
+def _waiter(item: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
+    """One WAITING row, the whole item as the check table read it. An open PR whose items closed has
+    no item (no state): it links to the forge and carries its title."""
+    found = item.get("state") is not None
+    hidden = found and private(item, owned)
+    shown = _clip(_title(item), TITLE_WIDTH) if item.get("task") else ""
+    task = _private_title(item, owned) if hidden else shown
     return {
         "id": item["id"],
         "href": f"/ui/items/{item['id']}" if found else _forge_url(item["id"], "pull") or "/ui",
