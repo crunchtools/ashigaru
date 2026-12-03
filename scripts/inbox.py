@@ -390,7 +390,7 @@ def past_week(done: list[dict], still_open: list[dict]) -> str:
 def newest(contexts: list[dict]) -> list[dict]:
     """A rollup with only the newest run of each check name, as a required check is judged.
 
-    A check re-run by a later event (Gatehouse triage after a reply) is a new run beside the
+    A check re-run by a later event (sdlc's gate after a reply) is a new run beside the
     failed one, and the old failure would otherwise read as current.
     """
     latest = {
