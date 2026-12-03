@@ -281,7 +281,7 @@ class AppForge(Forge, Protocol):
     def workflow_token(self, org: str, audience: str) -> Callable[[str], str | None]:
         """A check of the OIDC tokens the forge's CI jobs carry: called with one, the repo it was issued
         to (`owner/name`, lowercase), or None for one the forge did not sign, not for `audience`,
-        expired, or from a repo outside `org`."""
+        expired, or from a repo outside `org`. OSError when the forge's signing keys cannot be read."""
         ...
 
     def rerun_check(self, repo: str, sha: str, name: str, token: Token) -> list[int]:

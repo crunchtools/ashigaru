@@ -148,7 +148,9 @@ JWKS = f"{ISSUER}/.well-known/jwks"
 class WorkflowToken:
     """Called with a GitHub Actions OIDC token, the repository it was issued to (`owner/name`,
     lowercase), or None for one GitHub did not sign, not for `audience`, expired, or from a repo outside
-    `org`. `keys` finds the key that signed a token; by default GitHub's JWKS, fetched and cached."""
+    `org`. `keys` finds the key that signed a token; by default GitHub's JWKS, fetched and cached. A JWKS
+    that cannot be fetched is an OSError, not a bad token: GitHub being unreachable refuses nobody's token
+    as forged."""
 
     def __init__(self, org: str, audience: str, keys: Callable[[str], Any] | None = None) -> None:
         if not ACCOUNT.match(org):
@@ -165,15 +167,21 @@ class WorkflowToken:
 
     def __call__(self, token: str) -> str | None:
         try:
+            key = self._keys(token)
+        except jwt.PyJWKClientConnectionError as failed:
+            raise OSError(f"GitHub's JWKS could not be read: {failed}") from failed
+        except (jwt.PyJWTError, ValueError):
+            return None
+        try:
             claims = jwt.decode(
                 token,
-                self._keys(token),
+                key,
                 algorithms=["RS256"],
                 audience=self._audience,
                 issuer=ISSUER,
                 options={"require": ["exp", "iat", "iss", "aud", "repository", "repository_owner"]},
             )
-        except (jwt.PyJWTError, OSError, ValueError):
+        except (jwt.PyJWTError, ValueError):
             return None
         repo, owner = str(claims["repository"]).lower(), str(claims["repository_owner"]).lower()
         if owner != self._org or repo.partition("/")[0] != owner:

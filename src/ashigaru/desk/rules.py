@@ -98,7 +98,7 @@ def caller(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> Caller:
     """A Desk key (any identity) or the repo's own job's OIDC token; 401 for anything else, 403 for a
-    token from another repo."""
+    token from another repo, 503 when the forge's signing keys cannot be read to tell."""
     token = credentials.credentials if credentials else ""
     if token.startswith(f"{auth.PREFIX}_"):
         if auth.authenticate(conn, token) is None:
@@ -107,7 +107,12 @@ def caller(
     oidc: Workflow | None = request.app.state.rule_oidc
     if oidc is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the Desk serves no org's OIDC tokens")
-    issued = oidc(token) if token else None
+    try:
+        issued = oidc(token) if token else None
+    except OSError as failed:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, f"could not check the token: {failed}"
+        ) from failed
     if issued is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not a CI job's OIDC token for the Desk")
     if issued != f"{owner}/{repo}".lower():

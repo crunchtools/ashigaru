@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from email.message import Message
 from http.client import FORBIDDEN, NOT_FOUND, OK, SERVICE_UNAVAILABLE, UNAUTHORIZED, UNPROCESSABLE_ENTITY
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import jwt
 import pytest
@@ -293,6 +293,23 @@ def test_a_token_someone_else_signed_is_refused() -> None:
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     check = github_app.WorkflowToken("crunchtools", rules.AUDIENCE, lambda _: KEY.public_key())
     assert check(token(key=other)) is None and check("not a jwt") is None
+
+
+def test_an_unreadable_jwks_is_an_outage_not_a_bad_token() -> None:
+    def unreachable(_: str) -> Any:
+        raise jwt.PyJWKClientConnectionError("timed out")
+
+    check = github_app.WorkflowToken("crunchtools", rules.AUDIENCE, unreachable)
+    with pytest.raises(OSError, match="JWKS"):
+        check(token())
+
+
+def test_the_ask_answers_503_while_the_keys_cannot_be_read(client: TestClient) -> None:
+    def unreachable(_: str) -> str | None:
+        raise OSError("GitHub's JWKS could not be read")
+
+    cast(Any, client.app).state.rule_oidc = unreachable
+    assert asked(client).status_code == SERVICE_UNAVAILABLE
 
 
 class Minted:
