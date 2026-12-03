@@ -175,3 +175,13 @@ path = "src/ashigaru/desk/phone.py"
 pattern = "_call"
 justification = "the one authenticated request path, called from me, sync and send; gourmand misses the two calls nested in str()"
 classification = "gourmand_bug"
+
+# One git call, run twice by the preflight's tree (ls-remote, then clone): the
+# timeout, the refused prompt and the error that names what failed belong to
+# every git call, not to one.
+[[exceptions]]
+check = "single_use_helpers"
+path = "src/ashigaru/cli/preflight.py"
+pattern = "_git"
+justification = "tree runs git twice (ls-remote, clone); _git gives both the timeout, no prompt and a PreflightError naming the failure"
+classification = "by_design"

@@ -480,6 +480,24 @@ def test_the_bots_release_pr_is_the_leases_and_its_merge_closes_the_item_done(
     assert (store.get_item(conn, item) or {})["state"] == "done", "released, the item closes done"
 
 
+def test_the_bots_release_pr_naming_the_leases_item_is_still_the_leases(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    before = items(conn)
+    named = {"title": f"chore(release): 1.2.3 ({item})", "body": f"Release.\n\nAshigaru-Item: {item}"}
+    for _ in range(2):
+        assert deliver(conn, release_pr(40, **named)) == item
+        assert (releases.in_flight(conn, REPO) or {})["pr"] == f"{REPO}#40", "the lease claims it"
+        found = store.get_item(conn, item) or {}
+        assert (found["pr"], store.linked_item(conn, f"{REPO}#40")) == (None, item)
+        assert items(conn) == before and store.item_by_subject(conn, f"{REPO}#40") is None
+    deliver(conn, release_pr(40, state="merged", **named))
+    (ended,) = client.get("/v1/releases", params={"all": "true"}, headers=keys[JOSUI]).json()
+    assert (ended["ended_why"], ended["pr"]) == ("merged", f"{REPO}#40")
+
+
 def test_a_release_pr_first_seen_merged_still_ends_the_lease(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:

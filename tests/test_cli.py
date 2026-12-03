@@ -610,7 +610,10 @@ def test_split_pairs_each_child_with_its_size(desk: FakeDesk, capsys: pytest.Cap
     assert len(desk.seen) == len((sized, bare)), "refused before any request"
 
 
-def test_release_lists_takes_and_ends_a_lease(desk: FakeDesk, capsys: pytest.CaptureFixture[str]) -> None:
+def test_release_lists_takes_and_ends_a_lease(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(commands.preflight, "check", lambda repo, version: [])
     lease = {"id": 1, "repo": "crunchtools/x", "version": "1.2.3", "item": "a1", "started_at": "t",
              "started_by": "Josui Prime"}  # fmt: skip
     desk.on("GET", "/v1/releases", (200, [lease]))
@@ -631,6 +634,24 @@ def test_release_lists_takes_and_ends_a_lease(desk: FakeDesk, capsys: pytest.Cap
     assert main(["release", "crunchtools/x", "1.2.3", "--end"]) == 1
     assert main(["release", "crunchtools/x", "1.2.3", "a1", "--end", "merged"]) == 1
     assert len(desk.seen) == len((listed, every, taken, ended, released)), "refused before any request"
+
+
+def test_a_release_its_gates_would_refuse_takes_no_lease(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unlisted = "Containerfile carries the version but is not in [tool.sdlc] version-files"
+    monkeypatch.setattr(commands.preflight, "check", lambda repo, version: [unlisted])
+    assert main(["release", "crunchtools/x", "1.2.3", "a1"]) == 1
+    assert unlisted in capsys.readouterr().err
+    assert not desk.seen, "refused before any request"
+
+    def unreadable(repo: str, version: str) -> list[str]:
+        raise commands.preflight.PreflightError("git clone: repository not found")
+
+    monkeypatch.setattr(commands.preflight, "check", unreadable)
+    assert main(["release", "crunchtools/x", "1.2.3", "a1"]) == 1
+    assert "could not read crunchtools/x" in capsys.readouterr().err
+    assert not desk.seen
 
 
 def test_file_needs_a_task(desk: FakeDesk) -> None:
