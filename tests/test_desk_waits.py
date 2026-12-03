@@ -237,9 +237,38 @@ def test_prime_claims_an_item_in_triage_unless_triage_holds_it_for_scott(
 ) -> None:
     open_triage = make(client, state="triage")
     assert client.post(f"/v1/items/{open_triage}/claim", headers=keys[JOSUI]).json()["state"] == "working"
-    held = make(client, state="triage")
-    conn.execute("""UPDATE items SET extra = '{"triage": {"awaiting": "held"}}' WHERE id = ?""", (held,))
-    assert client.post(f"/v1/items/{held}/claim", headers=keys[JOSUI]).status_code == CONFLICT
+    for awaiting in ("held", "approval"):
+        held = make(client, state="triage")
+        extra = f'{{"triage": {{"awaiting": "{awaiting}"}}}}'
+        conn.execute("UPDATE items SET extra = ? WHERE id = ?", (extra, held))
+        assert client.post(f"/v1/items/{held}/claim", headers=keys[JOSUI]).status_code == CONFLICT, awaiting
+
+
+def test_prime_claims_an_item_only_once_what_it_is_after_is_done(
+    client: TestClient, conn: sqlite3.Connection, keys: Keys
+) -> None:
+    first = make(client)
+    then = make(client, after=[first])
+    assert client.post(f"/v1/items/{then}/claim", headers=keys[JOSUI]).status_code == CONFLICT
+    with store.transaction(conn):
+        store.update_item(conn, first, {"state": "done"}, JOSUI)
+    assert client.post(f"/v1/items/{then}/claim", headers=keys[JOSUI]).json()["state"] == "working"
+
+
+def test_check_carries_the_wait_and_a_closed_item_none(
+    client: TestClient, conn: sqlite3.Connection, keys: Keys
+) -> None:
+    live, done = make(client, lane=None), make(client)
+    with store.transaction(conn):
+        store.update_item(conn, done, {"state": "done"}, JOSUI)
+    rows = {row["id"]: row for row in client.get("/v1/check?all=true", headers=keys[JOSUI]).json()}
+    assert (rows[live]["waiting_on"], rows[live]["waiting_why"]) == ("prime", "queued with no lane")
+    assert rows[live]["waiting_since"]
+    assert (rows[done]["waiting_on"], rows[done]["waiting_since"], rows[done]["waiting_why"]) == (
+        None,
+        None,
+        None,
+    )
 
 
 @pytest.mark.parametrize("fields", [{"mode": "manual"}, {"state": "blocked"}, {"state": "done"}])
