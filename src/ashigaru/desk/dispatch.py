@@ -111,7 +111,7 @@ NEXT_READY = f"""
 """What a free seat in the lane claims: the oldest queued auto item, not being wrapped, whose `after`
 items are settled (done or landed), its own lane's before one the other Max lane lends it (`LENDS`).
 A wrapping item `_ready` refuses must not head the lane, or no item behind it is claimed."""
-LENDS = {Lane.DOLZA_MAX: Lane.EXEDORE_MAX, Lane.EXEDORE_MAX: Lane.DOLZA_MAX}
+LENDS: dict[str, str] = {Lane.DOLZA_MAX: Lane.EXEDORE_MAX, Lane.EXEDORE_MAX: Lane.DOLZA_MAX}
 """The lane whose queued items a free seat in this one may take once they have waited LEND_AFTER: the
 two Max lanes, which bill to the same plan."""
 LEND_AFTER = timedelta(minutes=20)
