@@ -53,6 +53,7 @@ class Forge(GitHub):
         self.trees = 0
         self.merges_at: dict[int, str] = {}
         self.open_release: int | None = None
+        self.pulls_down = False
         self.runs = False
 
     def released_at(self, repo: str, token: Any) -> str | None:
@@ -90,6 +91,8 @@ class Forge(GitHub):
         return {n: at for n in range(1, 100) if (at := self.merges_at.get(n, MERGED_AT)) >= since}
 
     def release_pull(self, repo: str, version: str, token: Any) -> int | None:
+        if self.pulls_down:
+            raise OSError("503 GitHub is down")
         return self.open_release
 
     def dispatched_since(self, repo: str, since: str, token: Any) -> bool:
@@ -107,6 +110,7 @@ class Tracker(RT):
         self.filed: list[tuple[str, str, str]] = []
         self.down = 0
         self.lose = 0
+        self.search_down = False
 
     def file_ticket(self, queue: str, subject: str, content: str, token: Any) -> str:
         if self.down:
@@ -119,6 +123,8 @@ class Tracker(RT):
         return f"RT#{900 + len(self.filed)}"
 
     def find_ticket(self, queue: str, subject: str, token: Any) -> str | None:
+        if self.search_down:
+            raise OSError("503 RT search is down")
         found = [n for n, (q, s, _) in enumerate(self.filed, start=901) if (q, s) == (queue, subject)]
         return f"RT#{found[-1]}" if found else None
 
@@ -383,6 +389,15 @@ def test_a_filing_whose_answer_was_lost_is_found_not_filed_twice(
     assert len(tracker.filed) == 1 and lease(conn)["deploy"] == "RT#901"
 
 
+def test_a_failed_lookup_files_nothing_and_keeps_its_claim(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    _, tracker = merged_release(client, conn)
+    tracker.search_down = True
+    assert cuts.run(conn, tracker, "token") == ([], [f"deploy ticket for {REPO} 1.3.0: OSError"])
+    assert tracker.filed == [] and lease(conn)["deploy"].startswith(cuts.FILING), "it may exist: no duplicate"
+
+
 def test_a_filing_cut_short_is_taken_again(client: TestClient, conn: sqlite3.Connection) -> None:
     work(client, conn, 11)
     store.set_mark(conn, cuts.SERVICES, json.dumps({REPO: "widgets-web"}), "Josui Prime")
@@ -568,3 +583,14 @@ def test_the_batch_is_read_by_the_forges_merge_time(client: TestClient, conn: sq
     forge.merges_at = {11: "2026-10-01T00:00:00Z"}  # merged before the last release
     cuts.run(conn, forge, "token", AUTHORS)
     assert leases(conn)[-1]["children"] == [after] and before not in forge.dispatched[0][1]["includes"]
+
+
+def test_a_stall_the_forge_cannot_read_is_tried_again(client: TestClient, conn: sqlite3.Connection) -> None:
+    work(client, conn, 11)
+    switch(conn)
+    forge = Forge()
+    cuts.run(conn, forge, "token", AUTHORS)
+    conn.execute("UPDATE releases SET started_at = '2000-01-01T00:00:00Z'")
+    forge.pulls_down = True
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], [f"stalled {REPO} 1.3.0: OSError"])
+    assert lease(conn)["ended_at"] is None and escalated(conn) == []
