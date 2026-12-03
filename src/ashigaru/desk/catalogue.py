@@ -201,18 +201,23 @@ def held_hours(conn: sqlite3.Connection, items: list[dict[str, Any]], now: datet
         elif start is not None:
             spells[item].append((start, at))
             since[item] = None
-    for item, start in since.items():
-        if start is not None:
-            spells[item].append((start, now))
     waits = {item["id"]: ci_spells(item, now) for item in items if item.get("id") in taken}
     return {
         item: sum(
-            ((end - start) - _overlap(start, end, waits.get(item, [])) for start, end in found),
+            (
+                (end - start) - _overlap(start, end, waits.get(item, []))
+                for start, end in found + _open(since[item], now)
+            ),
             timedelta(),
         ).total_seconds()
         / 3600
         for item, found in spells.items()
     }
+
+
+def _open(since: datetime | None, now: datetime) -> list[tuple[datetime, datetime]]:
+    """A spell still open, run to now."""
+    return [(since, now)] if since is not None else []
 
 
 def ci_spells(item: dict[str, Any], now: datetime) -> list[tuple[datetime, datetime]]:
