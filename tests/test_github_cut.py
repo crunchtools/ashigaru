@@ -177,10 +177,17 @@ def test_a_merged_pr_names_its_commit_and_an_unmerged_one_none(
     assert github.FORGE.merged_commit(REPO, 7, "t") == sha
 
 
-def test_a_pull_names_its_head_branch(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("home", "head_repo"),
+    [({"full_name": "Example-Org/Fork"}, "example-org/fork"), (None, None), ({}, None)],
+    ids=["named", "source-deleted", "unnamed"],
+)
+def test_a_pull_names_its_head_branch(
+    monkeypatch: pytest.MonkeyPatch, home: Any, head_repo: str | None
+) -> None:
     pr = {
         "user": {"login": "a-writer"},
-        "head": {"sha": SHA, "ref": "ashigaru/release-1.2.3", "repo": {"full_name": "Example-Org/Fork"}},
+        "head": {"sha": SHA, "ref": "ashigaru/release-1.2.3", "repo": home},
         "base": {"ref": "main"},
         "state": "open",
         "additions": 1,
@@ -199,4 +206,4 @@ def test_a_pull_names_its_head_branch(monkeypatch: pytest.MonkeyPatch) -> None:
         },
     )
     found = github.FORGE.pull(REPO, 7, "t")
-    assert (found.head_ref, found.head_repo) == ("ashigaru/release-1.2.3", "example-org/fork")
+    assert (found.head_ref, found.head_repo) == ("ashigaru/release-1.2.3", head_repo)

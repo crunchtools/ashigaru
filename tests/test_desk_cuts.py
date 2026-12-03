@@ -262,6 +262,7 @@ def test_a_refused_dispatch_ends_the_lease(client: TestClient, conn: sqlite3.Con
     [
         ({"head_ref": "ashigaru/release-1.3.1"}, {}, "it is not from ashigaru/release-1.3.0"),
         ({"head_repo": "someone/widgets"}, {}, f"its branch is not in {REPO}: a fork's"),
+        ({"head_repo": None}, {}, f"its branch is not in {REPO}: a fork's"),
         ({"labels": frozenset({"needs-human"})}, {}, "flagged needs-human"),
         ({}, {"sdlc ci": Verdict.FAILURE}, "required checks not green: sdlc ci"),
         ({"changes_requested": frozenset({"a"})}, {}, "changes requested by a"),
