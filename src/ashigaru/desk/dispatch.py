@@ -12,7 +12,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import catalogue, health, intake, store, subjects, sweep, waits, writeback
+from . import catalogue, ci, health, intake, store, subjects, sweep, waits, writeback
 from . import outcomes as served
 from .model import (
     ACK_AFTER,
@@ -154,16 +154,17 @@ WOKEN_BY = f"""
 which is a seat's report or Scott's note, Ask Prime or button on the web UI; and what the Desk itself
 did that Prime acts on (`desk_side`): an item intake or the web UI created in triage, a PR that landed
 while its item was held, the stop rule halting an item back to triage."""
+NOT_GREEN = ", ".join(f"'{verdict}'" for verdict in sorted(ci.NOT_GREEN))
 GREENED = f"""
     SELECT i.id, i.pr FROM (SELECT id, pr FROM items WHERE {store.OPEN} AND pr LIKE '%#%') i
     JOIN subjects s ON s.subject_key = i.pr
     JOIN ci_checks c ON c.repo = lower(substr(i.pr, 1, instr(i.pr, '#') - 1)) AND c.sha = lower(s.head_sha)
     GROUP BY i.id, i.pr
-    HAVING max(c.received_at) > :since AND sum(c.verdict IN ('pending', 'failure', 'cancelled')) = 0
+    HAVING max(c.received_at) > :since AND sum(c.verdict IN ({NOT_GREEN})) = 0
     ORDER BY i.id
 """
 """Open items whose PR head had a check land since the last wake and now passes every check the Desk
-holds for it (as ci.status_of reads them): a PR waiting on CI is merged when CI says so, not at the
+holds for it (none is ci.NOT_GREEN): a PR waiting on CI is merged when CI says so, not at the
 next round."""
 LEASES_ENDED = """
     SELECT item, repo, version, ended_why FROM releases WHERE ended_at > :since ORDER BY ended_at, id
