@@ -130,6 +130,31 @@ def upsert(item: IntakeItem) -> Call:
     return write
 
 
+def seeded(item: IntakeItem) -> Call:
+    """The item intake made for a writer's PR before such a PR went unlinked: untouched, in triage."""
+
+    def write(conn: sqlite3.Connection) -> str:
+        with store.transaction(conn):
+            return store.insert_item(
+                conn,
+                {
+                    "kind": item.kind,
+                    "state": "triage",
+                    "subject_key": item.subject_key,
+                    "task": intake.task_for(item),
+                    "ref": item.ref,
+                    "repo": item.repo,
+                    "lane": LANE,
+                    "mode": "auto",
+                    "extra": {"author": item.author, "trusted": True},
+                },
+                intake.ACTOR,
+                intake.SOURCE,
+            )
+
+    return write
+
+
 def refused(results: list[Any]) -> list[Exception]:
     return [result for result in results if isinstance(result, Exception)]
 
@@ -157,7 +182,7 @@ def test_one_item_per_subject(rounds: Callable[[], Path]) -> None:
 
 
 def _one_item_per_subject(db: Path) -> tuple[list[Any], int, str | None]:
-    new = subject(1, author_writes=True)
+    new = subject(1)  # a stranger's PR: still an item, held
     results = race(db, *(upsert(new) for _ in range(RACERS)))
     return results, *read(
         db, lambda conn: (by_subject(conn, new.subject_key), store.linked_item(conn, new.subject_key))
@@ -172,7 +197,7 @@ def test_a_delivery_is_applied_once(rounds: Callable[[], Path]) -> None:
 
 
 def _a_delivery_is_applied_once(db: Path) -> tuple[list[Any], int]:
-    delivery = Delivery("pull_request", intake=(subject(2, author_writes=True),))
+    delivery = Delivery("pull_request", intake=(subject(2),))
 
     def apply(conn: sqlite3.Connection) -> bool:
         return webhooks._apply(str(db), "github", "same-digest", delivery)[1]
@@ -311,7 +336,7 @@ def test_an_edit_folds_or_the_touch_keeps_it_never_both(rounds: Callable[[], Pat
 
 def _an_edit_racing_a_touch(db: Path) -> tuple[bool, str | None, str | None, tuple[str, str, str]]:
     (work,) = setup(db, insert(state="queued", mode="auto"))
-    (duplicate,) = setup(db, upsert(subject(4, author_writes=True)))
+    (duplicate,) = setup(db, seeded(subject(4, author_writes=True)))
     edited = dataclasses.replace(subject(4, title=f"t ({work})"), links=True)
 
     def touch(conn: sqlite3.Connection) -> None:

@@ -694,8 +694,10 @@ def test_removing_the_desk_label_leaves_the_item_alone(
     )
 
 
-def test_a_pr_is_queued_without_the_desk_label(trusting: TestClient, conn: sqlite3.Connection) -> None:
-    deliver(trusting, "pull_request", payload("pull_request", labels=[]))
+def test_a_strangers_pr_is_queued_without_the_desk_label(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    deliver(trusting, "pull_request", payload("pull_request", labels=[], user={"login": "stranger"}))
     assert pr_item(conn)["kind"] == "story"
 
 
@@ -820,6 +822,12 @@ def pr_item(conn: sqlite3.Connection) -> dict[str, Any]:
     return store.item_by_subject(conn, f"{REPO}#191") or {}
 
 
+@pytest.fixture
+def legacy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Intake as it was before a writer's PR naming no item stopped making one: those items remain."""
+    monkeypatch.setattr(intake, "_unlinked", lambda item: False)
+
+
 def approved_pr(trusting: TestClient, conn: sqlite3.Connection) -> dict[str, Any]:
     deliver(trusting, "pull_request", fork_pr(), "d-1")
     deliver(trusting, "pull_request", fork_pr("labeled", "maintainer", label={"name": "lane:vertex"}), "d-2")
@@ -897,6 +905,7 @@ def writer_pr(action: str = "opened", by: str = "fatherlinux", head: str = FORK_
     return {**body, "pull_request": {**body["pull_request"], "user": {"login": "fatherlinux"}}}
 
 
+@pytest.mark.usefixtures("legacy")
 def test_a_push_by_someone_else_holds_a_writers_pr_until_approved(
     trusting: TestClient, conn: sqlite3.Connection
 ) -> None:
@@ -920,6 +929,7 @@ def test_a_push_by_someone_else_holds_a_writers_pr_until_approved(
     assert (again["lane"], again["mode"], again["extra"]["approved_head"]) == ("vertex", "auto", PUSHED)
 
 
+@pytest.mark.usefixtures("legacy")
 def test_a_writers_push_to_their_own_pr_keeps_it_trusted(
     trusting: TestClient, conn: sqlite3.Connection
 ) -> None:
@@ -1159,10 +1169,11 @@ def test_the_permission_api_failing_is_a_no(monkeypatch: pytest.MonkeyPatch) -> 
     assert github.FORGE.may_write(REPO, "fatherlinux", "") is False
 
 
-def test_a_pull_request_becomes_a_story(trusting: TestClient, conn: sqlite3.Connection) -> None:
-    deliver(trusting, "pull_request", payload("pull_request", labels=[{"name": "lane:nowhere"}]))
+def test_a_strangers_pull_request_becomes_a_story(trusting: TestClient, conn: sqlite3.Connection) -> None:
+    pull = payload("pull_request", labels=[{"name": "lane:nowhere"}], user={"login": "stranger"})
+    deliver(trusting, "pull_request", pull)
     item = store.item_by_subject(conn, f"{REPO}#191") or {}
-    assert (item["kind"], item["lane"], item["mode"]) == ("story", None, "auto")
+    assert (item["kind"], item["lane"], item["mode"]) == ("story", None, "manual")
     assert item["task"] == f"Review {REPO}#191 (from github; read it at the ref)"
 
 
@@ -1288,13 +1299,13 @@ def bot_pr(action: str = "opened", by: str = BOT, head: str = FORK_HEAD) -> dict
     return {**body, "action": action, "sender": {"login": by}, **pushed}
 
 
-def test_the_apps_pr_is_queued_once_the_desk_lists_its_bot(
+def test_the_apps_pr_is_listed_unlinked_once_the_desk_lists_its_bot(
     trusting: TestClient, trusting_the_bot: TestClient, conn: sqlite3.Connection
 ) -> None:
     deliver(trusting, "pull_request", bot_pr(), "d-1")  # before the Desk listed the app's bot
-    assert pr_item(conn) == {}
+    assert pr_item(conn) == {} and intake.unlinked(conn) == []
     deliver(trusting_the_bot, "pull_request", bot_pr("edited"), "d-2")
-    assert (pr_item(conn)["mode"], pr_item(conn)["extra"]["trusted"]) == ("auto", True)
+    assert pr_item(conn) == {} and [row["author"] for row in intake.unlinked(conn)] == [BOT]
 
 
 SEAT = "Exedore 1 - Max"
@@ -1420,12 +1431,12 @@ def test_a_strangers_pr_naming_a_closed_item_links_nothing(
     assert (pr_item(conn)["state"], pr_item(conn)["extra"]["trusted"]) == ("triage", False)
 
 
-def test_a_trailer_naming_no_item_is_queued_as_before(trusting: TestClient, conn: sqlite3.Connection) -> None:
+def test_a_trailer_naming_no_item_is_listed_unlinked(trusting: TestClient, conn: sqlite3.Connection) -> None:
     deliver(trusting, "pull_request", seat_pr(body="Ashigaru-Item: a99999"))
-    assert (pr_item(conn)["state"], pr_item(conn)["extra"]["trusted"]) == ("triage", True)
-    assert all_items(conn) == [pr_item(conn)["id"]]
+    assert all_items(conn) == [] and [row["subject_key"] for row in intake.unlinked(conn)] == [PR_KEY]
 
 
+@pytest.mark.usefixtures("legacy")
 def test_an_edit_naming_a_closed_item_folds_the_untouched_intake_item(
     trusting: TestClient, conn: sqlite3.Connection
 ) -> None:
@@ -1474,6 +1485,7 @@ def waiting(conn: sqlite3.Connection, **fields: Any) -> str:
     return seated(conn, seat=None, state="queued", mode="auto", **fields)
 
 
+@pytest.mark.usefixtures("legacy")
 def test_an_edit_that_adds_an_id_folds_the_untouched_intake_item(
     trusting: TestClient, conn: sqlite3.Connection
 ) -> None:
@@ -1491,6 +1503,7 @@ def test_an_edit_that_adds_an_id_folds_the_untouched_intake_item(
     assert intake.by_pr(conn, PR_KEY) == work, "a link is never taken back by a later edit"
 
 
+@pytest.mark.usefixtures("legacy")
 def test_an_edit_never_folds_an_item_someone_touched(trusting: TestClient, conn: sqlite3.Connection) -> None:
     work = waiting(conn)
     deliver(trusting, "pull_request", seat_pr(title="fix: the thing"), "d-1")
@@ -1513,6 +1526,7 @@ def test_a_strangers_edit_that_adds_an_id_folds_nothing(
     assert (store.get_item(conn, work) or {})["pr"] is None
 
 
+@pytest.mark.usefixtures("legacy")
 def test_the_forge_is_asked_about_an_edits_author_only_when_it_names_an_item(
     trusting: TestClient, conn: sqlite3.Connection, permissions: Permissions
 ) -> None:
@@ -1539,7 +1553,7 @@ def test_a_strangers_pr_with_a_trailer_is_not_linked(trusting: TestClient, conn:
     assert (pr_item(conn)["mode"], pr_item(conn)["extra"]["trusted"]) == ("manual", False)
 
 
-def test_a_writers_unlinked_pr_while_a_seat_works_the_repo_waits_for_josui(
+def test_a_writers_unlinked_pr_while_a_seat_works_the_repo_is_listed_for_josui(
     trusting: TestClient, conn: sqlite3.Connection
 ) -> None:
     work = seated(conn)
@@ -1557,14 +1571,14 @@ def test_a_writers_unlinked_pr_while_a_seat_works_the_repo_waits_for_josui(
     assert intake.unlinked(conn) == []
 
 
-def test_the_apps_own_pr_is_queued_while_a_seat_works_the_repo(
+def test_the_apps_own_pr_naming_no_item_is_listed_unlinked(
     trusting_the_bot: TestClient, conn: sqlite3.Connection
 ) -> None:
-    """The unlinked hold is for a seat's PR, pushed as a writer; the app's bot opens its own fixes."""
+    """A trusted author's PR is its writer's, like a person's: no item reviews it."""
     work = seated(conn)
     deliver(trusting_the_bot, "pull_request", seat_pr(by=BOT, ref="ashigaru/fix-190"))
-    assert all_items(conn) != [work] and pr_item(conn)["extra"]["trusted"] is True
-    assert intake.unlinked(conn) == []
+    assert all_items(conn) == [work] and pr_item(conn) == {}
+    assert [row["author"] for row in intake.unlinked(conn)] == [BOT]
 
 
 def test_unlinked_lists_at_most_the_limit_oldest_first(conn: sqlite3.Connection) -> None:
@@ -1585,22 +1599,36 @@ def test_a_merged_unlinked_pr_is_not_listed(trusting: TestClient, conn: sqlite3.
     assert intake.unlinked(conn) == []
 
 
-def test_a_writers_pr_with_no_seat_working_its_repo_is_queued(
-    trusting: TestClient, conn: sqlite3.Connection
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"seat": None, "state": "queued", "mode": "auto"},
+        {"repo": "crunchtools/y", "seat": "Exedore 2 - Max"},
+        {"pr": "crunchtools/ashigaru#7"},
+    ],
+    ids=["a-seat-works-the-repo", "no-seat", "a-seat-elsewhere", "the-seat-has-its-pr"],
+)
+def test_a_writers_pr_naming_no_item_opens_no_review_item_and_is_listed_unlinked(
+    trusting: TestClient, conn: sqlite3.Connection, fields: dict[str, Any]
 ) -> None:
-    seated(conn, seat=None, state="queued", mode="auto")
-    seated(conn, repo="crunchtools/y", seat="Exedore 2 - Max")
-    deliver(trusting, "pull_request", seat_pr())
-    assert (pr_item(conn)["mode"], pr_item(conn)["extra"]["trusted"]) == ("auto", True)
-    assert intake.unlinked(conn) == []
+    """No second seat on a PR (Scott 2026-11-28): CI is the merge gate, so its writer's PR is linked,
+    never reviewed, wherever the seats are."""
+    work = seated(conn, **fields)
+    deliver(trusting, "pull_request", seat_pr(title="fix: the thing"))
+    assert all_items(conn) == [work] and pr_item(conn) == {}
+    assert not [row for row in store.list_items(conn) if row["task"].startswith("Review ")]
+    assert [(row["subject_key"], row["author"]) for row in intake.unlinked(conn)] == [(PR_KEY, "fatherlinux")]
 
 
-def test_a_seat_with_a_pr_already_does_not_hold_a_writers_next_pr(
+def test_a_writers_issue_still_queues_while_their_pr_is_listed_unlinked(
     trusting: TestClient, conn: sqlite3.Connection
 ) -> None:
-    seated(conn, pr="crunchtools/ashigaru#7")
-    deliver(trusting, "pull_request", seat_pr())
-    assert pr_item(conn)["extra"]["trusted"] is True
+    deliver(trusting, "pull_request", seat_pr(), "d-1")
+    deliver(trusting, "issues", payload("issues", labels=[{"name": "desk"}]), "d-2")
+    issue = store.item_by_subject(conn, f"{REPO}#190") or {}
+    assert (issue["kind"], issue["state"], issue["task"]) == ("outcome", "triage", ISSUE_TASK)
+    assert pr_item(conn) == {} and [row["subject_key"] for row in intake.unlinked(conn)] == [PR_KEY]
 
 
 JUDGING = webhooks._judged

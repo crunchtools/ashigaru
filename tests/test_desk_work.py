@@ -33,9 +33,8 @@ def seen(conn: sqlite3.Connection, number: int, at: str, **fields: Any) -> str:
         ref=f"https://github.com/crunchtools/x/issues/{number}",
         source="webhook",
         repo="crunchtools/x",
-        kind=Kind.STORY,
         author="fatherlinux",
-        **fields,
+        **({"kind": Kind.STORY} | fields),
     )
     with store.transaction(conn):
         item_id = intake.upsert(conn, subject)
@@ -109,8 +108,8 @@ def test_check_hides_done_items_too(client: TestClient, keys: Keys) -> None:
 def test_catch_up_new_lists_intake_items_in_the_window(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
-    seen(conn, 3, ago(days=3), author_writes=True)
-    trusted = seen(conn, 1, ago(hours=2), author_writes=True, lane_hint="vertex")
+    seen(conn, 3, ago(days=3), kind=Kind.OUTCOME, author_writes=True)
+    trusted = seen(conn, 1, ago(hours=2), kind=Kind.OUTCOME, author_writes=True, lane_hint="vertex")
     held = seen(conn, 2, ago(hours=1))
     create(client, keys, task="by the api", subject_key="crunchtools/x#4")
     new = {row["id"]: row for row in work(client, keys)["catch_up"]["new"]}
@@ -323,7 +322,7 @@ def test_needs_you_lists_a_waiting_manual_seat_then_manual_blocks_then_held_and_
     up_seat(conn, SEAT, lane="exedore-max")
     up_seat(conn, other, lane="exedore-max")
     held = seen(conn, 7, ago(minutes=5))
-    seen(conn, 8, ago(minutes=5), author_writes=True, lane_hint="vertex")
+    seen(conn, 8, ago(minutes=5), kind=Kind.OUTCOME, author_writes=True, lane_hint="vertex")
     blocked = create(client, keys, mode="manual", state="blocked", blocked_reason="which deck?")["id"]
     seats = create(client, keys, state="blocked", seat=other, blocked_reason="a seat's, Prime's to see")["id"]
     path = f"/v1/seats/{SEAT}"

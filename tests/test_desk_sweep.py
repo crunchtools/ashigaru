@@ -129,17 +129,20 @@ def test_a_missed_merge_is_caught_and_settles_the_item(
     assert (store.get_mark(conn, sweep.MARK) or {})["value"] == run["started_at"]
 
 
-def test_the_search_queues_writers_and_only_lists_everyone_else(conn: sqlite3.Connection, db: Path) -> None:
+def test_the_search_queues_writers_issues_and_only_lists_their_prs_and_everyone_else(
+    conn: sqlite3.Connection, db: Path
+) -> None:
     hits = [
-        Found(subject(1, lane_hint="vertex"), "MEMBER", ""),
+        Found(subject(1, Kind.OUTCOME, lane_hint="vertex"), "MEMBER", ""),
         Found(subject(2, author="outsider"), "CONTRIBUTOR", ""),
         Found(subject(3, author="dependabot[bot]"), "NONE", ""),
         Found(subject(4, author="ashigaru-crunchtools-com[bot]"), "NONE", ""),
     ]
     run = sweeping(db, FakeForge(hits=hits), frozenset({"ashigaru-crunchtools-com[bot]"}))
-    assert run["new"] == WRITERS
+    assert run["new"] == 1
     rows = {row["subject_key"]: row for row in store.list_items(conn)}
-    assert set(rows) == {"crunchtools/x#1", "crunchtools/x#4"}
+    assert set(rows) == {"crunchtools/x#1"}, "a trusted author's PR that names no item is not queued"
+    assert [row["subject_key"] for row in intake.unlinked(conn)] == ["crunchtools/x#4"]
     member = rows["crunchtools/x#1"]
     assert (member["mode"], member["lane"], member["extra"]["trusted"]) == ("auto", "vertex", True)
     assert [found["author"] for found in run["outsiders"]] == ["outsider"]
@@ -158,7 +161,7 @@ def test_the_search_queues_a_members_issue_only_once_it_is_invited(
     hits = [
         Found(subject(1, Kind.OUTCOME, invited=False), "MEMBER", ""),
         Found(subject(2, Kind.OUTCOME), "MEMBER", ""),
-        Found(subject(3), "MEMBER", ""),
+        Found(subject(3, Kind.OUTCOME), "MEMBER", ""),
     ]
     sweeping(db, FakeForge(hits=hits))
     assert {row["subject_key"] for row in store.list_items(conn)} == {"crunchtools/x#2", "crunchtools/x#3"}
@@ -194,8 +197,21 @@ def test_a_writers_edit_the_sweep_finds_folds_the_untouched_item(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
 ) -> None:
     story = create(client, keys, repo="crunchtools/y")
+    with store.transaction(conn):
+        duplicate = store.insert_item(
+            conn,
+            {
+                "kind": Kind.STORY,
+                "state": "triage",
+                "task": "Review crunchtools/x#12 (from github; read it at the ref)",
+                "subject_key": "crunchtools/x#12",
+                "repo": "crunchtools/x",
+                "mode": "auto",
+            },
+            intake.ACTOR,
+            intake.SOURCE,
+        )
     sweeping(db, FakeForge({12: subject(12)}, [Found(subject(12), "MEMBER", "no id yet")]))
-    duplicate = (store.item_by_subject(conn, "crunchtools/x#12") or {})["id"]
     edited = subject(12, updated_at="2026-11-19T11:00:00Z", body=f"Ashigaru-Item: {story}")
     sweeping(db, FakeForge({12: edited}, [Found(edited, "MEMBER", edited.body)]))
     assert item(conn, duplicate)["state"] == "abandoned"
@@ -325,12 +341,14 @@ def test_a_permission_check_cut_short_is_that_subjects_error_and_the_search_goes
     run = sweeping(db, Cut(hits=hits))
     assert run["error"] == "crunchtools/x#1: may reader write? IncompleteRead"
     keys = {row["subject_key"] for row in store.list_items(conn)}
-    assert keys == {"crunchtools/x#2"}, "the unjudged subject waits for the next run"
+    assert keys == set(), "the unjudged subject waits for the next run"
+    assert [row["subject_key"] for row in intake.unlinked(conn)] == ["crunchtools/x#2"]
     assert (store.get_mark(conn, sweep.MARK) or {})["value"] == recent, "held at the deferred hit"
     answered = FakeForge({2: hits[1].item}, hits, writers=frozenset({"fatherlinux", "reader"}))
     sweeping(db, answered)
     assert answered.searched[-1] == overlap, "the next run reads the deferred hit again"
-    assert {row["subject_key"] for row in store.list_items(conn)} == {"crunchtools/x#1", "crunchtools/x#2"}
+    assert store.list_items(conn) == [], "writers' PRs naming no item are listed, never queued"
+    assert [row["subject_key"] for row in intake.unlinked(conn)] == ["crunchtools/x#1", "crunchtools/x#2"]
 
 
 def test_a_hit_deferred_for_a_day_no_longer_holds_the_mark(conn: sqlite3.Connection, db: Path) -> None:
@@ -440,10 +458,12 @@ def test_a_member_who_cannot_write_to_the_repo_is_recorded_but_held(
     ]
     run = sweeping(db, FakeForge(hits=hits))
     rows = {row["subject_key"]: row for row in store.list_items(conn)}
-    held, writer = rows["crunchtools/x#1"], rows["crunchtools/x#2"]
-    assert run["new"] == WRITERS and run["outsiders"] == []
+    held = rows["crunchtools/x#1"]
+    assert run["new"] == 1 and run["outsiders"] == [] and set(rows) == {"crunchtools/x#1"}
     assert (held["mode"], held["lane"], held["extra"]["trusted"]) == ("manual", None, False)
-    assert (writer["mode"], writer["extra"]["trusted"]) == ("auto", True)
+    assert [row["subject_key"] for row in intake.unlinked(conn)] == ["crunchtools/x#2"], (
+        "a writer's is listed"
+    )
     assert held["pr"] is None, "a PR from someone who cannot write links nothing"
 
 
@@ -488,11 +508,14 @@ def image_authors() -> frozenset[str]:
     return frozenset(rest.split()[0].split(","))
 
 
-def test_the_apps_release_pr_is_queued_by_the_images_own_authors(conn: sqlite3.Connection, db: Path) -> None:
+def test_the_apps_release_pr_is_listed_unlinked_by_the_images_own_authors(
+    conn: sqlite3.Connection, db: Path
+) -> None:
     release = subject(7, author="ashigaru-crunchtools-com[bot]")
     run = sweeping(db, FakeForge(hits=[Found(release, "NONE", "")]), image_authors())
-    assert run["new"] == 1 and run["outsiders"] == []
-    assert [row["subject_key"] for row in store.list_items(conn)] == ["crunchtools/x#7"]
+    assert run["new"] == 0 and run["outsiders"] == []
+    assert store.list_items(conn) == []
+    assert [row["subject_key"] for row in intake.unlinked(conn)] == ["crunchtools/x#7"]
     assert sweep.outsiders(conn) == []
 
 

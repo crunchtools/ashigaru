@@ -23,8 +23,8 @@ app's bot, would make them trusted and claimable. One queued before that is held
 for good: nothing it carries can trust it again. Nor is a subject the forge says nobody invited (an
 issue without the `desk` label), whoever opened or touched it: issues reach the Desk only when Scott,
 or Josui on his word, labels them, or when Josui creates the item for one a seat filed. Adding the
-label later queues it on that delivery; removing it changes nothing about an item that exists. PRs
-are queued as before, label or not.
+label later queues it on that delivery; removing it changes nothing about an item that exists. A
+stranger's PR is queued as before, label or not.
 
 A release PR (a trusted bot's, the app's own, on the head branch `ashigaru/release-<version>`, which may
 name the lease's item as sdlc's title and trailer do) for the version of its repo's lease in flight, which
@@ -44,9 +44,10 @@ has. Linking runs on every delivery, not just the
 first: a subject with an item of its own that a later edit makes name another (`relink`) is linked
 there, and its own item, if intake made it and nobody has touched it since, is folded in: closed
 abandoned, its note naming the item, in one event with what the delivery refreshed. A subject already
-linked elsewhere stays where it is. A writer's PR that names nothing, in a repo where a seat holds an
-open item with no `pr`, is not queued either (a bot's still is): a seat opened it as the writer, and
-Josui links it (`unlinked` lists them, until an item names one). The same rules serve a webhook and
+linked elsewhere stays where it is. A PR that names nothing, by a writer or a trusted author, is not
+queued either: the session that wrote it owns it, and an item to review it would be a second seat on
+it (Scott's rule: CI is the merge gate). It is recorded unlinked, and Josui links it (`unlinked`
+lists them, until an item names one). An issue still queues. The same rules serve a webhook and
 the sweep's search. A delivery older than the last one seen by the forge's `updated_at` leaves the
 source's title, labels, state and ref as they were.
 """
@@ -70,13 +71,6 @@ BRANCH = re.compile(r"^(?:[a-z]+/)?(a\d+)[/-]", re.IGNORECASE)
 RELEASE_BRANCH = re.compile(r"^ashigaru/release-v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$")
 """The head branch of the release PR the app's bot opens: `ashigaru/release-1.2.3`."""
 PARENTHESIZED = re.compile(r"\((a\d+)\)", re.IGNORECASE)
-REPO_OF = """lower(coalesce(repo, CASE WHEN instr(subject_key, '#') > 1
-    THEN substr(subject_key, 1, instr(subject_key, '#') - 1) END))"""
-AWAITING = f"""
-    SELECT 1 FROM items
-    WHERE seat IS NOT NULL AND pr IS NULL AND {store.OPEN} AND {REPO_OF} = lower(:repo) LIMIT 1
-"""
-"""A seat holds an open item in the repo that has no PR yet: a writer's PR there may be the seat's."""
 MARK_UNLINKED = "UPDATE subjects SET unlinked_at = coalesce(unlinked_at, :at) WHERE subject_key = :key"
 UNLINKED = """
     SELECT s.subject_key, s.repo, s.title, s.author, s.unlinked_at AS since FROM subjects s
@@ -86,7 +80,7 @@ UNLINKED = """
     ORDER BY s.unlinked_at, s.subject_key
     LIMIT :limit
 """
-"""Open subjects a writer's seat may have opened that no item names: NEEDS YOU's to link."""
+"""Open PRs by a writer or trusted author that no item names: NEEDS YOU's to link."""
 TOUCHED = """
     SELECT 1 FROM events WHERE item_id = :id AND actor NOT IN (:intake, 'desk') LIMIT 1
 """
@@ -273,17 +267,15 @@ def relink(
 
 
 def unlinked(conn: sqlite3.Connection, limit: int = -1) -> list[dict[str, Any]]:
-    """The open subjects a seat may have opened that no item names, oldest first, at most `limit`
+    """The open PRs by a writer or trusted author that no item names, oldest first, at most `limit`
     (-1: all)."""
     return [dict(row) for row in conn.execute(UNLINKED, {"limit": limit})]
 
 
-def _awaiting(conn: sqlite3.Connection, item: IntakeItem) -> bool:
-    """A writer's open PR, in a repo where a seat holds an open item with no `pr`, that names none. A
-    bot's (the app's own fixes) is never a seat's: seats push as a person."""
-    person = not (item.author or "").endswith("[bot]")
-    mine = item.kind == Kind.STORY and item.author_writes and person and not item.closed and item.repo
-    return bool(mine and conn.execute(AWAITING, {"repo": item.repo}).fetchone())
+def _unlinked(item: IntakeItem) -> bool:
+    """An open PR by a writer or trusted author that names no item: its writer owns it, so no item
+    reviews it."""
+    return item.kind == Kind.STORY and item.author_writes and not item.closed
 
 
 def _mark_unlinked(conn: sqlite3.Connection, item: IntakeItem) -> None:
@@ -391,7 +383,7 @@ def upsert(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
             return linked
         if item.closed or RECORDS & set(item.labels) or not item.invited or _untrusted_bot(item):
             return None
-        if _awaiting(conn, item):
+        if _unlinked(item):
             _mark_unlinked(conn, item)
             return None
         return store.insert_item(

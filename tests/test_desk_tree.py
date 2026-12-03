@@ -520,24 +520,44 @@ def test_a_closed_release_pr_ends_the_lease_unreleased(
     assert done.status_code == CONFLICT and done.json()["code"] == "unreleased"
 
 
+def unlisted(conn: sqlite3.Connection) -> list[str]:
+    return [row["subject_key"] for row in intake.unlinked(conn)]
+
+
 @pytest.mark.parametrize(
     "fields",
     [
         {"head_ref": "ashigaru/release-1.2.4", "title": "chore: release 1.2.4"},
         {"head_ref": "ashigaru/release-1.2.30", "title": "chore: release 1.2.30"},
-        {"author": "someone", "author_writes": False},
         {"author": "ada-example"},
         {"head_ref": "main", "title": "chore: release 1.2.3"},
     ],
-    ids=["another-version", "a-longer-version", "a-stranger", "a-writer", "titled-only"],
+    ids=["another-version", "a-longer-version", "a-writer", "titled-only"],
 )
-def test_a_pr_that_is_not_the_leases_release_is_intakes_as_ever(
+def test_a_trusted_pr_that_is_not_the_leases_release_is_unlinked_and_leaves_the_lease(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, fields: dict[str, Any]
 ) -> None:
     item = made(client, state="queued")["id"]
     lease(client, keys, item)
+    before = items(conn)
+    assert deliver(conn, release_pr(40, **fields)) is None, "no item, no second seat to review it"
+    assert items(conn) == before and store.item_by_subject(conn, f"{REPO}#40") is None
+    assert unlisted(conn) == [f"{REPO}#40"]
+    assert (releases.in_flight(conn, REPO) or {})["pr"] is None
+    deliver(conn, release_pr(40, state="merged", **fields))
+    assert releases.in_flight(conn, REPO) is not None, "its merge leaves the lease"
+    assert unlisted(conn) == [], "merged, it is no longer Josui's to link"
+
+
+def test_a_strangers_pr_that_is_not_the_leases_release_is_intakes_as_ever(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    item = made(client, state="queued")["id"]
+    lease(client, keys, item)
+    fields: dict[str, Any] = {"author": "someone", "author_writes": False}
     placed = deliver(conn, release_pr(40, **fields))
     assert placed not in (None, item) and store.item_by_subject(conn, f"{REPO}#40") is not None
+    assert unlisted(conn) == []
     assert (releases.in_flight(conn, REPO) or {})["pr"] is None
     deliver(conn, release_pr(40, state="merged", **fields))
     assert releases.in_flight(conn, REPO) is not None, "its merge leaves the lease"
@@ -558,16 +578,15 @@ def test_a_seats_pr_titled_with_the_release_is_its_items_and_leaves_the_lease(
         releases.in_flight(conn, REPO) is not None and (store.get_item(conn, item) or {})["state"] == "queued"
     )
     assert deliver(conn, release_pr(42)) == item, "the bot's release PR still claims the lease"
-    assert deliver(conn, release_pr(43)) is not None and (releases.in_flight(conn, REPO) or {})["pr"] == (
-        f"{REPO}#42"
-    ), "a claimed PR is never replaced"
+    assert deliver(conn, release_pr(43)) is None and unlisted(conn) == [f"{REPO}#43"]
+    assert (releases.in_flight(conn, REPO) or {})["pr"] == f"{REPO}#42", "a claimed PR is never replaced"
     deliver(conn, release_pr(42, state="merged"))
     assert (store.get_item(conn, item) or {})["state"] == "done"
 
 
-def test_a_release_pr_with_no_lease_in_flight_is_intakes_as_ever(conn: sqlite3.Connection) -> None:
-    placed = deliver(conn, release_pr(40))
-    assert placed is not None and store.item_by_subject(conn, f"{REPO}#40") is not None
+def test_a_release_pr_with_no_lease_in_flight_is_unlinked_not_queued(conn: sqlite3.Connection) -> None:
+    assert deliver(conn, release_pr(40)) is None
+    assert store.item_by_subject(conn, f"{REPO}#40") is None and unlisted(conn) == [f"{REPO}#40"]
 
 
 def test_an_admin_ends_a_lease_as_released_and_its_item_closes_done(
