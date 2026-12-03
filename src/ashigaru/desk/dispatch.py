@@ -106,7 +106,7 @@ NEXT_READY = f"""
           coalesce(queued_at, created_at) <= :lent_before OR json_extract(extra, '$.second_seat') IS NOT NULL
       ))
       AND wrap IS NULL
-      AND json_extract(extra, '$.second_seat.author') IS NOT :seat
+      AND (:seat IS NULL OR json_extract(extra, '$.second_seat.author') IS NOT :seat)
       AND NOT EXISTS (
           SELECT 1 FROM json_each(items.after)
           WHERE value NOT IN ({store.SETTLED})
