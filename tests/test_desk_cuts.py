@@ -51,6 +51,9 @@ class Forge(GitHub):
         self.requires: dict[str, Verdict] = {"sdlc ci": Verdict.SUCCESS}
         self.merged: list[tuple[str, int, str]] = []
         self.trees = 0
+        self.merges_at: dict[int, str] = {}
+        self.open_release: int | None = None
+        self.runs = False
 
     def released_at(self, repo: str, token: Any) -> str | None:
         return self.since
@@ -83,6 +86,18 @@ class Forge(GitHub):
     def merged_commit(self, repo: str, number: int, token: Any) -> str | None:
         return MERGED if self.merged else None
 
+    def merged_since(self, repo: str, since: str, token: Any) -> dict[int, str]:
+        return {n: at for n in range(1, 100) if (at := self.merges_at.get(n, MERGED_AT)) >= since}
+
+    def release_pull(self, repo: str, version: str, token: Any) -> int | None:
+        return self.open_release
+
+    def dispatched_since(self, repo: str, since: str, token: Any) -> bool:
+        return self.runs
+
+    def subject(self, repo: str, number: int, token: Any) -> IntakeItem:
+        return dataclasses.replace(release_pr(), subject_key=f"{repo}#{number}")
+
 
 class Tracker(RT):
     """RT taking tickets."""
@@ -91,13 +106,21 @@ class Tracker(RT):
         super().__init__()
         self.filed: list[tuple[str, str, str]] = []
         self.down = 0
+        self.lose = 0
 
     def file_ticket(self, queue: str, subject: str, content: str, token: Any) -> str:
         if self.down:
             self.down -= 1
             raise OSError("503 RT is down")
         self.filed.append((queue, subject, content))
+        if self.lose:
+            self.lose -= 1
+            raise OSError("the answer was lost")
         return f"RT#{900 + len(self.filed)}"
+
+    def find_ticket(self, queue: str, subject: str, token: Any) -> str | None:
+        found = [n for n, (q, s, _) in enumerate(self.filed, start=901) if (q, s) == (queue, subject)]
+        return f"RT#{found[-1]}" if found else None
 
 
 def work(client: TestClient, conn: sqlite3.Connection, number: int, state: str = "done") -> str:
@@ -316,7 +339,8 @@ def test_package_inits_match_from_the_root() -> None:
     assert cuts.inits(paths) == ["pkg/__init__.py", "src/pkg/__init__.py"]
 
 
-def test_a_failed_filing_is_filed_again_once(client: TestClient, conn: sqlite3.Connection) -> None:
+def merged_release(client: TestClient, conn: sqlite3.Connection) -> tuple[Forge, Tracker]:
+    """A Desk release of REPO 1.3.0, merged, of a registered service; the forges that cut it and file."""
     work(client, conn, 11)
     store.set_mark(conn, cuts.SERVICES, json.dumps({REPO: "widgets-web"}), "Josui Prime")
     switch(conn)
@@ -325,12 +349,38 @@ def test_a_failed_filing_is_filed_again_once(client: TestClient, conn: sqlite3.C
     deliver(conn, release_pr())
     green(conn)
     cuts.run(conn, forge, "token", AUTHORS)
+    return forge, tracker
+
+
+def stale(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "UPDATE releases SET deploy = ? WHERE deploy LIKE 'filing:%'", (cuts.FILING + "2000-01-01T00:00:00Z",)
+    )
+
+
+def test_a_failed_filing_keeps_its_claim_until_it_is_stale(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    _, tracker = merged_release(client, conn)
     tracker.down = 1
-    done, errors = cuts.run(conn, tracker, "token")
-    assert (done, errors) == ([], [f"deploy ticket for {REPO} 1.3.0: OSError"])
-    assert lease(conn)["deploy"] is None, "the claim is let go"
+    assert cuts.run(conn, tracker, "token") == ([], [f"deploy ticket for {REPO} 1.3.0: OSError"])
+    assert lease(conn)["deploy"].startswith(cuts.FILING), "it may have been filed: not let go"
+    assert cuts.run(conn, tracker, "token") == ([], []), "claimed, not stale"
+    stale(conn)
     assert cuts.run(conn, tracker, "token") == (["RT#901"], [])
     assert cuts.run(conn, tracker, "token") == ([], []) and len(tracker.filed) == 1
+
+
+def test_a_filing_whose_answer_was_lost_is_found_not_filed_twice(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    _, tracker = merged_release(client, conn)
+    tracker.lose = 1
+    done, errors = cuts.run(conn, tracker, "token")
+    assert done == [] and len(errors) == 1 and len(tracker.filed) == 1, "RT took it; the answer was lost"
+    stale(conn)
+    assert cuts.run(conn, tracker, "token") == (["RT#901"], [])
+    assert len(tracker.filed) == 1 and lease(conn)["deploy"] == "RT#901"
 
 
 def test_a_filing_cut_short_is_taken_again(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -383,3 +433,138 @@ def test_the_cutter_and_the_sweep_pass_each_forges_trusted_authors(
     cuts.trusting({})(conn, Tracker(), "token")
     sweep._write_back(conn, sweep.Settings(Forge(), "token", "example-org", authors=AUTHORS), sweep.Counts())
     assert seen == [("github", AUTHORS), ("rt", frozenset()), ("github", AUTHORS)]
+
+
+def leases(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    return list(reversed(releases.leases(conn, include_ended=True)))
+
+
+def escalated(conn: sqlite3.Connection) -> list[str]:
+    rows = conn.execute(
+        "SELECT subject_key FROM items WHERE lane = 'prime' AND json_extract(extra, '$.source') = 'cuts'"
+    )
+    return [row[0] for row in rows]
+
+
+def test_a_release_pr_closed_unmerged_stops_the_repo_and_asks_prime(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work(client, conn, 11)
+    switch(conn)
+    forge = Forge()
+    cuts.run(conn, forge, "token", AUTHORS)
+    deliver(conn, release_pr())
+    deliver(conn, release_pr("closed"))
+    assert lease(conn)["ended_why"] == "closed"
+    for _ in range(2):
+        assert cuts.run(conn, forge, "token", AUTHORS) == ([], [])
+    assert len(forge.dispatched) == 1, "the closed version is never cut again by itself"
+    assert escalated(conn) == [f"{REPO}@1.3.0/cut-{lease(conn)['id']}"], "once"
+    store.set_mark(conn, cuts.NOW, REPO, "Josui Prime")
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([f"{REPO} 1.3.0"], []), "release-now lets it go on"
+
+
+def test_an_item_in_review_holds_the_release(client: TestClient, conn: sqlite3.Connection) -> None:
+    work(client, conn, 11)
+    work(client, conn, 12, state="review")
+    switch(conn)
+    forge = Forge()
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []) and forge.trees == 0
+
+
+def test_only_each_repos_newest_release_gets_a_deploy_ticket(conn: sqlite3.Connection) -> None:
+    for number in (1, 2):
+        conn.execute(
+            "INSERT INTO releases (repo, version, item, started_at, started_by, ended_at, ended_by,"
+            " ended_why, pr, merged_commit) VALUES (?, ?, 'a1', ?, 'desk', ?, 'desk', 'merged', ?, ?)",
+            (REPO, f"1.{number}.0", store.now(), store.now(), f"{REPO}#{number}", str(number) * 40),
+        )
+    store.set_mark(conn, cuts.SERVICES, json.dumps({REPO: "widgets-web"}), "Josui Prime")  # added late
+    switch(conn)
+    tracker = Tracker()
+    assert cuts.run(conn, tracker, "token") == (["RT#901"], [])
+    assert [subject for _, subject, _ in tracker.filed] == ["Deploy widgets-web 1.2.0"]
+    assert cuts.run(conn, tracker, "token") == ([], [])
+
+
+def retry(conn: sqlite3.Connection) -> None:
+    """The hold a failed dispatch left lapses."""
+    store.set_mark(conn, cuts.HELD, "{}", "test")
+
+
+def test_failed_dispatches_stop_after_the_cap_and_ask_prime(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work(client, conn, 11)
+    switch(conn)
+    forge = Forge()
+    forge.refuse = True
+    for _ in range(cuts.DISPATCHES):
+        retry(conn)
+        done, errors = cuts.run(conn, forge, "token", AUTHORS)
+        assert done == [] and len(errors) == 1
+    assert [each["ended_why"] for each in leases(conn)] == ["dispatch-failed"] * cuts.DISPATCHES
+    retry(conn)
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []), "stopped: no further dispatch"
+    assert len(leases(conn)) == cuts.DISPATCHES
+    assert escalated(conn) == [f"{REPO}@1.3.0/cut-{leases(conn)[-1]['id']}"]
+
+
+def test_a_dispatch_that_went_through_after_all_is_not_sent_again(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work(client, conn, 11)
+    switch(conn)
+    forge = Forge()
+    forge.refuse = True
+    cuts.run(conn, forge, "token", AUTHORS)
+    forge.refuse, forge.open_release = False, 95
+    retry(conn)
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([f"{REPO} 1.3.0"], [])
+    assert forge.dispatched == [] and leases(conn)[-1]["pr"] == f"{REPO}#95", "its PR is adopted"
+
+
+def test_a_run_since_the_failed_dispatch_is_waited_on(client: TestClient, conn: sqlite3.Connection) -> None:
+    work(client, conn, 11)
+    switch(conn)
+    forge = Forge()
+    forge.refuse = True
+    cuts.run(conn, forge, "token", AUTHORS)
+    forge.refuse, forge.runs = False, True
+    retry(conn)
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([f"{REPO} 1.3.0"], [])
+    assert forge.dispatched == [] and leases(conn)[-1]["ended_at"] is None
+
+
+def test_a_lease_with_no_release_pr_stalls_and_asks_prime(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work(client, conn, 11)
+    switch(conn)
+    forge = Forge()
+    cuts.run(conn, forge, "token", AUTHORS)
+    conn.execute("UPDATE releases SET started_at = '2000-01-01T00:00:00Z'")
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], [])
+    assert lease(conn)["ended_why"] == "stalled" and len(forge.dispatched) == 1
+    assert escalated(conn) == [f"{REPO}@1.3.0/cut-{lease(conn)['id']}"]
+
+
+def test_a_stalled_lease_whose_pr_is_open_adopts_it(client: TestClient, conn: sqlite3.Connection) -> None:
+    work(client, conn, 11)
+    switch(conn)
+    forge = Forge()
+    cuts.run(conn, forge, "token", AUTHORS)
+    conn.execute("UPDATE releases SET started_at = '2000-01-01T00:00:00Z'")
+    forge.open_release = 90
+    cuts.run(conn, forge, "token", AUTHORS)
+    assert (lease(conn)["ended_at"], lease(conn)["pr"]) == (None, f"{REPO}#90") and escalated(conn) == []
+
+
+def test_the_batch_is_read_by_the_forges_merge_time(client: TestClient, conn: sqlite3.Connection) -> None:
+    before, after = work(client, conn, 11), work(client, conn, 12)
+    conn.execute("UPDATE subjects SET source_updated_at = '2026-11-25T00:00:00Z'")  # touched after merging
+    switch(conn)
+    forge = Forge()
+    forge.merges_at = {11: "2026-10-01T00:00:00Z"}  # merged before the last release
+    cuts.run(conn, forge, "token", AUTHORS)
+    assert leases(conn)[-1]["children"] == [after] and before not in forge.dispatched[0][1]["includes"]

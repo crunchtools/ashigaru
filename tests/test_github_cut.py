@@ -6,13 +6,15 @@ import email.message
 import io
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
 import pytest
 
-from ashigaru.desk.forges import Cutting, github
+from ashigaru.desk.forges import Cutting, github, github_app
 
+NEWEST_OWN = 11
 REPO, SHA = "example-org/widgets", "ab" * 20
 BASE = f"{github.API}/repos/{REPO}"
 
@@ -207,3 +209,105 @@ def test_a_pull_names_its_head_branch(
     )
     found = github.FORGE.pull(REPO, 7, "t")
     assert (found.head_ref, found.head_repo) == ("ashigaru/release-1.2.3", head_repo)
+
+
+RUNS = (
+    f"/actions/workflows/{github.WORKFLOW}/runs"
+    "?event=workflow_dispatch&created=%3E%3D2026-11-29T00%3A00%3A00Z&per_page=1"
+)
+
+
+def _pull(number: int, merged: str | None, updated: str) -> dict[str, Any]:
+    return {"number": number, "merged_at": merged, "updated_at": updated}
+
+
+def _closed(page: int) -> str:
+    return f"/pulls?state=closed&sort=updated&direction=desc&per_page={github.PAGE}&page={page}"
+
+
+def test_merged_since_keeps_the_merges_at_or_after_the_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    Fake(
+        monkeypatch,
+        {
+            _closed(1): [
+                _pull(5, "2026-11-30T00:00:00Z", "2026-12-01T00:00:00Z"),
+                _pull(4, None, "2026-11-29T12:00:00Z"),
+                _pull(3, "2026-11-29T00:00:00Z", "2026-11-29T00:00:00Z"),
+                _pull(2, "2026-11-28T23:59:59Z", "2026-11-28T23:59:59Z"),
+            ]
+        },
+    )
+    found = github.FORGE.merged_since(REPO, "2026-11-29T00:00:00Z", "t")
+    assert found == {5: "2026-11-30T00:00:00Z", 3: "2026-11-29T00:00:00Z"}
+
+
+def test_merged_since_normalises_offsets(monkeypatch: pytest.MonkeyPatch) -> None:
+    Fake(monkeypatch, {_closed(1): [_pull(8, "2026-11-29T02:00:00+02:00", "2026-11-29T02:00:00+02:00")]})
+    assert github.FORGE.merged_since(REPO, "2026-11-28T23:00:00-01:00", "t") == {8: "2026-11-29T00:00:00Z"}
+    assert github.FORGE.merged_since(REPO, "2026-11-29T00:00:01Z", "t") == {}
+
+
+def test_merged_since_pages_until_a_page_ends_before_the_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    new = [_pull(n, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z") for n in range(github.PAGE)]
+    fake = Fake(
+        monkeypatch,
+        {_closed(1): new, _closed(2): [_pull(900, None, "2026-11-01T00:00:00Z")] * github.PAGE},
+    )
+    found = github.FORGE.merged_since(REPO, "2026-11-29T00:00:00Z", "t")
+    assert len(found) == github.PAGE
+    assert fake.seen(_closed(3)) == []
+
+
+def test_merged_since_stops_on_a_short_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Fake(monkeypatch, {_closed(1): [_pull(1, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z")]})
+    assert github.FORGE.merged_since(REPO, "2026-11-29T00:00:00Z", "t") == {1: "2026-12-01T00:00:00Z"}
+    assert len(fake.requests) == 1
+
+
+def test_merged_since_past_the_page_cap_is_a_value_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    full = [_pull(1, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z")] * github.PAGE
+    Fake(monkeypatch, {_closed(page): full for page in range(1, github.SEARCH_PAGES + 1)})
+    with pytest.raises(ValueError, match="too many closed pull requests"):
+        github.FORGE.merged_since(REPO, "2026-11-29T00:00:00Z", "t")
+
+
+def test_a_release_pull_is_the_repos_own_open_branch_not_a_forks(monkeypatch: pytest.MonkeyPatch) -> None:
+    head = urllib.parse.urlencode(
+        {"state": "open", "head": "example-org:ashigaru/release-1.2.3", "per_page": 10}
+    )
+    fake = Fake(
+        monkeypatch,
+        {
+            f"/pulls?{head}": [
+                {"number": 7, "head": {"repo": {"full_name": "fork/widgets"}}},
+                {"number": 9, "head": {"repo": None}},
+                {"number": NEWEST_OWN, "head": {"repo": {"full_name": "Example-Org/Widgets"}}},
+            ]
+        },
+    )
+    assert github.FORGE.release_pull(REPO, "1.2.3", "t") == NEWEST_OWN
+    assert fake.requests[0].full_url.endswith("head=example-org%3Aashigaru%2Frelease-1.2.3&per_page=10")
+    Fake(monkeypatch, {f"/pulls?{head}": [{"number": 7, "head": {"repo": {"full_name": "fork/widgets"}}}]})
+    assert github.FORGE.release_pull(REPO, "1.2.3", "t") is None
+
+
+@pytest.mark.parametrize(("count", "expected"), [(1, True), (0, False)])
+def test_a_dispatch_since_is_the_runs_count(
+    monkeypatch: pytest.MonkeyPatch, count: int, expected: bool
+) -> None:
+    url = RUNS
+    fake = Fake(monkeypatch, {url: {"total_count": count, "workflow_runs": []}})
+    assert github.FORGE.dispatched_since(REPO, "2026-11-29T00:00:00Z", "t") is expected
+    assert len(fake.seen(url)) == 1
+
+
+@pytest.mark.parametrize("found", [{}, {"total_count": "1"}, [], {"total_count": True}])
+def test_a_dispatch_since_with_no_count_is_a_value_error(monkeypatch: pytest.MonkeyPatch, found: Any) -> None:
+    url = RUNS
+    Fake(monkeypatch, {url: found})
+    with pytest.raises(ValueError):
+        github.FORGE.dispatched_since(REPO, "2026-11-29T00:00:00Z", "t")
+
+
+def test_the_read_token_reads_actions() -> None:
+    assert github_app.READ["actions"] == "read"

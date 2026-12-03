@@ -157,6 +157,11 @@ def _valid(repo: str, token: Token) -> str:
     return repo
 
 
+def _utc(stamp: str) -> str:
+    """A GitHub time as UTC `YYYY-MM-DDTHH:MM:SSZ`; ValueError for text that is not one."""
+    return datetime.fromisoformat(stamp).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _default_branch(base: str, token: Token) -> str:
     found = _get(base, token)
     name = found.get("default_branch") if isinstance(found, Mapping) else None
@@ -656,7 +661,7 @@ class GitHub:
         published = found.get("published_at") if isinstance(found, Mapping) else None
         if not isinstance(published, str):
             raise ValueError("the release has no published_at")
-        return datetime.fromisoformat(published).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return _utc(published)
 
     def tree(self, repo: str, token: Token) -> Tree:
         """The default branch's every file path, in one listing, and a reader of each file's text (the
@@ -736,6 +741,67 @@ class GitHub:
         if found.get("merged") is True and isinstance(sha, str) and SHA.match(sha):
             return sha.lower()
         return None
+
+    def merged_since(self, repo: str, since: str, token: Token) -> dict[int, str]:
+        """Each PR merged at or after `since`, by number, with when it merged (UTC, `...Z`): the closed
+        PRs by last update, newest first, until a page is short or ends before `since` (a PR merges no
+        later than it updates). More than SEARCH_PAGES pages is a ValueError, never a partial answer.
+        Read-only."""
+        base, floor = f"{API}/repos/{_valid(repo, token)}", _utc(since)
+        merged: dict[int, str] = {}
+        for page in range(1, SEARCH_PAGES + 1):
+            pulls = _items(
+                _get(
+                    f"{base}/pulls?state=closed&sort=updated&direction=desc&per_page={PAGE}&page={page}",
+                    token,
+                    SWEEP_TIMEOUT,
+                )
+            )
+            for pull in pulls:
+                at, number = pull.get("merged_at"), pull.get("number")
+                if (
+                    isinstance(at, str)
+                    and isinstance(number, int)
+                    and not isinstance(number, bool)
+                    and _utc(at) >= floor
+                ):
+                    merged[number] = _utc(at)
+            touched = pulls[-1].get("updated_at") if pulls else None
+            if len(pulls) < PAGE or (isinstance(touched, str) and _utc(touched) < floor):
+                return merged
+        raise ValueError("too many closed pull requests to read")
+
+    def release_pull(self, repo: str, version: str, token: Token) -> int | None:
+        """The number of the repo's open PR from its own `ashigaru/release-<version>` branch (a fork's
+        is no release), None when there is none. Read-only."""
+        repo = _valid(repo, token)
+        query = urllib.parse.urlencode(
+            {"state": "open", "head": f"{repo.split('/')[0]}:ashigaru/release-{version}", "per_page": 10}
+        )
+        for pull in _items(_get(f"{API}/repos/{repo}/pulls?{query}", token, SWEEP_TIMEOUT)):
+            full_name, number = payload_get(pull, "head", "repo", "full_name"), pull.get("number")
+            if (
+                isinstance(full_name, str)
+                and full_name.lower() == repo
+                and isinstance(number, int)
+                and not isinstance(number, bool)
+            ):
+                return number
+        return None
+
+    def dispatched_since(self, repo: str, since: str, token: Token) -> bool:
+        """A workflow_dispatch run of WORKFLOW was created at or after `since` (UTC, `...Z`). Read-only
+        (the App's READ holds Actions: read)."""
+        query = urllib.parse.urlencode({"event": "workflow_dispatch", "created": f">={since}", "per_page": 1})
+        found = _get(
+            f"{API}/repos/{_valid(repo, token)}/actions/workflows/{WORKFLOW}/runs?{query}",
+            token,
+            SWEEP_TIMEOUT,
+        )
+        count = found.get("total_count") if isinstance(found, Mapping) else None
+        if not isinstance(count, int) or isinstance(count, bool):
+            raise ValueError("the runs have no total_count")
+        return count > 0
 
 
 def _files(pull: str, count: int, token: Token) -> tuple[int, tuple[str, ...]]:

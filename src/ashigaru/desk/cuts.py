@@ -5,20 +5,29 @@ Behind the `release-cuts` mark (`ashigaru mark release-cuts --set on`; any other
 off). Each pass, for a forge that cuts (forges.Cutting):
 
 1. Cut. A repo is due (`due`) when it holds done items whose PR merged there and that no merged release
-   shipped (store.sealed), and none of its items is queued, in triage, assigned or working: its queue
-   has drained, so the batch goes out as one release. A repo named in the `release-now` mark (repos
-   separated by spaces or commas, set by Scott or Prime) skips the wait. A repo with a release in
-   flight waits for it. The batch is every such item whose PR merged since the repo's latest release
-   (forges.Cutting.released_at). The version is the next one the CHANGELOG's `[Unreleased]` entries
-   call for, as scripts/release.py reads them (`next_version`), and the default branch is preflighted
-   with the CLI's own rules (cli/preflight.py) before anything is taken. Then the lease is taken
-   (releases.take), carrying the newest item of the batch and listing the batch as what it ships,
-   and ci.yml is dispatched with `version`, `item` and `includes`, with a token the App mints for
-   that dispatch alone: the App needs Actions: write (the adapter's DISPATCH). A refused dispatch ends
-   the lease (`dispatch-failed`). A repo that is not cut (nothing new since its release, a preflight
-   refusal, no App) is held in the `release-held` mark, `{repo: {at, ships, why}}`, and not read
-   again for HOLD unless its batch changes or `release-now` is set after it.
-2. Merge. A lease the Desk took whose claimed release PR (releases.claim) is open, out of draft and
+   shipped (store.sealed), and none of its items is queued, in triage, assigned, working or in
+   review: its queue has drained, so the batch goes out as one release. A repo named in the
+   `release-now` mark (repos separated by spaces or commas, set by Scott or Prime) skips the wait. A
+   repo with a release in flight waits for it. The batch is every such item whose PR merged (the
+   forge's own merge time, forges.Cutting.merged_since) since the repo's latest release. The version
+   is the next one the CHANGELOG's `[Unreleased]` entries call for, as scripts/release.py reads them
+   (`next_version`), and the default branch is preflighted with the CLI's own rules
+   (cli/preflight.py) before anything is taken. Then the lease is taken (releases.take), carrying the
+   newest item of the batch and listing the batch as what it ships, and ci.yml is dispatched with
+   `version`, `item` and `includes`, with a token the App mints for that dispatch alone: the App needs
+   Actions: write (the adapter's DISPATCH). A refused dispatch ends the lease (`dispatch-failed`); the
+   next cut first asks the forge whether it went through after all (`_underway`): an open release PR
+   is adopted, a workflow run since then is waited on, and only otherwise is it dispatched again. A
+   repo that is not cut (nothing new since its release, a preflight refusal, no App) is held in the
+   `release-held` mark, `{repo: {at, ships, why}}`, and not read again for HOLD unless its batch
+   changes or `release-now` is set after it.
+2. Stop. A repo's cuts stop (`_stopped`) once its latest Desk lease ended other than merged or
+   dispatch-failed (its release PR closed unmerged, the lease `stalled`, or ended by hand) or its
+   last DISPATCHES leases all failed to dispatch, so a version is never cut and dispatched over and
+   over. Prime gets an auto item for it (`_escalate`), once per lease, and `release-now` naming the
+   repo after that lets it cut again. A Desk lease in flight STALL with no release PR is ended
+   `stalled` (`_stalls`), unless its PR is open at the forge, which is adopted instead.
+3. Merge. A lease the Desk took whose claimed release PR (releases.claim) is open, out of draft and
    green on every check the Desk holds is read back and merged, pinned to its head, when it comes
    from `ashigaru/release-<version>` in the repo itself (never a fork's branch of that name), every
    check its base branch requires has passed, nobody flagged it (FLAGS), nobody's latest review
@@ -26,14 +35,15 @@ off). Each pass, for a forge that cuts (forges.Cutting):
    cap of automerge.py does not apply: the bot wrote it from the CHANGELOG. Each judgment is kept on
    the lease (`judged` {sha, at, why}); a head is judged again once another check lands on it. A
    merge ends the lease `merged` at once; sdlc's `write` job tags it.
-3. Hand over. Once a lease the Desk took has ended merged, the commit its PR merged as is read
-   (`merged_commit`). For a repo the `deploy-services` mark names (`{"owner/repo": "container"}`,
-   the CONTAINER name, which is not always the unit's), a forge that files tickets (forges.Filing,
-   RT) creates one in the DEPLOY queue, its body `service:`, `repo:` and `commit:` (40 characters),
-   and nothing else; the lease keeps the key as `deploy`. The deploy robot deploys it. A ticket is
-   claimed before it is filed (`deploy` = `filing:<when>`), so two passes never file two; one whose
-   filing failed is released for the next pass, and one left claimed past STALE (the Desk stopped
-   mid-filing) is taken again.
+4. Hand over. Once a lease the Desk took has ended merged, the commit its PR merged as is read
+   (`merged_commit`). For each repo's newest merged lease, merged within HANDED, of a repo the
+   `deploy-services` mark names (`{"owner/repo": "container"}`, the CONTAINER name, which is not
+   always the unit's), a forge that files tickets (forges.Filing, RT) creates one in the DEPLOY queue,
+   its body `service:`, `repo:` and `commit:` (40 characters), and nothing else; the lease keeps the
+   key as `deploy`. The deploy robot deploys it. A ticket is claimed before it is filed (`deploy` =
+   `filing:<when>`), so two passes never file two, and the queue is searched for its subject first,
+   so a filing whose answer was lost is found, not filed again. A failed filing keeps its claim; one
+   claimed past STALE is taken again.
 
 Every forge call runs outside any transaction. A webhook delivery wakes the cutter (`kick`), a
 writeback.Finisher over `run`; each sweep run is the retry.
@@ -50,10 +60,10 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from ..cli import preflight
-from . import ci, releases, store, writeback
+from . import ci, releases, store, subjects, writeback
 from .automerge import FLAGS, PASSED
 from .forges import Cutting, Filing, Forge, Token
-from .model import State
+from .model import Kind, Lane, Mode, State
 
 LOG = logging.getLogger(__name__)
 MARK = "release-cuts"
@@ -71,10 +81,21 @@ STALE = timedelta(minutes=30)
 """A filing claimed this long ago was cut short (the Desk stopped mid-filing): it is taken again."""
 HOLD = timedelta(hours=1)
 ACTOR = "desk"
-DRAINING = (State.QUEUED, State.TRIAGE, State.ASSIGNED, State.WORKING)
+SOURCE = "cuts"
+"""The events' source, the subjects it records and its items' `extra.source`."""
+DRAINING = (State.QUEUED, State.TRIAGE, State.ASSIGNED, State.WORKING, State.REVIEW)
 """An item of the repo in one of these holds its release: more work for the batch is coming."""
 HANDED = timedelta(days=7)
-"""How long after a lease merged the Desk still reads its commit."""
+"""How long after a lease merged the Desk still reads its commit and files its deploy ticket."""
+STALL = timedelta(hours=2)
+"""A lease in flight this long with no release PR has stalled: the Desk ends it and asks Prime."""
+DISPATCHES = 3
+"""Dispatches that fail in a row before the Desk stops cutting the repo and asks Prime."""
+GOES_ON = ("merged", "dispatch-failed")
+"""How a lease may end and the repo's next cut go on by itself; any other end (closed unmerged,
+stalled, ended by hand) stops its cuts until `release-now` names it again."""
+SIZE = 3
+"""An escalated cut is Prime's S: read why it stopped, fix it, and set `release-now` or cut by hand."""
 BRANCH = "ashigaru/release-{version}"
 BOT = "[bot]"
 """A release PR's author is an App's bot the Desk trusts by name (ASHIGARU_FORGE_AUTHORS)."""
@@ -82,7 +103,7 @@ FEATURE = re.compile(r"^### (?:Added|Changed|Deprecated)\b", re.MULTILINE)
 BREAKING = re.compile(r"\bBREAKING\b|^### Removed\b", re.MULTILINE)
 NOT_GREEN = ", ".join(f"'{verdict}'" for verdict in sorted(ci.NOT_GREEN))
 MERGED = f"""
-    SELECT i.id, {store.shipped_in("i")} AS repo, coalesce(s.source_updated_at, s.seen_at) AS merged_at,
+    SELECT i.id, i.pr, {store.shipped_in("i")} AS repo,
            EXISTS (SELECT 1 FROM items c WHERE c.parent = i.id) AS parent
     FROM items i JOIN subjects s ON s.subject_key = i.pr AND s.state = 'merged'
     WHERE i.state = 'done' AND i.pr LIKE '%#%' AND NOT {store.sealed("i")}
@@ -94,8 +115,15 @@ DRAINED = f"""
     UNION SELECT lower(repo) FROM items WHERE repo IS NOT NULL
         AND state IN ({", ".join(f"'{s}'" for s in DRAINING)})
 """
-"""The repos with work still coming: an item queued, in triage, assigned or working."""
+"""The repos with work still coming: an item queued, in triage, assigned, working or in review."""
 FLYING = "SELECT repo FROM releases WHERE ended_at IS NULL"
+LAST = f"SELECT * FROM releases WHERE repo = ? AND started_by = '{ACTOR}' ORDER BY id DESC LIMIT {DISPATCHES}"
+"""The repo's latest leases the Desk took, newest first: whether its cuts go on (`_stopped`)."""
+STALLED = f"""
+    SELECT * FROM releases
+    WHERE ended_at IS NULL AND started_by = '{ACTOR}' AND pr IS NULL AND started_at < :before
+    ORDER BY id
+"""
 MERGING = f"""
     SELECT r.id, r.repo, r.version, r.pr, lower(s.head_sha) AS sha FROM releases r
     JOIN subjects s ON s.subject_key = r.pr AND s.state = 'open' AND coalesce(s.draft, 0) = 0
@@ -116,12 +144,19 @@ UNREAD = f"""
     ORDER BY id
 """
 UNFILED = f"""
-    SELECT id, repo, version, merged_commit FROM releases
+    SELECT id, repo, version, merged_commit FROM releases r
     WHERE started_by = '{ACTOR}' AND ended_why = 'merged' AND merged_commit IS NOT NULL
+      AND ended_at >= :since
       AND (deploy IS NULL OR deploy LIKE '{FILING}%' AND deploy < :stale)
+      AND id = (
+          SELECT max(q.id) FROM releases q
+          WHERE q.repo = r.repo AND q.started_by = '{ACTOR}' AND q.ended_why = 'merged'
+      )
     ORDER BY id
 """
-"""Merged leases with no deploy ticket, or whose filing was cut short (claimed before `stale`)."""
+"""Each repo's newest merged lease, merged within HANDED, with no deploy ticket or whose filing was
+cut short (claimed before `stale`): a repo added to the registry late gets its newest release
+deployed, never every older one."""
 CLAIM_DEPLOY = f"""
     UPDATE releases SET deploy = :claim
     WHERE id = :id AND (deploy IS NULL OR deploy LIKE '{FILING}%' AND deploy < :stale)
@@ -171,10 +206,21 @@ def _now_repos(conn: sqlite3.Connection) -> tuple[frozenset[str], str]:
     return frozenset(re.split(r"[\s,]+", mark["value"].strip().lower())) - {""}, mark["updated_at"]
 
 
+def _stopped(conn: sqlite3.Connection, repo: str, asked: str | None) -> dict[str, Any] | None:
+    """The lease that stopped the repo's cuts, or None while they go on: its latest Desk lease ended
+    other than GOES_ON, or its last DISPATCHES all failed to dispatch. `release-now` naming the repo
+    since then (`asked`, when it was set) lets them go on."""
+    last = [dict(row) for row in conn.execute(LAST, (repo,))]
+    if not last or last[0]["ended_at"] is None or asked is not None and asked >= last[0]["ended_at"]:
+        return None
+    failed = len(last) == DISPATCHES and all(lease["ended_why"] == "dispatch-failed" for lease in last)
+    return last[0] if last[0]["ended_why"] not in GOES_ON or failed else None
+
+
 def due(conn: sqlite3.Connection, started: datetime) -> dict[str, list[dict[str, Any]]]:
     """Each repo due a cut, with its unshipped merged items (MERGED), oldest id first: drained (or named
-    in `release-now`), no release in flight, and not held (HELD) with this batch since `started` less
-    HOLD, unless `release-now` was set after the hold."""
+    in `release-now`), no release in flight, its cuts not stopped (`_stopped`), and not held (HELD)
+    with this batch since `started` less HOLD, unless `release-now` was set after the hold."""
     batches: dict[str, list[dict[str, Any]]] = {}
     for row in conn.execute(MERGED):
         batches.setdefault(row["repo"], []).append(dict(row))
@@ -185,6 +231,8 @@ def due(conn: sqlite3.Connection, started: datetime) -> dict[str, list[dict[str,
     found = {}
     for repo, rows in batches.items():
         if repo in flying or repo in draining and repo not in now:
+            continue
+        if _stopped(conn, repo, asked_at if repo in now else None) is not None:
             continue
         hold = held.get(repo) or {}
         same = hold.get("ships") == [row["id"] for row in rows]
@@ -221,7 +269,8 @@ def _cut(
     """Cut one repo's release: the version it took, or None when it held the repo instead (`_hold`)."""
     candidates = [row["id"] for row in rows]
     since = forge.released_at(repo, token)
-    batch = [row for row in rows if since is None or row["merged_at"] >= since]
+    merged = None if since is None else forge.merged_since(repo, since, token)
+    batch = [row for row in rows if merged is None or (forge.locate(row["pr"]) or ("", 0))[1] in merged]
     ships = [row["id"] for row in batch]
     carriers = [row["id"] for row in batch if not row["parent"]]
     version, why = "", [f"nothing merged since the release of {since}"] if not carriers else []
@@ -234,20 +283,75 @@ def _cut(
         return None
     lease = {"repo": repo, "version": version, "item": carriers[-1]}
     includes = f"Includes: {', '.join(ships)}"
+    underway = _underway(conn, forge, token, repo, version)
 
     def dispatch(taken: dict[str, Any]) -> None:
-        forge.dispatch(repo, {"version": version, "item": taken["item"], "includes": includes}, token)
+        if underway is None:
+            forge.dispatch(repo, {"version": version, "item": taken["item"], "includes": includes}, token)
 
     try:
-        releases.take(conn, lease, ACTOR, dispatch, ships)
+        taken = releases.take(conn, lease, ACTOR, dispatch, ships)
     except store.Conflict as refused:  # another pass took it first, or the carrier moved
         _hold(conn, repo, candidates, str(refused))
         return None
     except (OSError, ValueError) as error:
         _hold(conn, repo, candidates, f"the dispatch failed: {writeback.failed(error)}")
         raise
+    if underway:
+        _adopt(conn, forge, token, taken, underway)
     _cleared(conn, repo)
     return version
+
+
+def _underway(conn: sqlite3.Connection, forge: Cutting, token: Token, repo: str, version: str) -> int | None:
+    """Whether a release the Desk dispatched before, whose dispatch seemed to fail, went through: the
+    open release PR's number, 0 for a workflow run since that lease began with no PR yet (the stall
+    timeout watches it), or None to dispatch afresh."""
+    last = next(iter(conn.execute(LAST, (repo,))), None)
+    if last is None or last["ended_why"] != "dispatch-failed":
+        return None
+    if number := forge.release_pull(repo, version, token):
+        return number
+    return 0 if forge.dispatched_since(repo, last["started_at"], token) else None
+
+
+def _adopt(
+    conn: sqlite3.Connection, forge: Cutting, token: Token, lease: Mapping[str, Any], number: int
+) -> None:
+    """Record the lease's repo's open release PR #number as the lease's, as intake would have: its merge
+    or close ends the lease."""
+    pull = forge.subject(lease["repo"], number, token)
+    with store.transaction(conn):
+        subjects.record(conn, pull, SOURCE)
+        releases.claim(conn, lease["id"], pull.subject_key)
+
+
+def _escalate(conn: sqlite3.Connection, lease: dict[str, Any]) -> None:
+    """Open Prime's item for the lease that stopped its repo's cuts, once per lease; the caller holds the
+    transaction."""
+    subject = f"{lease['repo']}@{lease['version']}/cut-{lease['id']}"
+    if store.item_by_subject(conn, subject) is not None:
+        return
+    why = lease["ended_why"]
+    if why == "dispatch-failed":
+        why = f"its last {DISPATCHES} dispatches failed"
+    fields = {
+        "kind": Kind.STORY,
+        "state": State.QUEUED,
+        "subject_key": subject,
+        "task": (
+            f"The Desk stopped cutting {lease['repo']}: its release {lease['version']} ended {why}. Find "
+            f"why, then `ashigaru mark release-now --set {lease['repo']}` to let it cut again, or cut it "
+            "by hand."
+        ),
+        "done_when": f"{lease['repo']} releases again",
+        "repo": lease["repo"],
+        "lane": Lane.PRIME,
+        "mode": Mode.AUTO,
+        "size": SIZE,
+        "extra": {"source": SOURCE, "lease": lease["id"]},
+    }
+    store.insert_item(conn, fields, ACTOR, SOURCE)
 
 
 def _cleared(conn: sqlite3.Connection, repo: str) -> None:
@@ -341,8 +445,10 @@ def hand_over(conn: sqlite3.Connection, forge: Filing, token: Token) -> tuple[li
     """File a deploy ticket for each merged lease of a registered service. Returns (the tickets filed,
     what failed)."""
     registry, filed, errors = services(conn), [], []
-    stale = FILING + (datetime.now(UTC) - STALE).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for row in conn.execute(UNFILED, {"stale": stale}).fetchall():
+    started = datetime.now(UTC)
+    stale = FILING + (started - STALE).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (started - HANDED).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for row in conn.execute(UNFILED, {"stale": stale, "since": since}).fetchall():
         service = registry.get(row["repo"])
         if service is None:
             continue
@@ -350,18 +456,17 @@ def hand_over(conn: sqlite3.Connection, forge: Filing, token: Token) -> tuple[li
             claim = {"id": row["id"], "claim": FILING + store.now(), "stale": stale}
             if not conn.execute(CLAIM_DEPLOY, claim).rowcount:
                 continue
+        subject = f"Deploy {service} {row['version']}"
         try:
-            subject = f"Deploy {service} {row['version']}"
-            key = forge.file_ticket(
+            key = forge.find_ticket(DEPLOY_QUEUE, subject, token) or forge.file_ticket(
                 DEPLOY_QUEUE, subject, ticket(service, row["repo"], row["merged_commit"]), token
             )
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError) as error:  # it may have been filed: the claim stands until STALE
             errors.append(f"deploy ticket for {row['repo']} {row['version']}: {writeback.failed(error)}")
-            key = None
+            continue
         with store.transaction(conn):
             conn.execute(SET_DEPLOY, (key, row["id"]))
-        if key:
-            filed.append(key)
+        filed.append(key)
     return filed, errors
 
 
@@ -373,6 +478,8 @@ def release(
     done: list[str] = []
     errors: list[str] = []
     started = datetime.now(UTC)
+    errors += _stalls(conn, forge, token, started)
+    _escalations(conn)
     for repo, rows in due(conn, started).items():
         try:
             if version := _cut(conn, forge, token, repo, rows):
@@ -387,6 +494,36 @@ def release(
             errors.append(f"merge {row['pr']}: {writeback.failed(error)}")
     errors += _commits(conn, forge, token, started)
     return done, errors
+
+
+def _stalls(conn: sqlite3.Connection, forge: Cutting, token: Token, started: datetime) -> list[str]:
+    """End each Desk lease in flight STALL with no release PR as `stalled`, unless the forge shows its
+    PR open (then it is adopted); returns what failed, by lease."""
+    errors = []
+    before = (started - STALL).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for lease in conn.execute(STALLED, {"before": before}).fetchall():
+        try:
+            if number := forge.release_pull(lease["repo"], lease["version"], token):
+                _adopt(conn, forge, token, lease, number)
+                continue
+        except (OSError, ValueError) as error:
+            errors.append(f"stalled {lease['repo']} {lease['version']}: {writeback.failed(error)}")
+            continue
+        with store.transaction(conn):
+            releases.end(conn, lease["id"], ACTOR, "stalled")
+    return errors
+
+
+def _escalations(conn: sqlite3.Connection) -> None:
+    """Open Prime's item for each repo whose cuts stopped (`_stopped`), once per lease."""
+    now, asked_at = _now_repos(conn)
+    repos = [
+        row[0] for row in conn.execute(f"SELECT DISTINCT repo FROM releases WHERE started_by = '{ACTOR}'")
+    ]
+    with store.transaction(conn):
+        for repo in repos:
+            if (lease := _stopped(conn, repo, asked_at if repo in now else None)) is not None:
+                _escalate(conn, lease)
 
 
 def run(

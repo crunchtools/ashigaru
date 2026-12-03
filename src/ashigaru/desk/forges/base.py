@@ -305,6 +305,21 @@ class Cutting(Merging, Protocol):
         """The commit the PR merged as, 40 hex characters, lower case; None while it has not merged."""
         ...
 
+    def merged_since(self, repo: str, since: str, token: Token) -> dict[int, str]:
+        """Each PR of the repo merged at or after `since` (UTC, ISO 8601 with a Z), by number: when it
+        merged, in the same form."""
+        ...
+
+    def release_pull(self, repo: str, version: str, token: Token) -> int | None:
+        """The number of the repo's open PR from its own `ashigaru/release-<version>` branch, None when
+        there is none."""
+        ...
+
+    def dispatched_since(self, repo: str, since: str, token: Token) -> bool:
+        """A workflow_dispatch run of the release workflow was created at or after `since`: a dispatch
+        that seemed to fail may have gone through."""
+        ...
+
 
 @runtime_checkable
 class Filing(Protocol):
@@ -313,6 +328,11 @@ class Filing(Protocol):
     def file_ticket(self, queue: str, subject: str, content: str, token: Token) -> str:
         """Create a ticket in `queue` and return its key (`RT#N`). Raises OSError or ValueError when
         the forge would not take it."""
+        ...
+
+    def find_ticket(self, queue: str, subject: str, token: Token) -> str | None:
+        """The key (`RT#N`) of a ticket in `queue` whose subject is exactly `subject`, the newest when
+        several; None when there is none. Raises OSError or ValueError when the forge cannot say."""
         ...
 
 

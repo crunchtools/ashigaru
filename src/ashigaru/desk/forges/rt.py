@@ -25,7 +25,8 @@ RT is ours, so the Desk writes to it (forges.Writer), the one exception to "the 
 forge", and in three ways: through `_put` it appends " (aN)" to a trusted ticket's subject, and
 resolves a ticket whose item the Desk closed done; and `file_ticket` (forges.Filing) files a deploy
 ticket in the Deploy queue for a release that merged (cuts.py), which needs an RT token with
-CreateTicket on that queue.
+CreateTicket on that queue. Before filing, the Desk searches (`find_ticket`) for a ticket it may have
+filed already.
 """
 
 import dataclasses
@@ -275,6 +276,37 @@ class RT:
             raise ValueError("RT answered with no ticket id")
         LOG.info("RT#%s: filed in %s", number, queue)
         return f"RT#{number}"
+
+    def find_ticket(self, queue: str, subject: str, token: Token) -> str | None:
+        """The newest ticket in `queue` whose subject is exactly `subject`, as `RT#N`; None when there
+        is none. A TicketSQL search, its subject compared again here. Read-only."""
+        if not queue or not subject or QUOTED.search(queue) or QUOTED.search(subject):
+            raise ValueError("a queue and a subject without quotes are needed")
+        query = urllib.parse.urlencode(
+            {
+                "query": f"Queue = '{queue}' AND Subject = '{subject}'",
+                "orderby": "id",
+                "order": "DESC",
+                "per_page": 1,
+                "fields": "Subject",
+            }
+        )
+        listed = self._request(f"/tickets?{query}", token)
+        items = listed.get("items") if isinstance(listed, Mapping) else None
+        if not isinstance(items, list):
+            raise ValueError("the search has no items")
+        for ticket in items:
+            number = ticket.get("id") if isinstance(ticket, Mapping) else None
+            if isinstance(number, str) and number.isdigit():
+                number = int(number)
+            if (
+                isinstance(ticket, Mapping)
+                and ticket.get("Subject") == subject
+                and isinstance(number, int)
+                and not isinstance(number, bool)
+            ):
+                return f"RT#{number}"
+        return None
 
     def _own(self, key: str) -> int:
         found = self.locate(key)

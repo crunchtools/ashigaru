@@ -582,18 +582,26 @@ plain token never merges.
 **Release cuts.** While the `release-cuts` mark is `on` (any other value, or
 none, is off), the Desk cuts each repo's release itself (`cuts.py`), one per
 batch. A repo is due when it holds `done` items whose PR merged there and that
-no merged release shipped, none of its items is queued, in triage, assigned or
-working (its queue has drained), and no release is in flight there; a repo
+no merged release shipped, none of its items is queued, in triage, assigned,
+working or in review (its queue has drained), and no release is in flight there; a repo
 named in the `release-now` mark (repos separated by spaces or commas, set by
 Scott or Prime) skips the wait, and is dropped from it once cut. The batch is
-every such item merged since the repo's latest GitHub Release. The version is
+every such item merged (GitHub's own `merged_at`) since the repo's latest
+GitHub Release. The version is
 the next one `[Unreleased]` calls for (BREAKING or `### Removed` major, minor
 below 1.0.0; `### Added`, `### Changed` or `### Deprecated` minor; else patch),
 and the default branch is preflighted with `ashigaru release`'s own rules. Then
 the Desk takes the lease (`started_by` `desk`), carrying the batch's newest item
 and listing the batch as `children`, and dispatches `ci.yml` on the default
 branch with `version`, `item` and `includes`; a refused dispatch ends the lease
-`dispatch-failed`. A repo it did not cut is kept in the `release-held` mark,
+`dispatch-failed`, and the next cut first looks for its release PR (adopted) or
+a workflow run since (waited on) before dispatching again. A repo's cuts stop,
+and Prime gets an auto item for it (`owner/repo@version/cut-N`), once its latest
+Desk lease ended other than `merged` or `dispatch-failed` (its release PR
+closed unmerged, `stalled`, or ended by hand) or its last three dispatches all
+failed; `release-now` naming it afterwards lets it cut again. A Desk lease in
+flight two hours with no release PR ends `stalled`, unless its PR is open at
+the forge, which is adopted. A repo it did not cut is kept in the `release-held` mark,
 `{repo: {at, ships, why}}`, and read again after an hour, when its batch
 changes, or when `release-now` is set after the hold. Once the bot's release PR
 the lease claimed is green on every check the Desk holds, the Desk reads it
@@ -604,11 +612,15 @@ changes and its author is a bot among the forge's trusted authors
 (`ASHIGARU_FORGE_AUTHORS_GITHUB`, the App's own); the line cap of auto-merge does not apply. Each
 judgment is kept on the lease (`judged`), and a merge ends the lease `merged` at
 once. The lease then records the commit its PR merged as (`merged_commit`),
-and, for a repo the `deploy-services` mark names (`{"owner/repo": "container"}`,
+and, for each repo's newest merged release (within seven days) of a repo the
+`deploy-services` mark names (`{"owner/repo": "container"}`,
 the container name), files one RT ticket in the `Deploy` queue whose body is
-`service:`, `repo:` and `commit:` and nothing else (`deploy`, `RT#N`); the deploy
+`service:`, `repo:` and `commit:` and nothing else (`deploy`, `RT#N`), after
+searching the queue for that subject so a filing whose answer was lost is not
+filed twice; the deploy
 robot deploys it. Each dispatch mints its own token, Actions: write alone, so
-the GitHub App must hold **Actions: write**; the merge needs Contents: write as
+the GitHub App must hold **Actions: write** (and Actions: read, which the read
+token now holds to see the release workflow's runs); the merge needs Contents: write as
 auto-merge's does; the ticket is REST2's `POST /REST/2.0/ticket` with the RT
 token, which needs **CreateTicket** on the `Deploy` queue. A webhook delivery
 or an item closing `done` wakes it; each sweep run is the retry.

@@ -67,6 +67,14 @@ class FakeRT:
     def search(self, query: str) -> dict[str, Any]:
         params = urllib.parse.parse_qs(query)
         self.queries.append(params)
+        if " AND Subject = '" in params["query"][0]:
+            wanted = params["query"][0].split(" AND Subject = '", 1)[1].removesuffix("'")
+            hits = sorted(
+                (t for t in self.tickets.values() if t["Subject"] == wanted),
+                key=lambda t: int(t["id"]),
+                reverse=True,
+            )[: int(params["per_page"][0])]
+            return {"items": [{"id": t["id"], "Subject": t["Subject"]} for t in hits], "page": 1}
         since = params["query"][0].rsplit("'", 2)[1]
         found = sorted(
             (ticket for ticket in self.tickets.values() if ticket["LastUpdated"] >= since),
@@ -284,6 +292,32 @@ def test_a_ticket_is_filed_in_the_queue_it_names(adapter: rt.RT, fake_rt: FakeRT
         }
     ]
     assert adapter.queue == QUEUE  # intake is still bound to its own queue
+
+
+def test_a_ticket_is_found_by_its_exact_subject(adapter: rt.RT, fake_rt: FakeRT) -> None:
+    fake_rt.add(5, Subject="deploy mcp-pcloud")
+    fake_rt.add(6, Subject="deploy mcp-pcloud again")
+    fake_rt.add(4, Subject="deploy mcp-pcloud")
+    assert adapter.find_ticket("Deploy", "deploy mcp-pcloud", TOKEN) == "RT#5"
+    (params,) = fake_rt.queries
+    assert params["query"] == ["Queue = 'Deploy' AND Subject = 'deploy mcp-pcloud'"]
+    assert params["orderby"] == ["id"] and params["order"] == ["DESC"] and params["per_page"] == ["1"]
+
+
+def test_no_ticket_with_that_subject_is_none(adapter: rt.RT, fake_rt: FakeRT) -> None:
+    fake_rt.add(6, Subject="deploy mcp-pcloud again")
+    assert adapter.find_ticket("Deploy", "deploy mcp-pcloud", TOKEN) is None
+    assert adapter.find_ticket("Deploy", "deploy mcp-nagios", TOKEN) is None
+
+
+@pytest.mark.parametrize(
+    ("queue", "subject"),
+    [("De'ploy", "s"), ("Deploy", "it's"), ("Deploy", 'a"b'), ("Deploy", "a\\b"), ("", "s"), ("Deploy", "")],
+)
+def test_a_search_with_a_quote_is_refused(adapter: rt.RT, fake_rt: FakeRT, queue: str, subject: str) -> None:
+    with pytest.raises(ValueError):
+        adapter.find_ticket(queue, subject, TOKEN)
+    assert fake_rt.queries == []
 
 
 def test_a_filing_rt_refuses_is_an_error(adapter: rt.RT) -> None:

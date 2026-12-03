@@ -45,10 +45,12 @@ READ = {
     "pull_requests": "read",
     "checks": "read",
     "statuses": "read",
+    "actions": "read",
 }
 """What the Desk reads with, and all the token holds. Metadata: collaborator permissions, rulesets,
 tags; contents: branches, CHANGELOG.md, PRs; issues and pull_requests: subjects and search; checks
-and statuses: a commit's required checks. The App must hold each, or GitHub refuses to mint (422)."""
+and statuses: a commit's required checks; actions: the release workflow's runs (cuts.py). The App must
+hold each, or GitHub refuses to mint (422)."""
 MERGE = {"contents": "write"}
 """What the merge token holds, and all: PUT .../pulls/{n}/merge needs Contents: write (automerge.py).
 Minted apart from READ, afresh for each merge and never kept, so an App without it fails merges
