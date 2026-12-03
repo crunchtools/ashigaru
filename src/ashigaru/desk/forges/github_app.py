@@ -18,7 +18,6 @@ turns into "could not read" or a no; the next read tries again. Neither the JWT,
 token is ever logged or put in an error.
 """
 
-import copy
 import json
 import threading
 import time
@@ -93,6 +92,7 @@ class InstallationToken:
         if not isinstance(key, rsa.RSAPrivateKey):
             raise ValueError("the App key is not an RSA private key")
         self._app_id = app_id.strip()
+        self._key_pem = key_pem
         self._key = key
         self._org = org
         self._clock = clock
@@ -106,10 +106,9 @@ class InstallationToken:
         """The same installation's merge token (MERGE), a source of its own, made on first use."""
         with self._lock:
             if self._writer is None:
-                writer = copy.copy(self)
-                writer._lock, writer._token, writer._expires = threading.Lock(), "", 0.0
-                writer._permissions, writer._writer = dict(MERGE), None
-                self._writer = writer
+                self._writer = InstallationToken(
+                    self._app_id, self._key_pem, self._org, clock=self._clock, permissions=MERGE
+                )
             return self._writer
 
     def __repr__(self) -> str:
