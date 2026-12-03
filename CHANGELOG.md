@@ -41,7 +41,6 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - Josui's `assign` is delivered by the seat's own `next` hook as the Desk's fixed brief (its standing limits forbid filing any issue or ticket) within `ACK_AFTER`, so no hand-written brief is needed; after that, a quiet seat gets the stall nudge. The skill no longer tells Prime to file an issue to get work onto the Desk.
 
 - The Desk's web UI installs on Android as an app (a2112, crunchtools/ashigaru#315): a manifest ("Ashigaru Desk", short name "Desk", standalone, start_url and scope `/ui`), 192 and 512 icons plus a maskable 512, all the 足軽 mark in the header's accent on the dark ground, which is also the favicon (SVG and 32 px PNG). A service worker scoped to `/ui` caches only the hashed static files and an offline page ("Desk is unreachable; check WireGuard"); pages, fragments and actions stay `no-store` and go to the network. All of it is served through the `/ui/static` allowlist behind the front secret. `tools/desk_icons.py` draws the icons from the pinned Shippori Mincho B1 font, byte for byte.
@@ -64,7 +63,6 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - The Item page's history keeps state changes, notes, reports and PR events; an event that only changes bookkeeping (`extra`, `check_after`, `verified_by`, `wrap`) is behind "Show all".
 - Seat briefs and the ashigaru skill ask for every report to be written for a PM: outcome first, plain words, no ids.
 - NEEDS YOU keeps only Scott's rows (a2113, #316): triage approvals and holds, held subjects, outsiders, his own seats and manual work, blocks that wait on him, and `stuck`. The rest of what the board listed there is now Prime's.
@@ -123,7 +121,6 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - RT write-back is immediate: when the Desk closes an item `done`, its ticket is resolved right after
   the commit (the Desk's `Finisher`, woken by `writeback.kick` from item writes, new webhook deliveries
   and the settling `status` and `work`), not at the next hourly sweep, which stays the retry.
@@ -248,7 +245,6 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - The Worker bounds seat ssh by the server a seat runs on, not by its billing (a2070, #292). The inventory names the desktop hosts in `seat_desktops`. `host.yml` fails when a desktop's `seat_fence_ssh` max or vertex list misses a desktop, when any other host's names one, or when `seat_access_targets` names one. The seat role no longer writes or removes a seat key in a desktop's `authorized_keys`: `seat-ssh` in crunchtools/josui is the only writer there. Every other host stays the Worker's to manage. Inventories must add `seat_desktops`; the seat and seat_host roles refuse to run without it.
 - `ashigaru hook pre-push after` says `ashigaru: recorded pass for aN at <sha7>` on stderr when the
   Desk records the push, so a step that ran is told from one that never did.
@@ -332,7 +328,6 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - Pull requests build and smoke-test the RPMs in `sdlc ci` (a1790): the `rpm-fc43`, `rpm-fc45` and `rpm-el10` checks build `packaging/rpm.Containerfile`, which runs `rpmbuild-in-container.sh` on the target and `smoke-in-container.sh` in a fresh one. `rpm.yml` no longer runs on pull requests; it keeps the release attach, which has no sdlc route yet (crunchtools/sdlc#263).
 
 ### Fixed
@@ -358,7 +353,6 @@ Upgrade note: deploy the Desk before the clients. A 6.0 Desk answers a rejoin 42
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - The hourly GitHub sweep is gone: `sweep.yml`, `scripts/sweep.py`, `scripts/review_publish.py`, their tests and `docs/sweep.md`/`docs/review.md`. The Ashigaru Desk reads GitHub itself every ten minutes, so the workflow only duplicated it. `scripts/release.py` keeps the four helpers it borrowed from the sweep.
 - The workflows the fleet `ci.yml` replaced are gone: `router.yml`, `triage.yml`, `code.yml`, `fix.yml`, `review.yml`, `release.yml`, `release-tag.yml` and `major-tag.yml`, with the caller `examples/ashigaru.yml` and the router's tests. Triage, code, fix and release tagging run in `ci.yml`'s `ai` and `write` jobs from the scripts the sdlc image carries, which stay. The docs describe that wiring: no per-repository inputs (the models, limits and tools are sdlc's), no major tag for callers, and no pre-commit retry loop in the code agent, which sdlc dropped because it ran repository code next to the Claude token. `tests/test_workflows.py` now checks `sweep.yml` and that the retired files stay gone.
 
@@ -683,7 +677,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - The `/ashigaru` skill's round reads the Desk instead of panes and GitHub:
   an overdue item is judged by its seat's TURN and SEEN, `landed: wrap it` is
   wrapped, `changes --ack` gives the deltas between rounds, and `queue` no
@@ -821,7 +814,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - Desk intake approval (#196): a PR's approval is tied to its head commit, and any delivery at another head holds it again unless it is a writer's push from the approved head; a judgment made against a row that changed before it was applied grants nothing; a writer removing the approved `lane:` label holds it again; a held item's author is asked about again on each delivery, so a timed-out permission check is retried; and a hold or lane Josui set wins over a maintainer's label, which is then recorded only. Withdrawals are recorded under `extra` as `held_by`, `held_at` and `held_for`.
 
 ## [3.2.0] - 2026-11-18
@@ -839,7 +831,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - `wrap` means one thing in the CLI and MCP: `--stage wrapping` (MCP `stage: wrapping`) records that `/cc seat` was sent, and `cleared`, now the default on both, checks CC-DONE and an idle turn before it clears and closes, and refuses for a seat that never reported. The MCP `wrap` tool no longer clears without those checks unless `force` is passed, and the MCP `queue` returns `{queued, proposed}` with `waits_on`, as the CLI's does.
 
 ### Fixed
@@ -850,7 +841,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - BREAKING: Ashigaru 3.0 adds the Desk, Josui's system of record for seat work, and moves the service's web stack (FastAPI, uvicorn) out of the base package into the `desk` extra. Anything that imported the web stack through a plain `ashigaru` install now installs `ashigaru[desk]` or the `ashigaru-desk` RPM. The reusable workflows move to `@v3`: `router.yml` and the workflows it calls name each other at `v3` and fetch their scripts there, and publishing 3.0.0 moves `v3`. The `v2` tag stays at 2.15.0, so an existing caller keeps running 2.15.0 until it is re-copied; re-copy `examples/ashigaru.yml` to follow 3.x.
 - Desk `claim` fails closed on an item with no lane: no seat can claim it, and Josui sets its lane or assigns it directly (a232).
 - `ci.yml`'s `sdlc ci` job no longer stops at `ASHIGARU_ENABLED`. It runs no model, and as a required check a skipped run counted as passed, which constitution v1.46.0 rejects. Its step now runs `.sdlc/bin/sdlc ci` alone.
@@ -867,7 +857,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - Release tagging no longer stops when `ASHIGARU_ENABLED` is `false`. Switching Ashigaru off skipped `release.yml` and `major-tag.yml` too, so a release pull request that merged afterwards was never tagged, and because a tag pushed with `GITHUB_TOKEN` starts nothing, `container.yml` and `publish.yml` would have stopped without an error (a194). The tagging now lives in a new reusable `release-tag.yml` with the gate `release.yml` carried, minus the switch; it mints the app token with `actions/checkout` and `actions/create-github-app-token` pinned by commit. `router.yml`'s release route calls it ungated, `release.yml` is now a thin call to it for callers copied at 2.13.1, and `major-tag.yml` moves `v2` with the switch off. No caller changes. Triage, code, fix, review and the sweep still stop at the switch.
 
 ## [2.14.0] - 2026-11-17
@@ -886,7 +875,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - The code agent can report a fix as `partial`. Its commit and pull request then say `Refs #N` instead of `Closes #N`, and the issue is labeled needs-human with what is left, so a merge no longer closes an issue the fix itself says is unresolved (mcp-systemd#59).
 
 ### Fixed
@@ -897,7 +885,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - The reusable workflows no longer declare or pass the `ASHIGARU_APP_ID` secret. It was dead plumbing: every token is minted from the `ASHIGARU_CLIENT_ID` variable and the `ASHIGARU_APP_KEY` secret, and nothing read the App ID. `code.yml`, `review.yml` and `fix.yml` drop its `required: true` declaration, so a caller may stop passing it; passing it stays a harmless warning until the fleet is swept. `ASHIGARU_APP_KEY` is unchanged (RT#1555).
 
 ## [2.11.3] - 2026-11-08
@@ -966,7 +953,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - A release pull request with auto-merge on whose head has a failed check is listed in the inbox under "Pull requests Ashigaru handed over", and the releases record says "Blocked:" with the check named, where it said "Merges when its checks pass." mcp-metsuke#66 sat four days on one unanswered Gatehouse finding while the record said it would merge on its own.
 - Failing checks are judged by the newest run of each check name, as a required check is, so a check that failed and passed on a later run is not reported as failing.
 
@@ -986,7 +972,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - Only one sweep runs at a time. Kagetora now dispatches the sweep hourly from a Hermes monitor-mode job, because GitHub throttles the hourly schedule to every few hours; two overlapping sweeps would each start a full hour of fixes.
 - The sweep has no GitHub `schedule` any more; Kagetora's Hermes job is its only trigger.
 
@@ -1013,7 +998,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - Triage separates what an issue is from whether Ashigaru can fix it alone. The verdict has a new field, `needs_decision`, set when a maintainer must choose before code is written: several reasonable fixes, a change to an API, schema or visible behaviour, or production systems the agent cannot reach. Such an issue keeps its real category, is labeled `triaged`, and its comment says to answer the question and add `ready-to-code`. Before, the prompt told the agent to call anything involving a design choice a feature, so bugs were relabeled `enhancement` (rotv#770: a stale database flag on 612 places, filed as a bug, came back as "feature (60%)").
 - A type label a person put on an issue wins. Ashigaru no longer adds `enhancement` next to a reporter's `bug`; it removes a type label it added itself when a person's disagrees, and replaces its own earlier label on re-triage.
 
@@ -1021,7 +1005,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - Repositories call the workflows at the major tag, `@v2`, and no longer at an exact release. Publishing a release runs the new `major-tag.yml`, which moves `v2` to it when it is the newest release of its major, and every enrolled repository runs that release from then on with no change of its own. Before, each release had to be re-pinned in every repository by a Dependabot pull request; three releases in one day left repositories one and two releases behind. Every release still has its own `vX.Y.Z` tag, so a release is undone by moving `v2` back. The reusable workflows fetch their scripts at `v2` as well. A repository on an exact pin keeps working until it copies the new caller file.
 - Releasing Ashigaru no longer edits any pin: `VERSION` and the CHANGELOG are the whole release commit.
 
@@ -1039,7 +1022,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - The fix agent does not run on `ashigaru/release-*` pull requests. A release pull request that fails its checks, or that stops merging, is a person's to look at; one that conflicts is closed and reopened from the current default branch.
 
 ## [2.4.0] - 2026-10-10
@@ -1059,7 +1041,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - `scripts/guard.py` returns a trust level (`maintainer`, `outside`, `none`) and takes `--stage`. Triage runs for `maintainer` and `outside`; the code agent runs for `maintainer` only. On an issue someone without write access wrote, only a maintainer adding `ready-to-code` vouches for it; before, any label from a maintainer did. When the sweep re-adds `ready-to-code` to an outside issue, the guard reads the label history and proceeds only if a person with write access added that label before.
 - The caller file's header says where the switch, the author check and the branch check are enforced. Its jobs are unchanged apart from the pins.
 
@@ -1072,7 +1053,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - The sweep runs hourly instead of nightly and has two limits instead of one. It queues up to 20 issues for triage per run, and starts up to five fixes per hour across the organization, less the pull requests Ashigaru opened in the past hour.
 - Only a newly opened issue goes from triage straight to the code agent. An issue triaged from the backlog is labeled `ready-to-code` and waits for the sweep to start it, which is what holds coding to the hourly budget.
 
@@ -1084,7 +1064,6 @@ back.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - The sweep's app token now also asks for `pull-requests: read`.
 
 ## [2.0.1] - 2026-10-10
@@ -1156,7 +1135,6 @@ MCP tools.
 
 ### Changed
 
-- The stop rule respects CI and wakes Prime instead of parking work (a2225). Time an item's PR head has checks running no longer burns its seat's envelope: the stop rule records each spell (`extra.ci_wait`) and `burn` leaves it out. Nothing is sent back to triage while its checks run, and a seat waiting on them is not nudged. An item past 200% of its envelope now stays with its seat and wakes Prime to decide (run on, resize, return), instead of going back to triage held for Scott; only an XL past 300% still goes back. The catalogue's envelopes and rate count only sized items that reached review through a PR, so a question answered or a host checked no longer pulls the medians down.
 - Inherits constitution v1.22.0; the workflow pins and the pre-commit hook rev
   move with it.
 
