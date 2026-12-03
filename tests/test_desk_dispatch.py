@@ -121,7 +121,8 @@ def test_claim_is_atomic_and_scoped_to_queued_auto_items_in_the_seats_lane(
         item(client, keys, after=[work]),
     ):
         assert client.post(f"/v1/items/{refused}/claim", headers=keys[OTHER]).status_code == CONFLICT, refused
-    assert client.post(f"/v1/items/{item(client, keys)}/claim", headers=keys[JOSUI]).status_code == FORBIDDEN
+    primes = client.post(f"/v1/items/{item(client, keys)}/claim", headers=keys[JOSUI])
+    assert (primes.status_code, primes.json()["seat"], primes.json()["state"]) == (OK, None, "working")
     assert client.post(f"/v1/items/{item(client, keys)}/claim", headers=keys[CI]).status_code == FORBIDDEN
 
 

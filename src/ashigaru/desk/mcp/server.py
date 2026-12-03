@@ -323,7 +323,8 @@ def desk_mark(
 
 @mcp.tool
 def desk_claim(item_id: ItemId, if_version: IfVersion = None) -> Item:
-    """`ashigaru claim`: a seat takes a queued, unowned, auto item in its lane whose `after` are done."""
+    """`ashigaru claim`: a seat takes a queued, unowned, auto item in its lane whose `after` are done;
+    Josui Prime holds one itself, working on no seat."""
     with desk() as (conn, who):
         return api.claim(conn, who, item_id, api.Guard(version=if_version))
 

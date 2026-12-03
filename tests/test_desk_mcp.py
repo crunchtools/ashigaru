@@ -171,7 +171,7 @@ CASES: list[tuple[str, dict[str, Any], str, str, dict[str, Any] | None, set[str]
      ADMIN),
     ("desk_wrap", {"fields": {"force": True}}, "POST", "/v1/items/{id}/wrap", {"force": True}, ADMIN),
     ("desk_assign", {"seat": OTHER}, "POST", "/v1/items/{id}/assign", {"seat": OTHER}, ADMIN),
-    ("desk_claim", {}, "POST", "/v1/items/{id}/claim", None, SEATS),
+    ("desk_claim", {}, "POST", "/v1/items/{id}/claim", None, SEATS | {JOSUI}),
 ]  # fmt: skip
 Case = tuple[str, dict[str, Any], str, str, dict[str, Any] | None, set[str]]
 

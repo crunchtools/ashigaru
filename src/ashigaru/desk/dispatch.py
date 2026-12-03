@@ -12,7 +12,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import catalogue, health, intake, store, subjects, sweep, writeback
+from . import catalogue, health, intake, store, subjects, sweep, waits, writeback
 from . import outcomes as served
 from .model import (
     ACK_AFTER,
@@ -132,7 +132,7 @@ ASSIGNED = "assign"
 """The source of Josui's assign: the seat's `next` delivers the Desk's brief, BRIEF_LIMITS and all."""
 HANDED_BY = frozenset({AUTOASSIGN, ASSIGNED})
 CATCH_UP_DEFAULT = timedelta(days=1)
-PRIME_SEAT = "Josui Prime"
+PRIME_SEAT = waits.PRIME_SEAT
 WAKE = "wake"
 """The mark Prime's `next` reads from: the last event seq a wake covered."""
 ROUND_EVERY = timedelta(hours=1)
@@ -413,6 +413,37 @@ def claim(
         if item["lane"] != row["lane"]:
             raise store.Conflict(f"{item_id} is in lane {item['lane']}, seat {seat!r} in {row['lane']}")
         _take(conn, item, row, seat, "claim")
+
+
+def prime_claim(conn: sqlite3.Connection, item_id: str, actor: str, version: int | None = None) -> None:
+    """Prime holds an auto item itself, so the board shows its work under way, not queued: working, on
+    no seat, `extra.claimed` saying who and since when (waits.py counts its wait from there). Prime's
+    seat keeps its one open item (items_one_per_seat) for Scott's manual hold, so a claimed item names
+    no seat and Prime may hold any number at once; no seat claims it, the Desk never nudges or requeues
+    it, and the stop rule, which reads seats, leaves it alone. Prime takes a queued item, or, since
+    Prime triages, one in triage as it stands. Refused: anything that waits on Scott (waits.derive: a
+    question, a maintainer's hold, triage's hold or a size he approves), Scott's manual work, a closed
+    or wrapping item, one a seat holds, one waiting on `after` items not done. Prime lets go by
+    assigning it to a seat, requeuing it, or closing it."""
+    with store.transaction(conn):
+        item = _read(conn, item_id, version)
+        if item["mode"] != Mode.AUTO:
+            raise store.Conflict(f"{item_id} is manual: Scott's to hand out")
+        if item["seat"] is not None:
+            raise store.Conflict(f"{item_id} is {item['state']} with seat {item['seat']}", "taken")
+        wait = waits.derive(item, {}) or {}
+        if wait.get("waiting_on") == waits.Owner.SCOTT:
+            raise store.Conflict(f"{item_id} waits on Scott ({wait['waiting_why']}): his to move", "held")
+        if item["state"] == State.TRIAGE:
+            item = {**item, "state": State.QUEUED}
+        _ready(conn, item)
+        if item["state"] != State.QUEUED:
+            raise store.Conflict(f"{item_id} is {item['state']}; not claimable")
+        claimed = {"by": actor, "at": store.now()}
+        fields = {"state": State.WORKING, "extra": {**item["extra"], waits.CLAIM: claimed}}
+        if item["lane"] is None:
+            fields["lane"] = Lane.PRIME
+        store.update_item(conn, item_id, fields, actor, "claim")
 
 
 RECORD_PUSH = """
@@ -1568,6 +1599,7 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
         for found in intake.unlinked(conn, QUEUE_LIMIT)
     ]
     scott, prime = route(needs)
+    open_items = waits.annotate(conn, store.check(conn, limit=QUEUE_LIMIT))
     return {
         "busy": busy,
         "free": [row["name"] for row in idle if not row["missing"]],
@@ -1575,6 +1607,7 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
         "summary": summary(conn, roster),
         "needs_you": scott,
         "prime": prime,
+        "waiting": waits.longest(open_items + waits.stranded_prs(conn, QUEUE_LIMIT)),
         "sweep": sweep.last(conn),
     }
 
@@ -1588,10 +1621,11 @@ def work(conn: sqlite3.Connection, show_all: bool = False, since: str | None = N
     items = store.check(conn, show_all, limit=QUEUE_LIMIT + 1)
     roster = seats(conn)
     return {
-        "items": served.arrange(conn, catalogue.annotate(conn, items[:QUEUE_LIMIT])),
+        "items": waits.annotate(conn, served.arrange(conn, catalogue.annotate(conn, items[:QUEUE_LIMIT]))),
         "truncated": len(items) > QUEUE_LIMIT,
         "seats": roster,
         "summary": summary(conn, roster),
         "queue": queue(conn),
         "catch_up": catch_up(conn, since),
+        "stranded_prs": waits.stranded_prs(conn, QUEUE_LIMIT),
     }

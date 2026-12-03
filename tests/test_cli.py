@@ -6,6 +6,7 @@ import os
 import stat
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -303,10 +304,90 @@ def test_the_round_shows_the_id_first_and_the_mode_in_its_own_column(
     assert main(["work", "--all"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].split() == [
-        "WORK", "TIME", "SEAT", "MODE", "STATE", "SIZE", "BURN", "OUTCOME", "TASK", "NEXT"
+        "WORK", "TIME", "SEAT", "MODE", "STATE", "WAIT", "SIZE", "BURN", "OUTCOME", "TASK", "NEXT"
     ]  # fmt: skip
     assert "manual  blocked" in lines[1] and "RT#1652" in lines[1] and "blocked: needs a key" in lines[1]
-    assert lines[2].split()[3:6] == ["auto", "review", "-"], "no outcome shows -"
+    assert lines[2].split()[3:7] == ["auto", "review", "-", "-"], "no wait and no outcome show -"
+
+
+def test_work_shows_who_each_item_waits_on_and_for_how_long(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    since = (datetime.now(UTC) - timedelta(hours=11, minutes=2, seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    waits = round_()["items"][0] | {"waiting_on": "scott", "waiting_since": since, "waiting_why": "a call"}
+    desk.on("GET", "/v1/work", (200, round_(items=[waits])))
+    assert main(["work", "--all"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split()[5] == "WAIT" and "scott 11h02m" in lines[1]
+
+
+def test_work_lists_open_prs_whose_items_closed(desk: FakeDesk, capsys: pytest.CaptureFixture[str]) -> None:
+    since = (datetime.now(UTC) - timedelta(hours=3, minutes=10, seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pr = {
+        "id": "crunchtools/x#12", "task": "Fix the thing", "state": None, "seat": None, "mode": None,
+        "pr": "crunchtools/x#12", "waiting_on": "prime", "waiting_since": since, "waiting_why": "merge it",
+    }  # fmt: skip
+    desk.on(
+        "GET", "/v1/work", (200, round_(stranded_prs=[pr, pr | {"id": "crunchtools/x#13", "task": None}]))
+    )
+    assert main(["work", "--all"]) == 0
+    out = capsys.readouterr().out
+    assert "OPEN PRS, ITEMS CLOSED (2)\n  crunchtools/x#12  3h10m  merge it  Fix the thing\n" in out
+    desk.on("GET", "/v1/work", (200, round_(stranded_prs=[])))
+    assert main(["work", "--all"]) == 0
+    assert "OPEN PRS" not in capsys.readouterr().out
+
+
+def waiting_group(owner: str, count: int) -> dict[str, Any]:
+    stamp = "2026-12-03T00:29:49Z"
+    rows = [
+        {
+            "id": f"a{i}", "task": f"task {i}", "state": "review", "seat": None, "mode": "manual",
+            "waiting_on": owner, "waiting_since": stamp, "waiting_why": "reviewing",
+        }
+        for i in range(count)
+    ]  # fmt: skip
+    return {"owner": owner, "items": rows}
+
+
+def test_status_leads_with_who_everything_waits_on(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    board = {
+        "busy": [],
+        "free": [],
+        "missing": [],
+        "needs_you": [],
+        "summary": {"up": 0, "seats": 0, "open": 0},
+    }
+    groups = [waiting_group("scott", 7), waiting_group("prime", 1)]
+    groups[1]["items"][0] |= {"id": "crunchtools/x#12", "task": None, "state": None, "mode": None}
+    desk.on("GET", "/v1/status", (200, board | {"waiting": groups}))
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("WAITING ON SCOTT (7)\n  a0  ") and "reviewing  task 0" in out
+    assert "a4" in out and "a5" not in out and "  … 2 more" in out
+    assert "  crunchtools/x#12  " in out
+    assert out.index("WAITING ON PRIME (1)") < out.index("no seat is busy")
+    desk.on("GET", "/v1/status", (200, board))
+    assert main(["status"]) == 0
+    assert "WAITING" not in capsys.readouterr().out
+
+
+def test_bare_work_leads_with_who_everything_waits_on(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    board = {
+        "busy": [],
+        "free": [],
+        "missing": [],
+        "needs_you": [],
+        "summary": {"up": 0, "seats": 0, "open": 0},
+    }
+    desk.on("GET", "/v1/status", (200, board | {"waiting": [waiting_group("seat", 1)]}))
+    assert main(["work"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("WAITING ON SEAT (1)\n  a0  ") and out.index("WAITING") < out.index("ON THE SEATS")
 
 
 STEP = "blocked: Dolza 2's review wants the lease renewer to log and stop, see r4630065164"

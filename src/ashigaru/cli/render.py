@@ -30,6 +30,8 @@ WIDE_VIEW = False
 """`work --wide`: every column."""
 CHANGED_SHOWN = 10
 """How many changed items the board shows."""
+WAITING_SHOWN = 5
+"""How many items each WAITING group shows."""
 
 GITHUB_KEY = re.compile(r"^([\w.-]+)/([\w.-]+)#(\d+)$")
 RT_KEY = re.compile(r"^RT#(\d+)$")
@@ -299,14 +301,42 @@ def sweep(state: dict[str, Any]) -> str:
     return f"{asked}{running}every {every}; {swept(state.get('last'))}"
 
 
+def waiting_line(item: dict[str, Any]) -> str:
+    """One waiting item: its id, how long, why and its task or PR title."""
+    since = age(item.get("waiting_since")) or "-"
+    return f"  {item['id']}  {since}  {item.get('waiting_why') or '-'}  {clip(item.get('task'))}"
+
+
+def stranded(rows: list[dict[str, Any]] | None) -> str:
+    """OPEN PRS, ITEMS CLOSED (2): each PR still open after its item closed, longest wait first."""
+    if not rows:
+        return ""
+    return "\n".join([f"OPEN PRS, ITEMS CLOSED ({len(rows)})", *map(waiting_line, rows)])
+
+
+def waiting(groups: list[dict[str, Any]] | None) -> str:
+    """WAITING ON SCOTT (3): each owner's longest waits first, five lines and `… N more`."""
+    parts = []
+    for group in groups or ():
+        items = group["items"]
+        lines = [f"WAITING ON {group['owner'].upper()} ({len(items)})"]
+        lines += map(waiting_line, items[:WAITING_SHOWN])
+        if len(items) > WAITING_SHOWN:
+            lines.append(f"  … {len(items) - WAITING_SHOWN} more")
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts)
+
+
 def status(board: dict[str, Any]) -> str:
-    """The busy seats, one line for the free and missing ones and the tally, then NEEDS YOU and PRIME
-    IS HANDLING."""
+    """WAITING first, then the busy seats, one line for the free and missing ones and the tally, then
+    NEEDS YOU and PRIME IS HANDLING."""
     seats = [f"{len(board['free'])} free" + (f": {seat_names(board['free'])}" if board["free"] else "")]
     if board["missing"]:
         seats.append(f"{len(board['missing'])} missing: {seat_names(board['missing'])}")
     seats += [tally(board["summary"]), swept(board.get("sweep"))]
     parts = [table(board["busy"], BOARD) if board["busy"] else "no seat is busy", "   ".join(seats)]
+    if lead := waiting(board.get("waiting")):
+        parts.insert(0, lead)
     if board["needs_you"]:
         parts.append(f"NEEDS YOU\n{_rows(board['needs_you'], NEEDS)}")
     if board.get("prime"):
@@ -345,8 +375,8 @@ def state(row: dict[str, Any]) -> str:
 
 
 def seat_board(board: dict[str, Any]) -> str:
-    """Bare `work`: each busy seat's work, one line of free and missing seats, then NEEDS YOU, with
-    the subjects held for a lane label folded into one line."""
+    """Bare `work`: WAITING first, then each busy seat's work, one line of free and missing seats, then
+    NEEDS YOU, with the subjects held for a lane label folded into one line."""
     columns = WIDE if WIDE_VIEW else WORK
     rows = [{**row, "state": row.get("state") or "working"} for row in board["busy"]]
     changed = (board.get("changes") or {}).get("items") or []
@@ -360,12 +390,12 @@ def seat_board(board: dict[str, Any]) -> str:
         seats.append(f"{len(board['missing'])} missing: {seat_names(board['missing'])}")
     needs = [n for n in board["needs_you"] if n["why"] not in ("held", "outsider")]
     held = len(board["needs_you"]) - len(needs)
-    waiting = f"{held} PRs and issues wait for a lane label or a close: ashigaru queue" if held else ""
+    labels = f"{held} PRs and issues wait for a lane label or a close: ashigaru queue" if held else ""
     prime = len(board.get("prime") or [])
     handling = f"Prime is handling {prime}: ashigaru status lists them" if prime else ""
     sections = [
         ("On the seats", table(rows, columns) if rows else "no seat is busy", ""),
-        ("Needs you", table(needs, columns) if needs else "", "\n".join(x for x in (waiting, handling) if x)),
+        ("Needs you", table(needs, columns) if needs else "", "\n".join(x for x in (labels, handling) if x)),
         ("Changed since you looked", table(changed[:CHANGED_SHOWN], columns) if changed else "", more),
     ]
     free = "   ".join([*seats, tally(board["summary"])])
@@ -377,6 +407,8 @@ def seat_board(board: dict[str, Any]) -> str:
         parts.append(head + ("\n" if MARKDOWN else "") + "\n\n".join(x for x in (body, after) if x))
         if i == 0:
             parts.append("**" + " · ".join([*seats, tally(board["summary"])]) + "**" if MARKDOWN else free)
+    if lead := waiting(board.get("waiting")):
+        parts.insert(0, lead)
     return "\n\n".join(parts)
 
 
@@ -393,6 +425,7 @@ def work(round_: dict[str, Any]) -> str:
     cut = "\n(the first 1000; ashigaru list pages the rest)" if round_.get("truncated") else ""
     parts = [
         table(round_["items"], ROW) + cut,
+        *([lead] if (lead := stranded(round_.get("stranded_prs"))) else []),
         table(round_["seats"], AGENTS),
         tally(round_["summary"]),
         queue(round_["queue"]),
@@ -498,6 +531,12 @@ def size(row: dict[str, Any]) -> str:
     return f"{size_label(points)}·{points}"
 
 
+def wait(row: dict[str, Any]) -> str:
+    """WAIT: who the item waits on and for how long, `scott 11h02m`; `-` when nobody."""
+    owner = row.get("waiting_on")
+    return f"{owner} {age(row.get('waiting_since'))}".strip() if owner else "-"
+
+
 def burn(row: dict[str, Any]) -> str:
     """BURN: the points burned of its size, `2/3`; `-` before a seat took it or before calibration."""
     burned, points = row.get("burn"), row.get("size")
@@ -510,6 +549,7 @@ BOARD_COLUMN: dict[str, Callable[[dict[str, Any]], Any]] = {
     "SEAT": lambda r: r.get("seat"),
     "MODE": lambda r: r.get("mode"),
     "STATE": lambda r: state(r),
+    "WAIT": wait,
     "SIZE": size,
     "BURN": burn,
     "OUTCOME": outcome,
@@ -530,13 +570,14 @@ def _columns(*headers: str) -> list[Column]:
 
 WORK = _columns("SEAT", "MODE", "STATE", "SIZE", "BURN", "OUTCOME", "WORK", "TASK", "NEXT")
 """Scott's `work` columns; NEXT is the one next step."""
-ROW = _columns("WORK", "TIME", "SEAT", "MODE", "STATE", "SIZE", "BURN", "OUTCOME", "TASK", "NEXT")
+ROW = _columns("WORK", "TIME", "SEAT", "MODE", "STATE", "WAIT", "SIZE", "BURN", "OUTCOME", "TASK", "NEXT")
 """One item an action returned, and the round's rows: the id first."""
 WIDE = _columns(
     "TIME",
     "SEAT",
     "MODE",
     "STATE",
+    "WAIT",
     "SIZE",
     "BURN",
     "OUTCOME",

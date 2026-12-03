@@ -665,6 +665,11 @@ class CheckRow(BaseModel):
     )
     size: int | None = Field(None, description="Points, set at triage.")
     burn: float | None = Field(None, description="Points burned so far, at the catalogue's rate.")
+    waiting_on: Literal["scott", "prime", "seat", "machine"] | None = Field(
+        None, description="Who the item waits on (waits.py); null for a closed one."
+    )
+    waiting_since: str | None = Field(None, description="When it entered that wait.")
+    waiting_why: str | None = Field(None, description="The wait in a few words.")
 
 
 class CatchUpRow(BaseModel):
@@ -892,6 +897,30 @@ class SeatSummary(BaseModel):
     open: int = Field(description="Open items: the rows of `items`.")
 
 
+class WaitRow(BaseModel):
+    """An open item on the board's WAITING, or an open PR whose items are all closed (`id` the PR, no
+    state): who it waits on, since when, and why."""
+
+    id: str
+    task: str | None
+    state: State | None
+    seat: str | None
+    mode: Mode | None
+    pr: str | None = None
+    waiting_on: Literal["scott", "prime", "seat", "machine"] | None = Field(
+        None, description="Who the item waits on (waits.py); null for a closed one."
+    )
+    waiting_since: str | None = Field(None, description="When it entered that wait.")
+    waiting_why: str | None = Field(None, description="The wait in a few words.")
+
+
+class WaitGroup(BaseModel):
+    """One owner's waits, the longest first."""
+
+    owner: Literal["scott", "prime", "seat", "machine"]
+    items: list[WaitRow]
+
+
 class Round(BaseModel):
     """`ashigaru work`: everything the check round reads, in one call."""
 
@@ -901,6 +930,10 @@ class Round(BaseModel):
     summary: SeatSummary
     queue: Queue
     catch_up: CatchUp
+    stranded_prs: list[WaitRow] = Field(
+        default_factory=list,
+        description="Open PRs whose linked items are all closed: Prime's to merge or close, oldest first.",
+    )
 
 
 class Health(StrEnum):
@@ -1051,6 +1084,10 @@ class Board(BaseModel):
     needs_you: list[NeedsYou] = Field(description="What only Scott can move, and Prime's rows gone stale.")
     prime: list[NeedsYou] = Field(
         default_factory=list, description="PRIME IS HANDLING: the rows Prime acts on, for a day at most."
+    )
+    waiting: list[WaitGroup] = Field(
+        default_factory=list,
+        description="WAITING: every open item by who it waits on, the owner with the longest wait first.",
     )
     sweep: SweepRun | None = Field(None, description="The last sweep, so a person sees the fallback alive.")
     changes: Changes | None = Field(None, description="CHANGED SINCE YOU LOOKED, without moving the mark.")
