@@ -567,8 +567,8 @@ review still open (and for a `gatehouse+ai` item its own second-seat review
 done; wontdo or abandoned is not done), every check the Desk holds on its head
 passed. It reads the PR back and squash-merges it, pinned to that head, only
 when the Desk runs as the App, every check the PR's base branch requires passed,
-Gatehouse's own triage check (`Gatehouse triage / Gatehouse triage` from GitHub
-Actions, app 15368) succeeded, it carries no `needs-human` label, no reviewer's
+the check carrying Gatehouse's verdict (`sdlc / gate (pull_request_target)` from
+GitHub Actions, app 15368) succeeded, it carries no `needs-human` label, no reviewer's
 latest review requests changes, its author may write to the repo, and it is
 under 150 changed lines (a file with no lines, a rename or a mode change,
 counts one) with no file GitHub shows no diff for (a binary one). The item is

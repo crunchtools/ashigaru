@@ -84,6 +84,9 @@ def test_a_pr_is_read_with_its_base_branch(monkeypatch: pytest.MonkeyPatch) -> N
         ([run(NAME, OTHER_APP)], [], None),  # another App's run of that name
         ([], [{"context": NAME, "state": "success"}], None),  # a commit status of that name
         ([run("Gatehouse triage", ACTIONS)], [], None),  # the job's bare name is not the check
+        ([run("Gatehouse triage / Gatehouse triage", ACTIONS)], [], None),  # the retired ruleset's check
+        ([run("sdlc / gate (pull_request_review_comment)", ACTIONS)], [], None),  # a reply's re-run
+        ([run(NAME, ACTIONS, "failure")], [], Verdict.FAILURE),
         ([run(NAME, ACTIONS, "skipped")], [], Verdict.SKIPPED),
         ([run(NAME, ACTIONS), run(NAME, OTHER_APP, "failure")], [], Verdict.SUCCESS),
     ],
@@ -93,6 +96,11 @@ def test_gatehouse_is_its_own_apps_check_alone(
 ) -> None:
     install(monkeypatch, runs=runs, statuses=statuses)
     assert pull().gatehouse == verdict
+
+
+def test_gatehouse_is_the_sdlc_gate_check_github_actions_runs() -> None:
+    """The name and App the org's sdlc fleet CI ruleset requires, as a fleet PR's check run reports them."""
+    assert github.GATEHOUSE == ("sdlc / gate (pull_request_target)", 15368)
 
 
 def test_binary_files_and_renames_count(monkeypatch: pytest.MonkeyPatch) -> None:
