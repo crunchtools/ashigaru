@@ -547,10 +547,12 @@ ashigaru triage a2105 --hold "outsider PR that touches the release workflow"
   claude-supervisor, rhel10-bootc-server).
 - **Routing**: XS, S and M are queued at once: your verdict approves an M.
   An L waits in triage for Scott (NEEDS YOU `triage-approval`), and the
-  verdict's `extra.triage.phone` is the text to send his phone on the Matrix
-  channel, as it stands. Relay his one-word answer with `--reply yes` (queued,
-  approved by Scott) or `--reply no` (closed `wontdo`); any other word is 422,
-  so ask him again. `--approve` still queues an L he approved some other way,
+  verdict's `extra.triage.phone` is the text that asks his phone. The Desk
+  sends it to his RCS room itself (`extra.triage.phone_sent` says when) and
+  applies his "yes" or "no" there, so leave those alone. Only where it has no
+  Matrix settings, send it on the Matrix channel as it stands and relay his
+  one-word answer with `--reply yes` (queued, approved by Scott) or
+  `--reply no` (closed `wontdo`); any other word is 422, so ask him again. `--approve` still queues an L he approved some other way,
   and an M the Desk's own pass left waiting on you (PRIME IS HANDLING
   `triage-approval`). `--hold WHY` is the security verdict (an untrusted author, a
   secret, a supply-chain change): it stays in triage, manual, for Scott

@@ -165,3 +165,13 @@ path = "src/ashigaru/desk/sweep.py"
 item = "_found"
 justification = "matched against dispatch.prime_wake and other read-then-guard functions on statement shape alone: a read, a guard and a return, no shared logic"
 classification = "gourmand_bug"
+
+# Matrix._call is the one HTTP path for all three client-server calls (me,
+# sync, send); gourmand counts only the call whose result is not wrapped in
+# str(), so it sees one caller.
+[[exceptions]]
+check = "single_use_helpers"
+path = "src/ashigaru/desk/phone.py"
+pattern = "_call"
+justification = "the one authenticated request path, called from me, sync and send; gourmand misses the two calls nested in str()"
+classification = "gourmand_bug"

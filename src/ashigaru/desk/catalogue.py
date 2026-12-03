@@ -22,6 +22,9 @@ from typing import Any
 
 from .model import Catalogue, Envelope, Escaped, Reference, size_label
 
+SCOTT = "Scott"
+"""Who approves an item at triage when Scott does (triage._replied); Prime's approval of an M is not his."""
+
 BUCKETS = (("XS", (1,)), ("S", (2, 3)), ("M", (5,)), ("L", (8,)))
 HELD = frozenset({"assigned", "working"})
 """The states a seat is still working an item in."""
@@ -86,12 +89,13 @@ def catalogue(conn: sqlite3.Connection) -> Catalogue:
 
 def _escaped(rows: list[dict[str, Any]], burden: dict[str, tuple[float, float]]) -> list[Escaped]:
     """Each item a later one fixed, counted by its size, its repo, its seat, and whether Scott approved
-    it at triage."""
+    it at triage: Prime's approval, of an M or of anything else, counts as triage's."""
     counts: dict[tuple[str, str], int] = {}
     for row in rows:
         if row["id"] not in burden or row["size"] is None:
             continue
-        reviewed = "scott" if json.loads(row["extra"]).get("triage", {}).get("approved_by") else "triage"
+        approved = json.loads(row["extra"]).get("triage", {}).get("approved_by")
+        reviewed = "scott" if approved == SCOTT else "triage"
         for by, key in (
             ("size", size_label(row["size"])),
             ("repo", row["repo"] or "-"),

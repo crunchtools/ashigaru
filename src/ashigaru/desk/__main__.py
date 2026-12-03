@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from datetime import timedelta
 from http import HTTPStatus
 
-from . import auth, importer, reconcile, store, sweep
+from . import auth, importer, phone, reconcile, store, sweep
 from .forges import APPS, DEFAULT, FORGES, HOSTED, Forge, Token, account, app_token, bound
 from .model import Role
 
@@ -82,6 +82,13 @@ for _forge in FORGES:
     SETTINGS[f"ASHIGARU_WEBHOOK_SECRET_{_forge.upper()}_FILE"] = (
         f"a file of {_forge} webhook secrets, one per line, for rotation (serve)"
     )
+SETTINGS["ASHIGARU_MATRIX_HOMESERVER"] = (
+    "the Matrix homeserver whose room the RCS bridge carries to Scott's phone (serve); with the room, "
+    "the token file and Scott's ID, the Desk sends an L's approval ask and takes his answer back"
+)
+SETTINGS["ASHIGARU_MATRIX_ROOM"] = "the room ID the Desk asks Scott in (serve)"
+SETTINGS["ASHIGARU_MATRIX_TOKEN_FILE"] = "a file holding the Desk bot's access token, from OpenBao (serve)"
+SETTINGS["ASHIGARU_MATRIX_SCOTT"] = "Scott's ID in that room, the bridge's stand-in for his number (serve)"
 """Every environment variable the service reads, documented in docs/desk-api.md under Deploy."""
 
 
@@ -194,6 +201,26 @@ def reconciler(db: str) -> reconcile.Reconciler:
     )
 
 
+def phoner(db: str) -> phone.Phone | None:
+    """The phone pass, when ASHIGARU_MATRIX_HOMESERVER, _ROOM, _TOKEN_FILE and _SCOTT are all set; None,
+    and Prime relays Scott's answer by hand, when any is not. A token file that cannot be read stops
+    serve, rather than every pass failing."""
+    found = {
+        name: setting(f"ASHIGARU_MATRIX_{name.upper()}").strip()
+        for name in ("homeserver", "room", "token_file", "scott")
+    }
+    if not all(found.values()):
+        return None
+    with open(found.pop("token_file"), encoding="utf-8") as held:
+        token = held.readline().strip()
+    if not token:
+        return None
+    settings = phone.Settings(
+        homeserver=found["homeserver"], room=found["room"], token=token, scott=found["scott"]
+    )
+    return phone.Phone(db, settings, phone.Matrix(settings))
+
+
 def _open(path: str) -> sqlite3.Connection:
     conn = store.connect(path)
     store.migrate(conn)
@@ -217,6 +244,7 @@ def serve(args: argparse.Namespace) -> int:
     app.state.forges = adapters
     app.state.sweeper = sweeper(args.db, tokens, adapters)
     app.state.reconciler = reconciler(args.db)
+    app.state.phone = phoner(args.db)
     # The app applies the proxy headers itself, and only from trusted_proxies; uvicorn's own
     # handling would trust 127.0.0.1 by default.
     uvicorn.run(app, host=args.host, port=args.port, proxy_headers=False, server_header=False)
