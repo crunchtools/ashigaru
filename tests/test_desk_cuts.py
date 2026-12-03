@@ -11,7 +11,7 @@ import pytest
 from conftest import record
 from fastapi.testclient import TestClient
 
-from ashigaru.desk import cuts, intake, releases, store, subjects
+from ashigaru.desk import cuts, intake, releases, store, subjects, sweep
 from ashigaru.desk.forges import IntakeItem, Pull, Tree
 from ashigaru.desk.forges.github import GitHub
 from ashigaru.desk.forges.rt import RT
@@ -346,3 +346,40 @@ def test_a_filing_cut_short_is_taken_again(client: TestClient, conn: sqlite3.Con
     assert cuts.run(conn, tracker, "token") == ([], []), "another pass is filing it"
     conn.execute("UPDATE releases SET deploy = ?", (cuts.FILING + "2000-01-01T00:00:00Z",))
     assert cuts.run(conn, tracker, "token") == (["RT#901"], []), "the Desk stopped mid-filing"
+
+
+def test_one_unreadable_commit_leaves_the_others_read(conn: sqlite3.Connection) -> None:
+    for number in (1, 2):
+        conn.execute(
+            "INSERT INTO releases (repo, version, item, started_at, started_by, ended_at, ended_by,"
+            " ended_why, pr) VALUES (?, ?, 'a1', ?, 'desk', ?, 'desk', 'merged', ?)",
+            (REPO, f"1.{number}.0", store.now(), store.now(), f"{REPO}#{number}"),
+        )
+    switch(conn)
+
+    class Flaky(Forge):
+        def merged_commit(self, repo: str, number: int, token: Any) -> str | None:
+            if number == 1:
+                raise OSError("502")
+            return MERGED
+
+    done, errors = cuts.run(conn, Flaky(), "token", AUTHORS)
+    assert errors == [f"merged commit of {REPO}#1: OSError"]
+    commits = dict(conn.execute("SELECT pr, merged_commit FROM releases").fetchall())
+    assert commits == {f"{REPO}#1": None, f"{REPO}#2": MERGED}
+
+
+def test_the_cutter_and_the_sweep_pass_each_forges_trusted_authors(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[str, frozenset[str]]] = []
+
+    def run(conn: sqlite3.Connection, forge: Any, token: Any, authors: frozenset[str] = frozenset()) -> Any:
+        seen.append((forge.name, authors))
+        return [], []
+
+    monkeypatch.setattr(cuts, "run", run)
+    cuts.trusting({"github": AUTHORS})(conn, Forge(), "token")
+    cuts.trusting({})(conn, Tracker(), "token")
+    sweep._write_back(conn, sweep.Settings(Forge(), "token", "example-org", authors=AUTHORS), sweep.Counts())
+    assert seen == [("github", AUTHORS), ("rt", frozenset()), ("github", AUTHORS)]

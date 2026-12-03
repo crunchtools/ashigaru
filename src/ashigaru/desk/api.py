@@ -38,7 +38,7 @@ from . import (
     writeback,
 )
 from . import outcomes as served
-from .forges import Forge, Token
+from .forges import Token
 from .model import (
     CLOSED,
     MARK_NAME,
@@ -1251,11 +1251,12 @@ def create_app(
             app.state.db_path, app.state.forges, app.state.forge_tokens, automerge.run, automerge.KICKS
         )
 
-        def cut(conn: sqlite3.Connection, forge: Forge, token: Token) -> tuple[list[str], list[str]]:
-            return cuts.run(conn, forge, token, app.state.forge_authors.get(forge.name, frozenset()))
-
         cutter = writeback.Finisher(
-            app.state.db_path, app.state.forges, app.state.forge_tokens, cut, cuts.KICKS
+            app.state.db_path,
+            app.state.forges,
+            app.state.forge_tokens,
+            cuts.trusting(app.state.forge_authors),
+            cuts.KICKS,
         )
         timers = [
             asyncio.create_task(each.loop())

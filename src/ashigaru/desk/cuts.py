@@ -43,7 +43,7 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
@@ -405,6 +405,15 @@ def run(
     for error in errors:
         LOG.warning("release cuts: %s", error)
     return done, errors
+
+
+def trusting(authors: Mapping[str, frozenset[str]]) -> writeback.Step:
+    """`run` as the cutter's writeback.Step, each forge's pass given that forge's trusted authors."""
+
+    def step(conn: sqlite3.Connection, forge: Forge, token: Token) -> tuple[list[str], list[str]]:
+        return run(conn, forge, token, authors.get(forge.name, frozenset()))
+
+    return step
 
 
 KICKS: list[Callable[[], None]] = []
