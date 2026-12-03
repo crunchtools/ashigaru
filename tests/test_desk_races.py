@@ -94,6 +94,18 @@ def test_r3_a_clear_on_a_wrapping_item_waits_for_the_wrap(client: TestClient, ke
     assert (get(client, keys, work)["state"], get(client, keys, work)["seat"]) == ("assigned", MINE)
 
 
+def test_r3_a_clear_closes_scotts_manual_item_done(client: TestClient, keys: Keys) -> None:
+    up(client, keys, MINE)
+    client.patch(f"/v1/seats/{MINE}", headers=keys[MINE], json={"turn": "active", "task": "typed prompt"})
+    work = seat_row(client, keys, MINE)["item"]
+    assert get(client, keys, work)["mode"] == "manual"
+    client.patch(f"/v1/seats/{MINE}", headers=keys[MINE], json={"turn": "idle", "task": None})
+    found = get(client, keys, work)
+    assert (found["state"], found["wrap"]) == ("done", "cleared")
+    assert found["closed_at"] and found["cleared_at"]
+    assert seat_row(client, keys, MINE)["status"] == "free"
+
+
 # R4a: a seat on a dead host still looked free, and PICK_SEAT chose the one free longest.
 
 

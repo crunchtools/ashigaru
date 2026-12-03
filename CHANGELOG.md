@@ -96,6 +96,8 @@ All notable changes to this project are documented here. The format follows
   "Red Hat work".
 - RT intake skips a ticket RT's own scheduler opened (creator root or RT_System), from the scrip and the
   sweep: Scott's recurring Weekly Checklist was held on the board as an outsider's ticket.
+- Scott's /clear on a seat he was driving by hand closes that item done (a2227). It was marked
+  cleared but kept its working state and no close time, so it never counted as finished.
 
 ## [7.1.0] - 2026-11-30
 

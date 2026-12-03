@@ -861,14 +861,15 @@ def _cleared(
     conn: sqlite3.Connection, held: dict[str, Any] | None, name: str, actor: str, source: str
 ) -> None:
     """The session holding `held` is gone (a /clear, or a new session started): nothing in the seat
-    remembers the work. Scott's hold ends with a /clear, as it always has; a new session leaves his
-    item open and seatless. Josui's item, unless it is wrapping (`wrap` settles that one), leaves the
-    seat: blocked when it was under way, so NEEDS YOU shows it, else as it stands."""
+    remembers the work. Scott's hold ends with a /clear, which closes his item done; a new session
+    leaves his item open and seatless. Josui's item, unless it is wrapping (`wrap` settles that one),
+    leaves the seat: blocked when it was under way, so NEEDS YOU shows it, else as it stands."""
     if held is None:
         return
     gone = f"seat {name} was {'cleared' if source == 'clear' else 'restarted'} before the wrap"
     if held["mode"] == Mode.MANUAL:
-        fields: dict[str, Any] = {"wrap": Wrap.CLEARED} if source == "clear" else {"seat": None, "note": gone}
+        cleared = {"wrap": Wrap.CLEARED, "state": State.DONE}
+        fields: dict[str, Any] = cleared if source == "clear" else {"seat": None, "note": gone}
     elif held["wrap"] is None and held["state"] in (State.ASSIGNED, State.WORKING):
         fields = {"seat": None, "state": State.BLOCKED, "blocked_reason": f"{gone}: its context is gone"}
     elif held["wrap"] is None:
