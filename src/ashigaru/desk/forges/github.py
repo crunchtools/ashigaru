@@ -28,6 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from ..model import Kind, Verdict, subject_key
@@ -40,6 +41,7 @@ from .base import (
     Releases,
     Search,
     Token,
+    Tree,
     bearer,
     payload_get,
 )
@@ -81,6 +83,9 @@ FILE_PAGES = 30
 """GitHub lists a PR's first 3000 files; each one past them still counts a line."""
 STANDING = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
 """The review states that set where a reviewer stands; a comment leaves it as it was."""
+WORKFLOW = "ci.yml"
+"""The workflow file a release is dispatched to: the repo's own CI, which cuts the release."""
+SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 MERGE_REFUSED = frozenset({405, 409})
 """What PUT .../merge answers for a PR that cannot merge now (405) or whose head moved (409)."""
 LOG = logging.getLogger(__name__)
@@ -150,6 +155,11 @@ def _valid(repo: str, token: Token) -> str:
     if not (token and REPO.match(repo)):
         raise ValueError("a repo as owner/name and a token are needed")
     return repo
+
+
+def _utc(stamp: str) -> str:
+    """A GitHub time as UTC `YYYY-MM-DDTHH:MM:SSZ`; ValueError for text that is not one."""
+    return datetime.fromisoformat(stamp).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _default_branch(base: str, token: Token) -> str:
@@ -630,6 +640,10 @@ class GitHub:
             labels=frozenset(label["name"] for label in _items(found.get("labels")) if "name" in label),
             gatehouse=reported(repo, sha, token).get(GATEHOUSE),
             changes_requested=_changes_requested(base, token),
+            head_ref=head_ref if isinstance(head_ref := payload_get(found, "head", "ref"), str) else None,
+            head_repo=home.lower()
+            if isinstance(home := payload_get(found, "head", "repo", "full_name"), str)
+            else None,
         )
 
     def merge(self, repo: str, number: int, sha: str, token: Token) -> bool:
@@ -645,6 +659,160 @@ class GitHub:
                 return False
             raise
         return isinstance(found, Mapping) and found.get("merged") is True
+
+    def released_at(self, repo: str, token: Token) -> str | None:
+        """When the latest release was published, as UTC `YYYY-MM-DDTHH:MM:SSZ`; None when there is none
+        (a 404). Read-only."""
+        try:
+            found = _get(f"{API}/repos/{_valid(repo, token)}/releases/latest", token, SWEEP_TIMEOUT)
+        except urllib.error.HTTPError as error:
+            if error.code != NOT_FOUND:
+                raise
+            return None
+        published = found.get("published_at") if isinstance(found, Mapping) else None
+        if not isinstance(published, str):
+            raise ValueError("the release has no published_at")
+        return _utc(published)
+
+    def tree(self, repo: str, token: Token) -> Tree:
+        """The default branch's every file path, in one listing, and a reader of each file's text (the
+        contents API, a path at a time, kept; a 404 is None; a path not listed is None unasked). A
+        truncated listing is a ValueError: the tree is too large to read whole. Read-only."""
+        base = f"{API}/repos/{_valid(repo, token)}"
+        branch = _default_branch(base, token)
+        listed = _get(
+            f"{base}/git/trees/{urllib.parse.quote(branch, safe='')}?recursive=1", token, SWEEP_TIMEOUT
+        )
+        if not isinstance(listed, Mapping) or not isinstance(listed.get("tree"), list):
+            raise ValueError("the tree is not a listing")
+        if listed.get("truncated"):
+            raise ValueError("the tree is too large to read whole")
+        paths = tuple(
+            sorted(
+                path
+                for entry in _items(listed["tree"])
+                if entry.get("type") == "blob" and isinstance(path := entry.get("path"), str)
+            )
+        )
+        known, read = frozenset(paths), dict[str, str | None]()
+
+        def text(path: str) -> str | None:
+            if path not in known:
+                return None
+            if path not in read:
+                url = f"{base}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(branch, safe='')}"
+                try:
+                    found = _get(url, token, SWEEP_TIMEOUT)
+                except urllib.error.HTTPError as error:
+                    if error.code != NOT_FOUND:
+                        raise
+                    found = None
+                if found is None:
+                    read[path] = None
+                elif (
+                    not isinstance(found, Mapping)
+                    or found.get("encoding") != "base64"
+                    or not isinstance(found.get("content"), str)
+                ):
+                    raise ValueError(f"{path} is not a base64 file")
+                else:
+                    read[path] = base64.b64decode(found["content"]).decode("utf-8", "replace")
+            return read[path]
+
+        return text, paths
+
+    def can_dispatch(self, token: Token) -> bool:
+        """An App's token source, which mints a dispatch token per dispatch; a plain token dispatches
+        nothing."""
+        return callable(getattr(token, "dispatch_token", None))
+
+    def dispatch(self, repo: str, inputs: Mapping[str, str], token: Token) -> None:
+        """POST .../actions/workflows/WORKFLOW/dispatches on the default branch with `inputs`, with a
+        token the App mints for this dispatch alone (github_app.DISPATCH: the App needs Actions:
+        write). A plain token is a ValueError. GitHub's 204 (or a 200) is done; any error propagates."""
+        mint = getattr(token, "dispatch_token", None)
+        if not callable(mint):
+            raise ValueError("only an App's dispatch token dispatches")
+        base = f"{API}/repos/{_valid(repo, token)}"
+        request = urllib.request.Request(
+            f"{base}/actions/workflows/{WORKFLOW}/dispatches",
+            data=json.dumps({"ref": _default_branch(base, token), "inputs": dict(inputs)}).encode(),
+            headers={**_headers(mint()), "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=SWEEP_TIMEOUT):
+            pass
+
+    def merged_commit(self, repo: str, number: int, token: Token) -> str | None:
+        """The commit the PR merged as (lower case), None while it has not merged. Read-only."""
+        found = _get(f"{API}/repos/{_valid(repo, token)}/pulls/{int(number)}", token, SWEEP_TIMEOUT)
+        if not isinstance(found, Mapping):
+            raise ValueError("the pull request is not an object")
+        sha = found.get("merge_commit_sha")
+        if found.get("merged") is True and isinstance(sha, str) and SHA.match(sha):
+            return sha.lower()
+        return None
+
+    def merged_since(self, repo: str, since: str, token: Token) -> dict[int, str]:
+        """Each PR merged at or after `since`, by number, with when it merged (UTC, `...Z`): the closed
+        PRs by last update, newest first, until a page is short or ends before `since` (a PR merges no
+        later than it updates). More than SEARCH_PAGES pages is a ValueError, never a partial answer.
+        Read-only."""
+        base, floor = f"{API}/repos/{_valid(repo, token)}", _utc(since)
+        merged: dict[int, str] = {}
+        for page in range(1, SEARCH_PAGES + 1):
+            pulls = _items(
+                _get(
+                    f"{base}/pulls?state=closed&sort=updated&direction=desc&per_page={PAGE}&page={page}",
+                    token,
+                    SWEEP_TIMEOUT,
+                )
+            )
+            for pull in pulls:
+                at, number = pull.get("merged_at"), pull.get("number")
+                if (
+                    isinstance(at, str)
+                    and isinstance(number, int)
+                    and not isinstance(number, bool)
+                    and _utc(at) >= floor
+                ):
+                    merged[number] = _utc(at)
+            touched = pulls[-1].get("updated_at") if pulls else None
+            if len(pulls) < PAGE or (isinstance(touched, str) and _utc(touched) < floor):
+                return merged
+        raise ValueError("too many closed pull requests to read")
+
+    def release_pull(self, repo: str, version: str, token: Token) -> int | None:
+        """The number of the repo's open PR from its own `ashigaru/release-<version>` branch (a fork's
+        is no release), None when there is none. Read-only."""
+        repo = _valid(repo, token)
+        query = urllib.parse.urlencode(
+            {"state": "open", "head": f"{repo.split('/')[0]}:ashigaru/release-{version}", "per_page": 10}
+        )
+        for pull in _items(_get(f"{API}/repos/{repo}/pulls?{query}", token, SWEEP_TIMEOUT)):
+            full_name, number = payload_get(pull, "head", "repo", "full_name"), pull.get("number")
+            if (
+                isinstance(full_name, str)
+                and full_name.lower() == repo
+                and isinstance(number, int)
+                and not isinstance(number, bool)
+            ):
+                return number
+        return None
+
+    def dispatched_since(self, repo: str, since: str, token: Token) -> bool:
+        """A workflow_dispatch run of WORKFLOW was created at or after `since` (UTC, `...Z`). Read-only
+        (the App's READ holds Actions: read)."""
+        query = urllib.parse.urlencode({"event": "workflow_dispatch", "created": f">={since}", "per_page": 1})
+        found = _get(
+            f"{API}/repos/{_valid(repo, token)}/actions/workflows/{WORKFLOW}/runs?{query}",
+            token,
+            SWEEP_TIMEOUT,
+        )
+        count = found.get("total_count") if isinstance(found, Mapping) else None
+        if not isinstance(count, int) or isinstance(count, bool):
+            raise ValueError("the runs have no total_count")
+        return count > 0
 
 
 def _minting(token: Token, kind: str, refused: str) -> Callable[[], str]:

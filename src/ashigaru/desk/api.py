@@ -26,6 +26,7 @@ from . import (
     catalogue,
     changes,
     ci,
+    cuts,
     dispatch,
     machines,
     releases,
@@ -360,6 +361,7 @@ def _patch_item(
             raise _conflict(error) from error
     if fields.get("state") == State.DONE:
         writeback.kick()
+        cuts.kick()  # a close may drain a repo's queue
     return Item.model_validate(store.get_item(conn, item_id))
 
 
@@ -1251,9 +1253,17 @@ def create_app(
         merger = writeback.Finisher(
             app.state.db_path, app.state.forges, app.state.forge_tokens, automerge.run, automerge.KICKS
         )
+
+        cutter = writeback.Finisher(
+            app.state.db_path,
+            app.state.forges,
+            app.state.forge_tokens,
+            cuts.trusting(app.state.forge_authors),
+            cuts.KICKS,
+        )
         timers = [
             asyncio.create_task(each.loop())
-            for each in (app.state.sweeper, app.state.reconciler, app.state.phone, finisher, merger)
+            for each in (app.state.sweeper, app.state.reconciler, app.state.phone, finisher, merger, cutter)
             if each
         ]
         try:

@@ -28,7 +28,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from fastapi import Query as Param
 from starlette.concurrency import run_in_threadpool
 
-from . import automerge, ci, intake, store, subjects, writeback
+from . import automerge, ci, cuts, intake, store, subjects, writeback
 from .api import Conn, Who, errors
 from .forges import FORGES, Delivery, Forge, IntakeItem, Token, Writer
 from .model import CIResult, CIWait, Kind, Problem, WebhookAck
@@ -281,6 +281,7 @@ async def webhook(request: Request, forge: str, after: BackgroundTasks) -> Webho
         writeback.kick()
     if new:
         automerge.kick()
+        cuts.kick()
     if new and delivery.intake and isinstance(adapter, Writer):
         keys = [item.subject_key for item in delivery.intake]
         after.add_task(_name, state.db_path, adapter, access.token, keys)

@@ -216,3 +216,33 @@ path = "src/ashigaru/desk/ui/__init__.py"
 item = "item"
 justification = "matched against GitHub.pull, InstallationToken._mint and the CLI's renderers on statement shape alone: a read, a guard, then a run of assignments, no shared logic"
 classification = "gourmand_bug"
+
+# Keep a Changelog's own section name: `### Deprecated` is a heading the release
+# bump reads (minor), as scripts/release.py's FEATURE does; nothing is dead.
+[[exceptions]]
+check = "dead_code_markers"
+path = "src/ashigaru/desk/cuts.py"
+pattern = "Deprecated"
+justification = "Keep a Changelog's `### Deprecated` heading, which the release bump reads as minor (as scripts/release.py does); not a tombstone"
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/catalogue.py"
+item = "catalogue"
+justification = "matched against cuts.due on statement shape alone: a few queries grouped into dicts and a loop with guards; the catalogue's cost rollup shares no logic with choosing a repo to release"
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/cuts.py"
+item = "_merge"
+justification = "matched against intake.upsert on statement shape alone (a lookup, guards, one transaction writing the outcome); judging and merging a release PR shares no logic with intake"
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "dead_code_markers"
+path = "tests/test_release.py"
+pattern = "Deprecated"
+justification = "Keep a Changelog's `### Deprecated` heading, a case of the bump parity test between the Desk's cut and scripts/release.py; not a tombstone"
+classification = "gourmand_bug"

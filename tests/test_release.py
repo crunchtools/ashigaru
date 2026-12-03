@@ -513,3 +513,19 @@ def test_a_tag_github_refuses_the_app_says_to_tag_it_by_hand(monkeypatch):
     item = status() | {"action": "publish", "current": "1.1.3", "sha": "c230ed2f820d"}
     release.carry_out([item], "2026-11-08")
     assert "v1.1.3 at c230ed2" in item["refused"] and "by hand" in item["refused"]
+
+
+@pytest.mark.parametrize("now", ["1.2.0", "0.4.2"])
+@pytest.mark.parametrize(
+    "body",
+    ["### Fixed\n- x", "### Added\n- x", "### Changed\n- x", "### Deprecated\n- x", "### Removed\n- x",
+     "- BREAKING: x", "### Security\n- x"],
+)  # fmt: skip
+def test_the_desks_cut_bumps_as_the_release_script_does(now: str, body: str) -> None:
+    """The Desk cannot import scripts/ (sdlc runs them standalone, stdlib only), so its copy of the rule
+    is held to this one here."""
+    from ashigaru.desk import cuts
+
+    assert cuts.next_version(now, f"## [Unreleased]\n\n{body}\n\n## [{now}]\n") == release.bump(
+        now, release.level(body)
+    )

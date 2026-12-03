@@ -534,8 +534,14 @@ item may close done. The lease records the children it ships in that repo, and i
 `includes` (`--json`) is the `Includes: a2101, a2102` line to put in the release
 PR's body. A parent whose children shipped PRs in several repos takes one lease
 per repo; it does not close `done` (409 `unreleased`) until each has merged.
-Taking the lease does not dispatch the release workflow yet: run that as
-before, once the lease is held.
+Taking the lease does not dispatch the release workflow: run that as before,
+once the lease is held. With `ashigaru mark release-cuts --set on` the Desk
+cuts releases itself, one per repo per batch, once nothing in that repo is
+queued, in triage, assigned or working: it preflights, takes the lease,
+dispatches `ci.yml`, merges the bot's green release PR and files the RT
+`Deploy` ticket for repos in the `deploy-services` mark. `ashigaru mark
+release-now --set owner/repo` cuts one now; `ashigaru mark release-held` says
+why a repo was not cut.
 
 ## `triage`
 

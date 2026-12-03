@@ -28,7 +28,7 @@ from fastapi.testclient import TestClient
 from ashigaru.desk import __main__ as desk_main
 from ashigaru.desk import dispatch, outcomes, store, sweep, writeback
 from ashigaru.desk.api import create_app
-from ashigaru.desk.forges import FORGES, Writer, bound, github, rt
+from ashigaru.desk.forges import FORGES, Filing, Writer, bound, github, rt
 from ashigaru.desk.model import Kind, Mode, State
 
 SECRET = b"rt secret"
@@ -37,7 +37,7 @@ QUEUE = "Professional"
 SCOTT, JOSUI, STRANGER = "scott@example.com", "josui@example.com", "someone@example.net"
 WRITERS = (SCOTT, JOSUI)
 EARLY, LATE = "2026-11-29T01:00:00Z", "2026-11-29T03:00:00Z"
-OK, UNAUTHORIZED, NOT_FOUND = 200, 401, 404
+OK, CREATED, UNAUTHORIZED, NOT_FOUND = 200, 201, 401, 404
 PAGES = 2
 
 
@@ -47,6 +47,7 @@ class FakeRT:
 
     tickets: dict[int, dict[str, Any]] = dataclasses.field(default_factory=dict)
     puts: list[tuple[int, dict[str, Any]]] = dataclasses.field(default_factory=list)
+    posts: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     queries: list[dict[str, list[str]]] = dataclasses.field(default_factory=list)
     clock: str = LATE
     url: str = ""
@@ -66,6 +67,14 @@ class FakeRT:
     def search(self, query: str) -> dict[str, Any]:
         params = urllib.parse.parse_qs(query)
         self.queries.append(params)
+        if " AND Subject = '" in params["query"][0]:
+            wanted = params["query"][0].split(" AND Subject = '", 1)[1].removesuffix("'")
+            hits = sorted(
+                (t for t in self.tickets.values() if t["Subject"] == wanted),
+                key=lambda t: int(t["id"]),
+                reverse=True,
+            )[: int(params["per_page"][0])]
+            return {"items": [{"id": t["id"], "Subject": t["Subject"]} for t in hits], "page": 1}
         since = params["query"][0].rsplit("'", 2)[1]
         found = sorted(
             (ticket for ticket in self.tickets.values() if ticket["LastUpdated"] >= since),
@@ -112,6 +121,15 @@ class Handler(BaseHTTPRequestHandler):
             self._answer(OK, self.fake.search(query))
         elif (number := self._ticket()) is not None:
             self._answer(OK, self.fake.tickets[number])
+
+    def do_POST(self) -> None:
+        if self.headers.get("Authorization") != f"token {TOKEN}":
+            self._answer(UNAUTHORIZED, {"message": "Unauthorized"})
+        elif self.path == "/REST/2.0/ticket":
+            self.fake.posts.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self._answer(CREATED, {"id": 9001, "_url": f"{self.fake.url}/REST/2.0/ticket/9001"})
+        else:
+            self._answer(NOT_FOUND, {"message": "Not Found"})
 
     def do_PUT(self) -> None:
         if (number := self._ticket()) is not None:
@@ -260,6 +278,51 @@ def test_every_write_goes_through_put() -> None:
     source = inspect.getsource(rt)
     assert source.count('method="PUT"') == 1
     assert "def _put" in source and inspect.getsource(rt.RT._put).count('method="PUT"') == 1
+
+
+def test_a_ticket_is_filed_in_the_queue_it_names(adapter: rt.RT, fake_rt: FakeRT) -> None:
+    assert isinstance(adapter, Filing)
+    assert adapter.file_ticket("Deploy", "deploy mcp-pcloud", "service: mcp-pcloud", TOKEN) == "RT#9001"
+    assert fake_rt.posts == [
+        {
+            "Queue": "Deploy",
+            "Subject": "deploy mcp-pcloud",
+            "Content": "service: mcp-pcloud",
+            "ContentType": "text/plain",
+        }
+    ]
+    assert adapter.queue == QUEUE  # intake is still bound to its own queue
+
+
+def test_a_ticket_is_found_by_its_exact_subject(adapter: rt.RT, fake_rt: FakeRT) -> None:
+    fake_rt.add(5, Subject="deploy mcp-pcloud")
+    fake_rt.add(6, Subject="deploy mcp-pcloud again")
+    fake_rt.add(4, Subject="deploy mcp-pcloud")
+    assert adapter.find_ticket("Deploy", "deploy mcp-pcloud", TOKEN) == "RT#5"
+    (params,) = fake_rt.queries
+    assert params["query"] == ["Queue = 'Deploy' AND Subject = 'deploy mcp-pcloud'"]
+    assert params["orderby"] == ["id"] and params["order"] == ["DESC"] and params["per_page"] == ["1"]
+
+
+def test_no_ticket_with_that_subject_is_none(adapter: rt.RT, fake_rt: FakeRT) -> None:
+    fake_rt.add(6, Subject="deploy mcp-pcloud again")
+    assert adapter.find_ticket("Deploy", "deploy mcp-pcloud", TOKEN) is None
+    assert adapter.find_ticket("Deploy", "deploy mcp-nagios", TOKEN) is None
+
+
+@pytest.mark.parametrize(
+    ("queue", "subject"),
+    [("De'ploy", "s"), ("Deploy", "it's"), ("Deploy", 'a"b'), ("Deploy", "a\\b"), ("", "s"), ("Deploy", "")],
+)
+def test_a_search_with_a_quote_is_refused(adapter: rt.RT, fake_rt: FakeRT, queue: str, subject: str) -> None:
+    with pytest.raises(ValueError):
+        adapter.find_ticket(queue, subject, TOKEN)
+    assert fake_rt.queries == []
+
+
+def test_a_filing_rt_refuses_is_an_error(adapter: rt.RT) -> None:
+    with pytest.raises(OSError):
+        adapter.file_ticket("Deploy", "s", "c", "wrong-token")
 
 
 # The webhook
