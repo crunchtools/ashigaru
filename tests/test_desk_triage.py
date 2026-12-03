@@ -645,6 +645,28 @@ def test_an_item_whose_checks_are_running_does_not_go_back(
     assert (store.get_item(conn, item) or {})["state"] == "triage"
 
 
+def test_halt_leaves_an_item_whose_checks_are_running_with_its_seat(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    item = held_for(conn, client, 1.0, turn="idle")
+    with store.transaction(conn):
+        found = store.get_item(conn, item) or {}
+        stop = {"stop": {"reason": "past three times its envelope", "level": 300}}
+        store.update_item(conn, item, {"extra": {**found["extra"], **stop}}, "desk", "stop")
+    on_ci(conn, item, "pending", minutes=1)
+    session = (store.get_seat(conn, MINE) or {})["session_id"]
+    with store.transaction(conn):
+        assert not dispatch.halt(conn, item, "desk"), "its checks are running"
+    held = store.get_item(conn, item) or {}
+    assert (held["state"], held["seat"]) == ("working", MINE)
+    assert (store.get_seat(conn, MINE) or {})["session_id"] == session, "the session is not ended"
+    on_ci(conn, item, "success", seconds=1)
+    with store.transaction(conn):
+        assert dispatch.halt(conn, item, "desk"), "it halts once they end"
+    halted = store.get_item(conn, item) or {}
+    assert (halted["state"], halted["seat"]) == ("triage", None)
+
+
 def test_the_catalogue_counts_only_work_that_reached_review_through_a_pr(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
