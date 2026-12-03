@@ -355,7 +355,8 @@ org, which covers each repo the App is installed on, new private ones included (
 limited to selected repos gets 403 on those). The Desk mints it as sdlc does (an RS256 JWT, then
 `POST /app/installations/{id}/access_tokens`), asking for read alone: metadata (collaborator
 permissions, rulesets, tags), contents, issues, pull requests, checks and commit statuses, all of
-which the App must hold or GitHub refuses to mint. The collaborator permission API needs only
+which the App must hold or GitHub refuses to mint. Auto-merge mints a token of its own for each merge,
+Contents: write alone. The collaborator permission API needs only
 metadata, so no organization permission is involved. A token is reused until five minutes before
 it expires, and a failed renewal keeps the old one while it lasts. GitHub never calls an app's bot a writer, so
 the accounts in `ASHIGARU_FORGE_AUTHORS_GITHUB` (the image sets
@@ -558,6 +559,26 @@ when it is marked ready. Either Max lane takes it at once (no 20-minute lend
 wait), and no claim, `next`, assign or the Desk's own assign gives it to its
 `author` seat: claim and a named-seat assign are 409 `author`, and a lane
 assign picks another seat.
+
+**Auto-merge.** While the `automerge` mark is `on` (any other value, or none,
+is off), the Desk merges a seat's PR itself (`automerge.py`): the `pr` of an
+open auto item a seat holds, not blocked, open, out of draft, no second-seat
+review still open (and for a `gatehouse+ai` item its own second-seat review
+done; wontdo or abandoned is not done), every check the Desk holds on its head
+passed. It reads the PR back and squash-merges it, pinned to that head, only
+when the Desk runs as the App, every check the PR's base branch requires passed,
+Gatehouse's own triage check (`Gatehouse triage / Gatehouse triage` from GitHub
+Actions, app 15368) succeeded, it carries no `needs-human` label, no reviewer's
+latest review requests changes, its author may write to the repo, and it is
+under 150 changed lines (a file with no lines, a rename or a mode change,
+counts one) with no file GitHub shows no diff for (a binary one). The item is
+read again just before the merge. Anything else is left for Prime, whom the
+green PR wakes as before. Each outcome is kept as `extra.automerge` `{sha, at,
+merged, why}`, and a merge once recorded is never written over; a head is
+judged again once another check lands on it. A webhook delivery wakes it; each
+sweep run is the retry. Each merge mints its own token, Contents: write alone,
+used once and never kept, so the App must hold Contents: write; a Desk on a
+plain token never merges.
 
 
 **Intake.** An issue or PR becomes an item keyed `owner/repo#N`, lower case as

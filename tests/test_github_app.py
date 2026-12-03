@@ -67,6 +67,7 @@ class FakeGitHub:
         self.calls: list[tuple[str, str, str]] = []
         self.minted = 0
         self.down = False
+        self.granted: list[dict[str, str]] = []
 
     def __call__(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
         assert timeout == TIMEOUT
@@ -91,9 +92,14 @@ class FakeGitHub:
         if url == f"{github.API}/app/installations/{INSTALLATION}/access_tokens":
             assert method == "POST" and request.data is not None
             assert isinstance(request.data, bytes)
-            assert json.loads(request.data) == {"permissions": github_app.READ}
+            granted = json.loads(request.data)["permissions"]
+            assert granted in (github_app.READ, github_app.MERGE)
+            self.granted.append(granted)
             self.minted += 1
             return self.answer({"token": f"ghs_{self.minted}", "expires_at": stamp(self.clock.now + HOUR)})
+        if url.endswith("/merge"):
+            assert method == "PUT" and isinstance(request.data, bytes)
+            return self.answer({"merged": json.loads(request.data)["merge_method"] == "squash"})
         return self.answer({"permission": "write"})
 
     @staticmethod
@@ -273,3 +279,29 @@ def test_the_sweep_shares_serves_app_token(
     tokens = desk_main.forge_tokens()
     made = desk_main.sweeper(str(tmp_path / "desk.db"), tokens)
     assert made is not None and made.settings.token is tokens["github"]
+
+
+def test_each_merge_mints_its_own_token_for_contents_write_alone(
+    fake: FakeGitHub, key: rsa.RSAPrivateKey
+) -> None:
+    token = source(key, fake.clock)
+    assert github.FORGE.can_merge(token)
+    assert github.FORGE.may_write(REPO, "a-writer", token)
+    assert github.FORGE.merge(REPO, 7, "a" * 40, token)
+    assert github.FORGE.merge(REPO, 8, "b" * 40, token)
+    assert fake.granted == [github_app.READ, github_app.MERGE, github_app.MERGE]
+    merges = [call for call in fake.calls if call[1].endswith("/merge")]
+    assert [call[:2] for call in merges] == [
+        ("PUT", f"{github.API}/repos/{REPO}/pulls/7/merge"),
+        ("PUT", f"{github.API}/repos/{REPO}/pulls/8/merge"),
+    ]
+    assert fake.calls[MINT_CALLS][2] == "ghs_1"
+    assert [call[2] for call in merges] == ["ghs_2", "ghs_3"]  # never the read token, never reused
+    assert token() == "ghs_1"  # the read token is still the cached read-only one
+
+
+def test_a_plain_token_never_merges(fake: FakeGitHub) -> None:
+    assert not github.FORGE.can_merge("ghp_plain")
+    with pytest.raises(ValueError, match="merge token"):
+        github.FORGE.merge(REPO, 7, "a" * 40, "ghp_plain")
+    assert fake.calls == []

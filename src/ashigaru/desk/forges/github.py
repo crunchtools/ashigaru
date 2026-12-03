@@ -31,7 +31,18 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from ..model import Kind, Verdict, subject_key
-from .base import CIUpdate, Delivery, Found, IntakeItem, Releases, Search, Token, bearer, payload_get
+from .base import (
+    CIUpdate,
+    Delivery,
+    Found,
+    IntakeItem,
+    Pull,
+    Releases,
+    Search,
+    Token,
+    bearer,
+    payload_get,
+)
 
 SIGNATURE = "x-hub-signature-256"
 EVENT = "x-github-event"
@@ -57,6 +68,21 @@ SEARCH_PAGES = 10
 SEARCHED = ("issue", "pr")
 """The `is:` qualifiers a sweep searches by, one search each: GitHub refuses a search with neither."""
 SWEEP_TIMEOUT = 10
+MERGE_METHOD = "squash"
+GATEHOUSE = ("Gatehouse triage / Gatehouse triage", 15368)
+"""Gatehouse's triage check as GitHub reports it (its reusable workflow's job, by caller / callee),
+and the App that must run it, GitHub Actions, as the org ruleset pins it: a same-named status or
+another App's check run is not Gatehouse."""
+EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+"""Git's blob of an empty file: an empty file added or removed shows no diff, and is no binary."""
+NO_LINES = frozenset({"renamed", "changed"})
+"""A file's status when it may change without a line changed: a rename, or a mode change."""
+FILE_PAGES = 30
+"""GitHub lists a PR's first 3000 files; each one past them still counts a line."""
+STANDING = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
+"""The review states that set where a reviewer stands; a comment leaves it as it was."""
+MERGE_REFUSED = frozenset({405, 409})
+"""What PUT .../merge answers for a PR that cannot merge now (405) or whose head moved (409)."""
 LOG = logging.getLogger(__name__)
 
 CONCLUSIONS = {
@@ -555,6 +581,90 @@ class GitHub:
             matched = [v for a, v in by_name.get(check, []) if app is None or a == app]
             verdicts.setdefault(check, []).append(_combine(matched) if matched else Verdict.PENDING)
         return name, {check: _combine(found) for check, found in verdicts.items()}
+
+    def can_merge(self, token: Token) -> bool:
+        """An App's token source, which mints a merge token per merge; a plain token merges nothing."""
+        return callable(getattr(token, "merge_token", None))
+
+    def pull(self, repo: str, number: int, token: Token) -> Pull:
+        """The PR, its files, its reviews and its head's Gatehouse check (GATEHOUSE, its App pinned)."""
+        base = f"{API}/repos/{_valid(repo, token)}/pulls/{int(number)}"
+        found = _get(base, token, SWEEP_TIMEOUT)
+        if not isinstance(found, Mapping):
+            raise ValueError("the pull request is not an object")
+        sha, author = payload_get(found, "head", "sha"), payload_get(found, "user", "login")
+        into = payload_get(found, "base", "ref")
+        if not (isinstance(sha, str) and isinstance(author, str) and isinstance(into, str)):
+            raise ValueError("the pull request has no head, base or author")
+        added, removed, count = (found.get(key) for key in ("additions", "deletions", "changed_files"))
+        if not (isinstance(added, int) and isinstance(removed, int) and isinstance(count, int)):
+            raise ValueError("the pull request has no size")
+        lines, unread = _files(base, count, token)
+        return Pull(
+            author=author,
+            head_sha=sha.lower(),
+            base=into,
+            changed=max(added + removed, lines),
+            open=found.get("state") == "open" and not found.get("merged"),
+            draft=bool(found.get("draft")),
+            unread=unread,
+            labels=frozenset(label["name"] for label in _items(found.get("labels")) if "name" in label),
+            gatehouse=reported(repo, sha, token).get(GATEHOUSE),
+            changes_requested=_changes_requested(base, token),
+        )
+
+    def merge(self, repo: str, number: int, sha: str, token: Token) -> bool:
+        """PUT .../merge, squash, pinned to `sha`, with a token the App mints for this merge alone
+        (github_app.MERGE: the App needs Contents: write). A plain token is a ValueError: it never
+        merges. 405 and 409 are a refusal (False); any other error propagates."""
+        mint = getattr(token, "merge_token", None)
+        if not callable(mint):
+            raise ValueError("only an App's merge token merges")
+        request = urllib.request.Request(
+            f"{API}/repos/{_valid(repo, token)}/pulls/{int(number)}/merge",
+            data=json.dumps({"sha": sha, "merge_method": MERGE_METHOD}).encode(),
+            headers={**_headers(mint()), "Content-Type": "application/json"},
+            method="PUT",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=SWEEP_TIMEOUT) as response:
+                found = json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code in MERGE_REFUSED:
+                return False
+            raise
+        return isinstance(found, Mapping) and found.get("merged") is True
+
+
+def _files(pull: str, count: int, token: Token) -> tuple[int, tuple[str, ...]]:
+    """(the PR's changed lines, a file with none counting one; the files it shows no diff for) over
+    every page of its files."""
+    lines, unread = 0, []
+    for page in range(1, min(-(-count // PAGE), FILE_PAGES) + 1):
+        for entry in _items(_get(f"{pull}/files?per_page={PAGE}&page={page}", token, SWEEP_TIMEOUT)):
+            changes, name = entry.get("changes"), str(entry.get("filename"))
+            if not isinstance(changes, int):
+                raise ValueError("a file has no size")
+            lines += max(changes, 1)
+            empty = changes == 0 and (entry.get("status") in NO_LINES or entry.get("sha") == EMPTY_BLOB)
+            if "patch" not in entry and not empty:
+                unread.append(name)
+    return max(lines, count), tuple(sorted(unread))
+
+
+def _changes_requested(pull: str, token: Token) -> frozenset[str]:
+    """Each reviewer whose latest standing review (STANDING, in the order submitted) requests changes."""
+    latest: dict[str, str] = {}
+    page = 1
+    while True:
+        reviews = _items(_get(f"{pull}/reviews?per_page={PAGE}&page={page}", token, SWEEP_TIMEOUT))
+        for review in reviews:
+            who, state = payload_get(review, "user", "login"), review.get("state")
+            if isinstance(who, str) and state in STANDING:
+                latest[who] = state
+        if len(reviews) < PAGE:
+            return frozenset(who for who, state in latest.items() if state == "CHANGES_REQUESTED")
+        page += 1
 
 
 FORGE = GitHub()

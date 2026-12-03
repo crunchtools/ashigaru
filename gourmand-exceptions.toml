@@ -209,3 +209,10 @@ path = "src/ashigaru/cli/hooks.py"
 pattern = "_claim"
 justification = "the exclusive create of the clear mark has three outcomes (made, already there, tmpfs refused); inlined, _clear needs two except clauses beside its own refusal path"
 classification = "by_design"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/ui/__init__.py"
+item = "item"
+justification = "matched against GitHub.pull, InstallationToken._mint and the CLI's renderers on statement shape alone: a read, a guard, then a run of assignments, no shared logic"
+classification = "gourmand_bug"

@@ -49,6 +49,10 @@ READ = {
 """What the Desk reads with, and all the token holds. Metadata: collaborator permissions, rulesets,
 tags; contents: branches, CHANGELOG.md, PRs; issues and pull_requests: subjects and search; checks
 and statuses: a commit's required checks. The App must hold each, or GitHub refuses to mint (422)."""
+MERGE = {"contents": "write"}
+"""What the merge token holds, and all: PUT .../pulls/{n}/merge needs Contents: write (automerge.py).
+Minted apart from READ, afresh for each merge and never kept, so an App without it fails merges
+alone."""
 
 
 def _call(method: str, url: str, bearer: str, body: Mapping[str, Any] | None = None) -> Any:
@@ -88,6 +92,11 @@ class InstallationToken:
         self._token = ""
         self._expires = 0.0
 
+    def merge_token(self) -> str:
+        """A token minted now for MERGE alone, for one merge: never kept, so each merge mints its own."""
+        token, _ = self._mint(MERGE)
+        return token
+
     def __repr__(self) -> str:
         return f"InstallationToken(org={self._org!r})"
 
@@ -96,24 +105,28 @@ class InstallationToken:
             now = self._clock()
             if self._token and now < self._expires - REFRESH:
                 return self._token
-            issued = int(now)
-            claims = {"iat": issued - JWT_BACKDATE, "exp": issued + JWT_LIFETIME, "iss": self._app_id}
-            app = jwt.encode(claims, self._key, algorithm="RS256")
             try:
-                found = _call("GET", f"{API}/orgs/{self._org}/installation", app)
-                installation = found.get("id") if isinstance(found, Mapping) else None
-                if not isinstance(installation, int) or isinstance(installation, bool):
-                    raise ValueError("the org's installation has no id")
-                url = f"{API}/app/installations/{installation}/access_tokens"
-                minted = _call("POST", url, app, {"permissions": READ})
-                token = minted.get("token") if isinstance(minted, Mapping) else None
-                expires = minted.get("expires_at") if isinstance(minted, Mapping) else None
-                if not (isinstance(token, str) and token and isinstance(expires, str)):
-                    raise ValueError("the installation returned no token or no expiry")
-                self._token, self._expires = token, datetime.fromisoformat(expires).timestamp()
+                self._token, self._expires = self._mint(READ)
             except (OSError, ValueError):
                 # Renewal failed with the old token still good: use it, and try again next read.
                 if self._token and now < self._expires:
                     return self._token
                 raise
             return self._token
+
+    def _mint(self, permissions: Mapping[str, str]) -> tuple[str, float]:
+        """(a new installation token holding `permissions` alone, when it expires)."""
+        issued = int(self._clock())
+        claims = {"iat": issued - JWT_BACKDATE, "exp": issued + JWT_LIFETIME, "iss": self._app_id}
+        app = jwt.encode(claims, self._key, algorithm="RS256")
+        found = _call("GET", f"{API}/orgs/{self._org}/installation", app)
+        installation = found.get("id") if isinstance(found, Mapping) else None
+        if not isinstance(installation, int) or isinstance(installation, bool):
+            raise ValueError("the org's installation has no id")
+        url = f"{API}/app/installations/{installation}/access_tokens"
+        minted = _call("POST", url, app, {"permissions": permissions})
+        token = minted.get("token") if isinstance(minted, Mapping) else None
+        expires = minted.get("expires_at") if isinstance(minted, Mapping) else None
+        if not (isinstance(token, str) and token and isinstance(expires, str)):
+            raise ValueError("the installation returned no token or no expiry")
+        return token, datetime.fromisoformat(expires).timestamp()

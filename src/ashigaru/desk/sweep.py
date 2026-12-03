@@ -63,7 +63,7 @@ from typing import Any, Protocol
 
 from starlette.concurrency import run_in_threadpool
 
-from . import intake, outcomes, releases, store, subjects, writeback
+from . import automerge, intake, outcomes, releases, store, subjects, writeback
 from .forges import DEFAULT, Found, IntakeItem, Search, Token
 from .model import BOTS, Kind, Lane, Mode, State
 
@@ -526,11 +526,13 @@ def _forget(conn: sqlite3.Connection, counts: Counts, started: datetime) -> None
 
 
 def _write_back(conn: sqlite3.Connection, settings: Settings, counts: Counts) -> None:
-    """Step 5, for a forge the Desk writes back to (writeback.py); a failed write is a run error."""
+    """Step 5, for a forge the Desk writes back to (writeback.py) or merges on (automerge.py); a failed
+    write is a run error."""
     forge: Any = settings.forge
     for _, failed in (
         writeback.name(conn, forge, settings.token),
         writeback.finish(conn, forge, settings.token),
+        automerge.run(conn, forge, settings.token),
     ):
         counts.errors += failed
 
