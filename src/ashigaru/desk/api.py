@@ -1181,7 +1181,8 @@ def create_app(
     every /ui path is 404.
     A `sweep.Sweeper` set as `app.state.sweeper` before startup runs while the app does (serve sets
     one when the forge has a token and an org); with none, nothing is swept. A `reconcile.Reconciler`
-    set as `app.state.reconciler` runs the same way (serve always sets one).
+    set as `app.state.reconciler` runs the same way (serve always sets one), and a `phone.Phone` as
+    `app.state.phone` (serve sets one when the ASHIGARU_MATRIX_* settings are all there).
     """
     from . import (
         ci,
@@ -1202,7 +1203,7 @@ def create_app(
         finisher = writeback.Finisher(app.state.db_path, app.state.forges, app.state.forge_tokens)
         timers = [
             asyncio.create_task(each.loop())
-            for each in (app.state.sweeper, app.state.reconciler, finisher)
+            for each in (app.state.sweeper, app.state.reconciler, app.state.phone, finisher)
             if each
         ]
         try:
@@ -1225,6 +1226,7 @@ def create_app(
     )
     app.state.sweeper = None
     app.state.reconciler = None
+    app.state.phone = None
     app.state.db_path = str(db_path)
     app.state.webhook_secrets = webhooks.secrets(webhook_secrets or {})
     app.state.forge_tokens = dict(forge_tokens or {})

@@ -61,7 +61,7 @@ APPROVAL = 5
 """From M, a verdict approves the plan before the item is queued: Prime's own approves an M."""
 PHONE = waits.PHONE
 """From L, Scott approves it, asked on his phone and answering yes or no."""
-SCOTT = "Scott"
+SCOTT = catalogue.SCOTT
 REPLIES = {"yes": True, "y": True, "no": False, "n": False}
 """Scott's one-word answers to the phone ask, and whether each approves."""
 TOO_BIG = 13
