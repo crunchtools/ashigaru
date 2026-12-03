@@ -107,6 +107,27 @@ RULES = [
         "scott",
         LATER,
     ),
+    (
+        "manual-seat-asks-scott-in-markdown",
+        row(state="working", seat=MINE, mode="manual"),
+        {"seat": seat_row(turn="idle", waiting_on="Ship it as **1.2.0?**")},
+        "scott",
+        LATER,
+    ),
+    (
+        "manual-question-on-an-idle-session",
+        row(state="working", seat=MINE, mode="manual", question="which repo?", question_at=LATER),
+        {"seat": seat_row(turn="idle", waiting_on="Done: PR is green.")},
+        "scott",
+        LATER,
+    ),
+    (
+        "manual-seat-working",
+        row(state="working", seat=MINE, mode="manual", assigned_at=LATER),
+        {"seat": seat_row()},
+        "seat",
+        LATER,
+    ),
     ("on-primes-seat", row(state="working", seat=JOSUI, assigned_at=LATER), {"seat": None}, "prime", LATER),
     ("review-checks-running", row(state="review", pr="o/r#1"), {"pending": LATER}, "machine", LATER),
     ("review", row(state="review", pr="o/r#1"), {}, "prime", SINCE),
@@ -135,6 +156,14 @@ def test_each_open_item_names_who_it_waits_on_and_since_when(
 )
 def test_a_closed_or_cleared_item_waits_on_nobody(item: dict[str, Any]) -> None:
     assert waits.derive(item, {}) is None
+
+
+@pytest.mark.parametrize("said", ["Done: PR #12 is green.", None])
+def test_scotts_own_idle_session_waits_on_nobody(said: str | None) -> None:
+    """a2299: every idle seat reports its last words, so a manual session at rest is Scott's, not a wait."""
+    item = row(state="working", seat=MINE, mode="manual")
+    found = waits.derive(item, {"since": SINCE, "seat": seat_row(turn="idle", waiting_on=said)})
+    assert found == {"waiting_on": None, "waiting_since": None, "waiting_why": None}
 
 
 def test_the_board_leads_with_the_owner_whose_wait_is_longest() -> None:
@@ -233,6 +262,31 @@ def test_status_and_work_carry_the_wait_for_every_open_item(
         "scott": [blocked],
         "prime": [queued],
     }
+
+
+def test_waiting_on_scott_drops_his_idle_sessions_and_keeps_what_asks_him(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    """a2299: an idle manual session is not under Waiting on Scott; a manual item with an open
+    question, a session whose last words ask him, and a manual item blocked are."""
+    other, third = "Exedore 2 - Max", "Exedore 4 - Max"
+    for name in (MINE, other, third):
+        up_seat(conn, name, lane="exedore-max")
+    resting = make(client, mode="manual", assign={"seat": MINE})
+    asking = make(client, mode="manual", assign={"seat": other})
+    questioned = make(client, mode="manual", assign={"seat": third})
+    blocked = make(client, mode="manual")
+    with store.transaction(conn):
+        store.write_seat(conn, MINE, {"turn": "idle", "waiting_on": "Done: the PR is green and merged."})
+        store.write_seat(conn, other, {"turn": "idle", "waiting_on": "Want me to cut 1.2.0?"})
+        store.write_seat(conn, third, {"turn": "idle", "waiting_on": "Done."})
+        store.update_item(conn, questioned, {"question": "which repo?", "question_at": LATER}, JOSUI)
+        store.update_item(conn, blocked, {"state": "blocked", "blocked_reason": "a key"}, JOSUI)
+    board = dispatch.status(conn, settle=False)["waiting"]
+    found = {group["owner"]: {item["id"] for item in group["items"]} for group in board}
+    assert found.get("scott") == {asking, questioned, blocked}
+    assert all(resting not in members for members in found.values()), "his own session at rest"
+    assert waiting(conn, resting) == (None, None)
 
 
 # Prime's claim

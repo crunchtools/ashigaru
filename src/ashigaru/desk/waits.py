@@ -14,11 +14,14 @@ that fits:
    or a writer's own PR, `dispatch.writers_pr`), else Prime's, who triages;
 6. past its envelope: Scott's at the XL checkpoint, else Prime's;
 7. claimed by Prime (`claim`): Prime's, since the claim;
-8. held by a seat: Scott's when it is his work and the seat sits idle on what it said to him, else
-   the seat's, since it took it;
+8. held by a seat: for his manual work idle on its seat, Scott's when what it said last asks him
+   something (ends in a question mark), else nobody's: his own session at rest is his, not a wait
+   (a2299); else the seat's, since it took it;
 9. review: the machine's while its PR's checks run, else Prime's, who lands it;
 10. queued: the seat's that finishes what it is `after`; Prime's with no lane or in Prime's lane;
     Scott's when manual (he hands it out); else the next free seat's in its lane.
+
+A rule that fits with no owner (`NOBODY`) leaves the item off the board's WAITING.
 
 `waiting_since` is when the item entered that wait: the event that last set its state, unless the
 rule names a later stamp (the question, the lease, the claim, the seat's last word). `annotate` adds
@@ -104,8 +107,10 @@ def _ids(values: Iterable[Any]) -> str:
     return json.dumps(sorted({value for value in values if value}))
 
 
-Wait = tuple[Owner, str, str | None]
+Wait = tuple[Owner | None, str, str | None]
 """An owner, the wait in a few words, and the stamp it began at when the rule names one."""
+NOBODY: Wait = (None, "", None)
+"""A rule's answer for an open item nobody waits on: Scott's own idle session."""
 UNDER_WAY = frozenset({State.ASSIGNED, State.WORKING})
 
 
@@ -176,11 +181,25 @@ def _held(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:
     name, seat = item["seat"], facts.get("seat")
     if item["state"] not in UNDER_WAY or not name:
         return None
-    if item["mode"] == Mode.MANUAL and seat and seat["turn"] == Turn.IDLE and seat["waiting_on"]:
-        return Owner.SCOTT, f"{name} asked Scott", seat["updated_at"]
+    if item["mode"] == Mode.MANUAL and seat and seat["turn"] == Turn.IDLE:
+        if asked(item, seat["waiting_on"]):
+            return Owner.SCOTT, f"{name} asked Scott", seat["updated_at"]
+        return NOBODY
     if name == PRIME_SEAT:
         return Owner.PRIME, "on Prime's seat", item.get("assigned_at")
     return Owner.SEAT, f"{name} holds it", item.get("assigned_at")
+
+
+def asks(said: str | None) -> bool:
+    """True when a seat's last words (its `waiting_on`) end on a question: every idle seat reports
+    them, so only a question mark tells an ask from a session at rest."""
+    return (said or "").rstrip().rstrip("*_`)\"'").endswith("?")
+
+
+def asked(item: dict[str, Any], said: str | None) -> bool:
+    """An idle seat waits on Scott's answer: its item carries a question, or its last words ask one.
+    The one predicate for WAITING and NEEDS YOU (dispatch.status)."""
+    return bool(item.get("question")) or asks(said)
 
 
 def _review(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:
@@ -227,11 +246,13 @@ def derive(item: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any] | None
     `facts` holds what `annotate` read: `since` (the event that last set its state), `flying` (its
     release lease in flight, `(lease, started_at)`), `pending` (its PR's checks running, since when),
     `undone` (its `after` items not done) and `seat` (its seat's row). An item no rule fits (working on
-    no seat, unclaimed) is Prime's to sort out."""
+    no seat, unclaimed) is Prime's to sort out; one a rule gives NOBODY waits on no one (all three None)."""
     if item["state"] in CLOSED or item.get("wrap") == Wrap.CLEARED:
         return None
     found = next((wait for rule in RULES if (wait := rule(item, facts))), None)
     owner, why, at = found or (Owner.PRIME, f"{item['state']} with no seat", None)
+    if owner is None:
+        return {"waiting_on": None, "waiting_since": None, "waiting_why": None}
     return {
         "waiting_on": owner,
         "waiting_since": at or facts.get("since") or item.get("updated_at"),

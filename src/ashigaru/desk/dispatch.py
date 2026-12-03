@@ -1840,7 +1840,9 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
             "since": row["updated_at"],
         }
         for row in roster
-        if row["owner"] and row["turn"] == Turn.IDLE and (row["waiting_on"] or row["missing"])
+        if row["owner"]
+        and row["turn"] == Turn.IDLE
+        and (row["missing"] or waits.asked(items.get(row["item"], {}), row["waiting_on"]))
     ]
     listed = {row["seat"] for row in needs}
     needs += [_stuck_seat(row) for row in busy if row["health"] == Health.STUCK and row["seat"] not in listed]
