@@ -17,6 +17,7 @@ A flag reads `machine: ...`, so the item waits on a machine (WAITING_ON), not on
 
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -32,6 +33,8 @@ CEILING = timedelta(hours=6)
 """The longest an Actions job runs: a check pending past it has finished, and its result was missed."""
 LOOKUPS = 20
 """The most commits one round asks the forge about: hung runners are few, and a round stays quick."""
+FETCHERS = 4
+"""Commits the forge is asked about at once, so a round waits on the slowest read, not their sum."""
 WAITING_ON = "machine"
 """What a flag says the item waits on, its first word."""
 
@@ -85,26 +88,27 @@ def _hung(checks: list[dict[str, Any]], verdicts: dict[str, Verdict] | None, now
 
 
 def _checks(conn: sqlite3.Connection, wanted: str, now: datetime, required: Required) -> dict[str, str]:
-    """Per item, its hung required check: the forge read once per commit, for at most LOOKUPS commits,
-    those whose oldest pending check is oldest; the rest wait for a later round."""
+    """Per item, its hung required check: the forge read once per commit, FETCHERS at a time, for at
+    most LOOKUPS commits, those whose oldest pending check is oldest; the rest wait for a later round."""
     pending: dict[str, list[dict[str, Any]]] = {}
     params = {"ids": wanted, "cut": _stamp(now - CHECK_GRACE), "since": _stamp(now - store.CI_TTL)}
     for row in conn.execute(PENDING, params):
         pending.setdefault(row["id"], []).append(dict(row))
+    oldest = sorted(pending.items(), key=lambda entry: entry[1][0]["updated_at"])
+    heads = {item: (checks[0]["repo"], checks[0]["sha"]) for item, checks in oldest}
+    commits = list(dict.fromkeys(heads.values()))[:LOOKUPS]
     reads: dict[tuple[str, str], dict[str, Verdict] | None] = {}
-    found: dict[str, str] = {}
-    for item, checks in sorted(pending.items(), key=lambda entry: entry[1][0]["updated_at"]):
-        commit = (checks[0]["repo"], checks[0]["sha"])
-        if commit not in reads:
-            if len(reads) >= LOOKUPS:
-                continue
+    with ThreadPoolExecutor(FETCHERS) as pool:
+        asked = {commit: pool.submit(required, *commit, None) for commit in commits}
+        for commit, read in asked.items():
             try:
-                reads[commit] = required(*commit, None)[1]
+                reads[commit] = read.result()[1]
             except (OSError, ValueError):
                 reads[commit] = None
-        if flag := _hung(checks, reads[commit], now):
-            found[item] = flag
-    return found
+    flagged = {
+        item: _hung(checks, reads[heads[item]], now) for item, checks in oldest if heads[item] in reads
+    }
+    return {item: flag for item, flag in flagged.items() if flag}
 
 
 def flags(
@@ -113,7 +117,7 @@ def flags(
     """The machine flag of each item among `ids` that waits on one: its oldest stuck lease no open PR
     answers, else a hung required check, which only `required` (the forge's lookup) can confirm. Two
     queries over only the ids given, and one forge read per commit with a check pending past
-    CHECK_GRACE, LOOKUPS at most."""
+    CHECK_GRACE, FETCHERS at once and LOOKUPS at most."""
     now = now or datetime.now(UTC)
     wanted = json.dumps(sorted(set(ids)))
     found = {} if required is None else _checks(conn, wanted, now, required)

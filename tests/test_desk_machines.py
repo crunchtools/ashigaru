@@ -47,7 +47,7 @@ def lease(
 
 def check(conn: sqlite3.Connection, number: int, verdict: str, minutes: int, **at: Any) -> None:
     """PR #number open (or `state`) at the source, its head's check `name` (sdlc ci) `verdict`, unchanged
-    `minutes` before `now` (the clock's)."""
+    `minutes` before `now` (the clock's), stored at `received` (now)."""
     state, name, now = at.get("state", "open"), at.get("name", "sdlc ci"), at.get("now")
     sha = f"{number}" * 40
     with store.transaction(conn):
@@ -80,6 +80,8 @@ def check(conn: sqlite3.Connection, number: int, verdict: str, minutes: int, **a
                 "received_at": store.now(),
             },
         )
+        if received := at.get("received"):
+            conn.execute("UPDATE ci_checks SET received_at = ? WHERE sha = ?", (received, sha))
 
 
 def forge(answers: dict[str, Verdict]) -> Callable[[str, str, str | None], tuple[str, dict[str, Verdict]]]:
@@ -246,6 +248,27 @@ def test_changes_and_the_item_page_say_a_stuck_release_too(
         page = ui.get(f"/ui/items/{stuck}")
     assert page.status_code == OK, page.text
     assert f"machine: release {REPO}-{stuck} 1.2.3 has no PR since " in unescape(page.text)
+
+
+def test_a_pending_check_stored_before_the_ci_ttl_is_never_flagged(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    stale = create(client, pr=f"{REPO}#5")["id"]
+    fresh = create(client, pr=f"{REPO}#6")["id"]
+    now = datetime.now(UTC)
+    gone = (now - store.CI_TTL - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    kept = (now - store.CI_TTL + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    check(conn, 6, "pending", 60 * 24 * 2, received=kept)
+    check(conn, 5, "pending", 60 * 24 * 2, received=gone)  # last: a later write would prune it
+    asked: list[str] = []
+
+    def required(repo: str, sha: str, branch: str | None) -> tuple[str, dict[str, Verdict]]:
+        asked.append(sha)
+        return unreadable(repo, sha, branch)
+
+    assert list(machines.flags(conn, [stale, fresh], now, required=required)) == [fresh], "unreadable"
+    assert asked == ["6" * 40], "the stale record is not even asked about"
+    assert list(machines.flags(conn, [stale, fresh], now, required=HUNG)) == [fresh], "the forge says pending"
 
 
 def test_the_forge_is_read_once_per_commit_and_at_most_lookups_commits(
