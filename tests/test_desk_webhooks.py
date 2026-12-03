@@ -1390,11 +1390,51 @@ def test_a_trailer_naming_an_item_in_a_repo_its_author_cannot_write_links_nothin
     assert intake.by_pr(conn, PR_KEY) != elsewhere
 
 
-def test_a_trailer_naming_a_closed_item_links_nothing(trusting: TestClient, conn: sqlite3.Connection) -> None:
-    work = seated(conn, seat=None, state="done")
+@pytest.mark.parametrize("pr", [None, "crunchtools/ashigaru#7"])
+def test_a_trusted_follow_up_naming_a_closed_item_is_linked_not_queued(
+    trusting: TestClient, conn: sqlite3.Connection, pr: str | None
+) -> None:
+    """A follow-up to finished work belongs to it: no review item for Scott, and the item stays closed."""
+    work = seated(conn, seat=None, state="done", pr=pr)
     deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
-    assert (store.get_item(conn, work) or {})["pr"] is None
-    assert pr_item(conn)["extra"]["trusted"] is True
+    found = store.get_item(conn, work) or {}
+    assert all_items(conn) == [work]
+    assert (found["state"], found["pr"]) == ("done", pr)
+    assert intake.by_pr(conn, PR_KEY) == work
+    assert [event["patch"] for event in store.events(conn, work)][-1] == {"linked": PR_KEY}
+
+
+def test_an_open_item_beats_a_closed_one_named_first(trusting: TestClient, conn: sqlite3.Connection) -> None:
+    finished, work = seated(conn, seat=None, state="done"), seated(conn, seat=None)
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {finished}", title=f"t ({work})"))
+    assert (store.get_item(conn, work) or {})["pr"] == PR_KEY
+    assert intake.by_pr(conn, PR_KEY) == work
+
+
+def test_a_strangers_pr_naming_a_closed_item_links_nothing(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, seat=None, state="done")
+    deliver(trusting, "pull_request", seat_pr(by="stranger", body=f"Ashigaru-Item: {work}"))
+    assert store.subjects_of(conn, work) == []
+    assert (pr_item(conn)["state"], pr_item(conn)["extra"]["trusted"]) == ("triage", False)
+
+
+def test_a_trailer_naming_no_item_is_queued_as_before(trusting: TestClient, conn: sqlite3.Connection) -> None:
+    deliver(trusting, "pull_request", seat_pr(body="Ashigaru-Item: a99999"))
+    assert (pr_item(conn)["state"], pr_item(conn)["extra"]["trusted"]) == ("triage", True)
+    assert all_items(conn) == [pr_item(conn)["id"]]
+
+
+def test_an_edit_naming_a_closed_item_folds_the_untouched_intake_item(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, seat=None, state="done")
+    deliver(trusting, "pull_request", seat_pr(title="fix: the follow-up"), "d-1")
+    duplicate = pr_item(conn)["id"]
+    deliver(trusting, "pull_request", seat_pr("edited", title=f"fix: the follow-up ({work})"), "d-2")
+    assert (store.get_item(conn, duplicate) or {})["state"] == "abandoned"
+    assert intake.by_pr(conn, PR_KEY) == work and (store.get_item(conn, work) or {})["state"] == "done"
 
 
 def test_an_uninvited_issue_naming_an_item_still_links_to_it(
