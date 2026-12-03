@@ -512,7 +512,11 @@ Desk refuses a second lease on the repo (409 `release-in-flight`, naming the
 one in flight) and a parent with an open child (409 `children-open`). The
 lease ends on its own when its release PR merges or closes: the bot's, on
 `ashigaru/release-6.26.0`, which the Desk links to the lease's item and opens
-no item for, or one titled with the version and `(a2100)`.
+no item for, or one titled with the version and `(a2100)`. Before taking the lease
+the CLI reads the repo and refuses, with the fix, a release sdlc's gates would
+refuse: nothing under Unreleased, a stale or missing `version-files` entry, or a
+copy of the version not listed there (Containerfile LABEL, server.json,
+`__version__`). Fix the repo first; `desk_release` skips this check.
 `ashigaru release crunchtools/trentina --end` ends it by hand; `--end merged`
 ends it as released when the release PR merged and the Desk missed it, so the
 item may close done. The lease records the children it ships in that repo, and its

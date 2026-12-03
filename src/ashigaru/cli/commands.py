@@ -7,6 +7,7 @@ from http import HTTPStatus
 from typing import Any, TypedDict, Unpack
 from urllib.parse import quote
 
+from . import preflight
 from .client import Desk, DeskError, Send, Unreachable
 from .wait import CIWaiter, waiter_for
 
@@ -382,6 +383,13 @@ def release(
         return desk.get("/v1/releases", **({"all": "true"} if flags.get("all") else {}))
     if repo is None or version is None or item is None:
         raise CommandError("name a repo, a version and an item to take a lease, or none to list them")
+    try:
+        refused = preflight.check(repo, version)
+    except preflight.PreflightError as error:
+        raise CommandError(f"could not read {repo} to preflight its release, so no lease: {error}") from error
+    if refused:
+        why = "\n".join(f"  - {reason}" for reason in refused)
+        raise CommandError(f"{repo} {version} would fail its release gates, so no lease:\n{why}")
     return desk.post("/v1/releases", {"repo": repo, "version": version, "item": item})
 
 

@@ -26,8 +26,9 @@ or Josui on his word, labels them, or when Josui creates the item for one a seat
 label later queues it on that delivery; removing it changes nothing about an item that exists. PRs
 are queued as before, label or not.
 
-A release PR (a trusted bot's, the app's own, on the head branch `ashigaru/release-<version>`, naming no
-item) for the version of its repo's lease in flight, which has claimed no PR yet, is not queued either:
+A release PR (a trusted bot's, the app's own, on the head branch `ashigaru/release-<version>`, which may
+name the lease's item as sdlc's title and trailer do) for the version of its repo's lease in flight, which
+has claimed no PR yet, is not queued either:
 it is linked to the lease's item, never as its `pr`, and recorded as the lease's PR (releases.claim), so
 its merge ends the lease as released and the item closes. A later delivery of it changes nothing.
 
@@ -383,11 +384,11 @@ def upsert(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
     The caller holds the transaction; an item is written only when something changed."""
     existing = store.item_by_subject(conn, item.subject_key)
     if existing is None:
+        if (lease := lease_of(conn, item)) is not None:
+            return _ship(conn, lease, item)
         if (linked := link(conn, item)) is not None:
             _attach(conn, linked, item)
             return linked
-        if (lease := lease_of(conn, item)) is not None:
-            return _ship(conn, lease, item)
         if item.closed or RECORDS & set(item.labels) or not item.invited or _untrusted_bot(item):
             return None
         if _awaiting(conn, item):

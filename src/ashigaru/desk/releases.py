@@ -8,7 +8,8 @@ an item with an open child (`children-open`). It records the children it ships, 
 repo, which the dispatcher passes into the release PR's body as the plain text `Includes: aX, aY`
 (Release.includes): sdlc takes it as an optional input and never calls the Desk. A parent whose work
 spans repos takes one lease per repo, each carrying its id, and closes done only once every one has
-merged (store.unshipped). The release PR the bot opens, on `ashigaru/release-<version>`, names no item:
+merged (store.unshipped). The release PR the bot opens, on `ashigaru/release-<version>`, may name the
+lease's item (sdlc's title and trailer) and is the lease's still:
 intake links the bot's own to the lease's item instead of queuing it, and records it as the lease's `pr`
 (`claim`), never replacing one claimed already. The lease ends when the release PR merges or closes:
 settling a subject (subjects.settle) ends each lease whose `pr` it is, or whose repo it is in, whose
