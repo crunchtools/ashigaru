@@ -122,6 +122,43 @@ def test_the_board_shows_needs_you_and_every_station(ui: TestClient, seeded: dic
     assert "<button" not in page and "<form" not in page, "phase 1 is read-only"
 
 
+def test_the_board_leads_with_who_each_item_waits_on(ui: TestClient, seeded: dict[str, str]) -> None:
+    """WAITING comes before NEEDS YOU: a block per owner with its count, the id, the wait's age and why;
+    Scott's private work shows its label, never its task."""
+    page = body(ui, "/ui")
+    assert page.index("Waiting on Scott (") < page.index("Needs you") < page.index("Intake")
+    waiting = page.split("Needs you", 1)[0]
+    assert f'href="/ui/items/{seeded["blocked"]}"' in waiting
+    assert "Manual item" in waiting and "File the Jira" not in waiting
+    assert any(unit in waiting for unit in ("now", " min", " h", " d"))
+    for secret in SECRETS:
+        assert secret not in waiting
+
+
+def test_a_stranded_pr_waits_on_prime_and_links_to_the_forge(
+    ui: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An open PR with no item left has no state, seat or mode: it still lists, linked to the PR."""
+    stranded = {
+        "id": "crunchtools/ashigaru#12",
+        "task": "Wire the audit",
+        "state": None,
+        "seat": None,
+        "mode": None,
+        "pr": "crunchtools/ashigaru#12",
+        "waiting_on": "prime",
+        "waiting_since": "2026-01-01T00:00:00Z",
+        "waiting_why": "open PR, its items closed (a1): merge or close it",
+    }
+    real = dispatch.status
+    waiting = [{"owner": "prime", "items": [stranded]}]
+    monkeypatch.setattr(dispatch, "status", lambda *a, **k: {**real(*a, **k), "waiting": waiting})
+    page = body(ui, "/ui")
+    assert "Waiting on Prime (1)" in page
+    assert 'href="https://github.com/crunchtools/ashigaru/pull/12"' in page
+    assert "Wire the audit" in page and "merge or close it" in page
+
+
 def test_the_item_page_shows_phase_facts_and_history(ui: TestClient, seeded: dict[str, str]) -> None:
     page = body(ui, f"/ui/items/{seeded['working']}")
     assert "Retry PyPI timeouts in the audit step" in page
@@ -778,7 +815,7 @@ def test_a_row_prime_acts_on_sits_under_prime_is_handling_with_an_ask(
         blocked_on="prime",
     )
     page = body(signed, "/ui")
-    needs, handled = page.split("Prime is handling", 1)
+    needs, handled = page.split("Needs you", 1)[1].split("Prime is handling", 1)
     assert f'/ui/items/{work}"' not in needs
     handled = handled.split('class="pipe"', 1)[0]
     assert f'href="/ui/items/{work}"' in handled

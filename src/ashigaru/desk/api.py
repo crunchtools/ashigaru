@@ -20,7 +20,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.concurrency import run_in_threadpool
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from . import auth, catalogue, changes, dispatch, releases, store, subjects, sweep, triage, writeback
+from . import auth, catalogue, changes, dispatch, releases, store, subjects, sweep, triage, waits, writeback
 from . import outcomes as served
 from .forges import Token
 from .model import (
@@ -618,7 +618,8 @@ def check(conn: Conn, who: Who, show_all: Annotated[bool, Query(alias="all")] = 
     """The check table alone, as `items` in /v1/work: open items, blocked first, then newest. `all`
     includes closed and cleared items."""
     store.expire_proposed(conn)
-    return [CheckRow.model_validate(row) for row in catalogue.annotate(conn, store.check(conn, show_all))]
+    rows = waits.annotate(conn, catalogue.annotate(conn, store.check(conn, show_all)))
+    return [CheckRow.model_validate(row) for row in rows]
 
 
 Since = Annotated[str | None, Query(description="Start the catch-up at this time instead of the sweep mark.")]
@@ -1011,11 +1012,15 @@ def wrap(conn: Conn, who: Admin, item_id: str, body: WrapUp, checked: Guarded = 
 def claim(conn: Conn, who: Who, item_id: str, checked: Guarded = UNGUARDED) -> Item:
     """desk_claim: the calling seat takes a queued, unowned, auto item in its lane whose `after` items
     are done. Atomic: of two seats claiming one item, one gets 409. The seat must be free, unheld and
-    in a lane; an item with no lane is never claimed, only assigned."""
-    if who.role != Role.SEAT:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "only a seat claims; an admin assigns")
+    in a lane; an item with no lane is never claimed, only assigned. Josui Prime claims an auto item to
+    work it itself (dispatch.prime_claim): working on no seat, so Prime's own seat keeps Scott's hold."""
+    if who.role != Role.SEAT and who.name != dispatch.PRIME_SEAT:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only a seat or Prime claims; an admin assigns")
     try:
-        dispatch.claim(conn, item_id, who.name, _own(who, who.name, checked), checked.version)
+        if who.name == dispatch.PRIME_SEAT:
+            dispatch.prime_claim(conn, item_id, who.name, checked.version)
+        else:
+            dispatch.claim(conn, item_id, who.name, _own(who, who.name, checked), checked.version)
     except KeyError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such item") from error
     except store.Conflict as error:

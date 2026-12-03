@@ -1,0 +1,277 @@
+"""Who every open item waits on, and since when (waits.py), one owner rule at a time; the board's
+WAITING, longest first by owner; and Prime's claim, which holds an item without its seat."""
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from http.client import CONFLICT, OK
+from typing import Any
+
+import pytest
+from conftest import Keys, record, up_seat
+from fastapi.testclient import TestClient
+
+from ashigaru.desk import dispatch, store, waits
+
+JOSUI, MINE = "Josui Prime", "Exedore 1 - Max"
+SINCE, LATER = "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"
+
+
+def ago(**span: float) -> str:
+    return (datetime.now(UTC) - timedelta(**span)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def row(**fields: Any) -> dict[str, Any]:
+    """An open auto item as store.check reads it, queued in a lane, `fields` over it."""
+    return {
+        "id": "a1",
+        "state": "queued",
+        "mode": "auto",
+        "lane": "exedore-max",
+        "seat": None,
+        "pr": None,
+        "after": [],
+        "extra": {},
+        "wrap": None,
+        "question": None,
+        "question_at": None,
+        "blocked_on": None,
+        "blocked_reason": None,
+        "assigned_at": None,
+        "queued_at": None,
+        "updated_at": SINCE,
+        **fields,
+    }
+
+
+def seat_row(**fields: Any) -> dict[str, Any]:
+    return {"name": MINE, "turn": "active", "owner": None, "waiting_on": None, "updated_at": LATER, **fields}
+
+
+# One rule at a time: (item, facts) -> owner
+
+RULES = [
+    ("question", row(question="which?", question_at=LATER), {}, "scott", LATER),
+    ("blocked-on-scott", row(state="blocked", blocked_on="scott"), {}, "scott", SINCE),
+    ("blocked-on-seat", row(state="blocked", blocked_on="seat"), {}, "seat", SINCE),
+    ("blocked-auto-unnamed", row(state="blocked"), {}, "prime", SINCE),
+    ("blocked-manual-unnamed", row(state="blocked", mode="manual"), {}, "scott", SINCE),
+    ("release-in-flight", row(state="review"), {"flying": ("o/r 1.2.0", LATER)}, "machine", LATER),
+    ("triage", row(state="triage"), {}, "prime", SINCE),
+    ("triage-held", row(state="triage", extra={"triage": {"awaiting": "held"}}), {}, "scott", SINCE),
+    ("triage-approval", row(state="triage", extra={"triage": {"awaiting": "approval"}}), {}, "scott", SINCE),
+    (
+        "triage-writers-pr",
+        row(state="triage", extra={"trusted": True, "triage": {"awaiting": "approval"}}),
+        {},
+        "prime",
+        SINCE,
+    ),
+    ("proposed", row(state="proposed"), {}, "scott", SINCE),
+    ("held-for-maintainer", row(extra={"trusted": False}), {}, "scott", SINCE),
+    ("over-envelope", row(state="working", seat=MINE, extra={"stop": {"level": 1}}), {}, "prime", SINCE),
+    (
+        "xl-checkpoint",
+        row(state="working", seat=MINE, extra={"stop": {"level": 2, "checkpoint": True}}),
+        {},
+        "scott",
+        SINCE,
+    ),
+    (
+        "prime-claimed",
+        row(state="working", extra={"claimed": {"by": JOSUI, "at": LATER}}),
+        {},
+        "prime",
+        LATER,
+    ),
+    ("seat-holds", row(state="working", seat=MINE, assigned_at=LATER), {"seat": seat_row()}, "seat", LATER),
+    (
+        "manual-seat-asks-scott",
+        row(state="working", seat=MINE, mode="manual"),
+        {"seat": seat_row(turn="idle", waiting_on="ok to merge?")},
+        "scott",
+        LATER,
+    ),
+    ("on-primes-seat", row(state="working", seat=JOSUI, assigned_at=LATER), {"seat": None}, "prime", LATER),
+    ("review-checks-running", row(state="review", pr="o/r#1"), {"pending": LATER}, "machine", LATER),
+    ("review", row(state="review", pr="o/r#1"), {}, "prime", SINCE),
+    ("queued-after", row(after=["a0"]), {"undone": ["a0"]}, "seat", SINCE),
+    ("queued-no-lane", row(lane=None), {}, "prime", SINCE),
+    ("queued-primes-lane", row(lane="prime"), {}, "prime", SINCE),
+    ("queued-manual", row(mode="manual"), {}, "scott", SINCE),
+    ("queued-in-lane", row(queued_at=LATER), {}, "seat", LATER),
+]
+
+
+@pytest.mark.parametrize(
+    ("item", "facts", "owner", "since"), [rule[1:] for rule in RULES], ids=[r[0] for r in RULES]
+)
+def test_each_open_item_names_who_it_waits_on_and_since_when(
+    item: dict[str, Any], facts: dict[str, Any], owner: str, since: str
+) -> None:
+    found = waits.derive(item, {"since": SINCE, **facts})
+    assert found is not None
+    assert (found["waiting_on"], found["waiting_since"]) == (owner, since)
+    assert found["waiting_why"]
+
+
+@pytest.mark.parametrize(
+    "item", [row(state="done"), row(state="wontdo"), row(state="working", wrap="cleared")]
+)
+def test_a_closed_or_cleared_item_waits_on_nobody(item: dict[str, Any]) -> None:
+    assert waits.derive(item, {}) is None
+
+
+def test_the_board_leads_with_the_owner_whose_wait_is_longest() -> None:
+    rows = [
+        {"id": "a1", "waiting_on": "seat", "waiting_since": "2026-12-01T05:00:00Z"},
+        {"id": "a2", "waiting_on": "scott", "waiting_since": "2026-12-01T03:00:00Z"},
+        {"id": "a3", "waiting_on": "seat", "waiting_since": "2026-12-01T01:00:00Z"},
+        {"id": "a4", "waiting_on": None, "waiting_since": None},
+    ]
+    found = waits.longest(rows)
+    assert [(group["owner"], [item["id"] for item in group["items"]]) for group in found] == [
+        ("seat", ["a3", "a1"]),
+        ("scott", ["a2"]),
+    ]
+
+
+# From the store: the facts annotate reads
+
+
+def make(client: TestClient, **fields: Any) -> str:
+    return str(record(client, {"task": "t", "lane": "exedore-max", **fields}).json()["id"])
+
+
+def waiting(conn: sqlite3.Connection, item_id: str) -> tuple[str | None, str | None]:
+    found = waits.annotate(conn, [store.get_item(conn, item_id)])[0]
+    return found["waiting_on"], found["waiting_why"]
+
+
+def test_an_item_after_an_undone_one_waits_on_its_seat_and_after_a_done_one_on_the_lane(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    first = make(client)
+    then = make(client, after=[first])
+    assert waiting(conn, then) == ("seat", f"after {first}")
+    with store.transaction(conn):
+        store.update_item(conn, first, {"state": "done"}, JOSUI)
+    assert waiting(conn, then) == ("seat", "next free seat in exedore-max")
+
+
+def test_a_review_whose_pr_checks_run_waits_on_the_machine_then_on_prime(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = make(client, state="review", pr="o/r#7")
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, source, seen_at)"
+        " VALUES ('o/r#7', 'o/r', 'pr', 'open', 'abc', 'test', ?)",
+        (store.now(),),
+    )
+    check = "INSERT INTO ci_checks VALUES ('o/r', 'abc', 'k', 'ci', ?, 'r', NULL, 'test', ?, ?)"
+    conn.execute(check, ("pending", store.now(), store.now()))
+    assert waiting(conn, work) == ("machine", "checks running on o/r#7")
+    conn.execute("UPDATE ci_checks SET verdict = 'success'")
+    assert waiting(conn, work) == ("prime", "in review, Prime lands it")
+
+
+def test_an_item_whose_release_is_in_flight_waits_on_the_machine(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = make(client, state="review")
+    conn.execute(
+        "INSERT INTO releases (repo, version, item, started_at, started_by) VALUES ('o/r', '1.2.0', ?, ?, ?)",
+        (work, LATER, JOSUI),
+    )
+    found = waits.annotate(conn, [store.get_item(conn, work)])[0]
+    assert (found["waiting_on"], found["waiting_since"]) == ("machine", LATER)
+
+
+def test_status_and_work_carry_the_wait_for_every_open_item(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    blocked, queued = make(client), make(client, lane=None)
+    with store.transaction(conn):
+        store.update_item(
+            conn, blocked, {"state": "blocked", "blocked_reason": "a key", "blocked_on": "scott"}, JOSUI
+        )
+    work = {row["id"]: row["waiting_on"] for row in dispatch.work(conn)["items"]}
+    assert work == {blocked: "scott", queued: "prime"}
+    board = dispatch.status(conn, settle=False)["waiting"]
+    assert {group["owner"]: [item["id"] for item in group["items"]] for group in board} == {
+        "scott": [blocked],
+        "prime": [queued],
+    }
+
+
+# Prime's claim
+
+
+def test_prime_claims_a_queued_item_working_on_no_seat_beside_scotts_hold(
+    client: TestClient, conn: sqlite3.Connection, keys: Keys
+) -> None:
+    up_seat(conn, JOSUI, lane="prime")
+    held = make(client, mode="manual", lane="prime", assign={"seat": JOSUI})
+    work = make(client, lane=None)
+    found = client.post(f"/v1/items/{work}/claim", headers=keys[JOSUI])
+    assert found.status_code == OK
+    item = found.json()
+    assert (item["state"], item["seat"], item["lane"], item["extra"]["claimed"]["by"]) == (
+        "working",
+        None,
+        "prime",
+        JOSUI,
+    )
+    assert store.get_seat(conn, JOSUI)["item"] == held
+    assert waiting(conn, work) == ("prime", "Prime is working it")
+    assert client.get("/v1/status", headers=keys[JOSUI]).json()["waiting"]
+
+
+def test_prime_claims_an_item_in_triage_unless_triage_holds_it_for_scott(
+    client: TestClient, conn: sqlite3.Connection, keys: Keys
+) -> None:
+    open_triage = make(client, state="triage")
+    assert client.post(f"/v1/items/{open_triage}/claim", headers=keys[JOSUI]).json()["state"] == "working"
+    held = make(client, state="triage")
+    conn.execute("""UPDATE items SET extra = '{"triage": {"awaiting": "held"}}' WHERE id = ?""", (held,))
+    assert client.post(f"/v1/items/{held}/claim", headers=keys[JOSUI]).status_code == CONFLICT
+
+
+@pytest.mark.parametrize("fields", [{"mode": "manual"}, {"state": "blocked"}, {"state": "done"}])
+def test_prime_does_not_claim_scotts_work_or_an_item_not_waiting_in_the_queue(
+    client: TestClient, keys: Keys, fields: dict[str, Any]
+) -> None:
+    work = make(client, **fields)
+    assert client.post(f"/v1/items/{work}/claim", headers=keys[JOSUI]).status_code == CONFLICT
+
+
+def test_prime_does_not_claim_an_item_a_seat_holds(
+    client: TestClient, conn: sqlite3.Connection, keys: Keys
+) -> None:
+    up_seat(conn, MINE, lane="exedore-max")
+    work = make(client, assign={"seat": MINE})
+    assert client.post(f"/v1/items/{work}/claim", headers=keys[JOSUI]).status_code == CONFLICT
+
+
+def test_an_open_pr_whose_items_are_all_closed_waits_on_prime(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    done, live = make(client), make(client)
+    with store.transaction(conn):
+        store.update_item(conn, done, {"state": "done"}, JOSUI)
+    for key in ("o/r#8", "o/r#9"):
+        conn.execute(
+            "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, title, source, seen_at)"
+            " VALUES (?, 'o/r', 'story', 'open', 'abc', 'a follow-up', 'test', ?)",
+            (key, store.now()),
+        )
+    with store.transaction(conn):
+        store.link_subject(conn, "o/r#8", done, JOSUI)
+        store.link_subject(conn, "o/r#9", live, JOSUI)
+    found = waits.stranded_prs(conn)
+    assert [(row["id"], row["waiting_on"]) for row in found] == [("o/r#8", "prime")]
+    assert done in found[0]["waiting_why"]
+    assert [row["id"] for row in dispatch.work(conn)["stranded_prs"]] == ["o/r#8"]
+    prime = next(
+        group for group in dispatch.status(conn, settle=False)["waiting"] if group["owner"] == "prime"
+    )
+    assert "o/r#8" in [row["id"] for row in prime["items"]]

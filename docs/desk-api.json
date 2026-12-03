@@ -207,6 +207,14 @@
               }
             ],
             "description": "The last sweep, so a person sees the fallback alive."
+          },
+          "waiting": {
+            "description": "WAITING: every open item by who it waits on, the owner with the longest wait first.",
+            "items": {
+              "$ref": "#/components/schemas/WaitGroup"
+            },
+            "title": "Waiting",
+            "type": "array"
           }
         },
         "required": [
@@ -1077,6 +1085,48 @@
           "task": {
             "title": "Task",
             "type": "string"
+          },
+          "waiting_on": {
+            "anyOf": [
+              {
+                "enum": [
+                  "scott",
+                  "prime",
+                  "seat",
+                  "machine"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who the item waits on (waits.py); null for a closed one.",
+            "title": "Waiting On"
+          },
+          "waiting_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it entered that wait.",
+            "title": "Waiting Since"
+          },
+          "waiting_why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The wait in a few words.",
+            "title": "Waiting Why"
           },
           "wrap": {
             "anyOf": [
@@ -4052,6 +4102,14 @@
             "title": "Seats",
             "type": "array"
           },
+          "stranded_prs": {
+            "description": "Open PRs whose linked items are all closed: Prime's to merge or close, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/WaitRow"
+            },
+            "title": "Stranded Prs",
+            "type": "array"
+          },
           "summary": {
             "$ref": "#/components/schemas/SeatSummary"
           },
@@ -5363,6 +5421,147 @@
         ],
         "title": "Verdict",
         "type": "string"
+      },
+      "WaitGroup": {
+        "description": "One owner's waits, the longest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WaitRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "owner": {
+            "enum": [
+              "scott",
+              "prime",
+              "seat",
+              "machine"
+            ],
+            "title": "Owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "items"
+        ],
+        "title": "WaitGroup",
+        "type": "object"
+      },
+      "WaitRow": {
+        "description": "An open item on the board's WAITING, or an open PR whose items are all closed (`id` the PR, no\nstate): who it waits on, since when, and why.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Mode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr"
+          },
+          "seat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seat"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/State"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          },
+          "waiting_on": {
+            "anyOf": [
+              {
+                "enum": [
+                  "scott",
+                  "prime",
+                  "seat",
+                  "machine"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who the item waits on (waits.py); null for a closed one.",
+            "title": "Waiting On"
+          },
+          "waiting_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it entered that wait.",
+            "title": "Waiting Since"
+          },
+          "waiting_why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The wait in a few words.",
+            "title": "Waiting Why"
+          }
+        },
+        "required": [
+          "id",
+          "task",
+          "state",
+          "seat",
+          "mode"
+        ],
+        "title": "WaitRow",
+        "type": "object"
       },
       "WaitsOn": {
         "properties": {
@@ -7335,7 +7534,7 @@
     },
     "/v1/items/{item_id}/claim": {
       "post": {
-        "description": "desk_claim: the calling seat takes a queued, unowned, auto item in its lane whose `after` items\nare done. Atomic: of two seats claiming one item, one gets 409. The seat must be free, unheld and\nin a lane; an item with no lane is never claimed, only assigned.",
+        "description": "desk_claim: the calling seat takes a queued, unowned, auto item in its lane whose `after` items\nare done. Atomic: of two seats claiming one item, one gets 409. The seat must be free, unheld and\nin a lane; an item with no lane is never claimed, only assigned. Josui Prime claims an auto item to\nwork it itself (dispatch.prime_claim): working on no seat, so Prime's own seat keeps Scott's hold.",
         "operationId": "claim_v1_items__item_id__claim_post",
         "parameters": [
           {

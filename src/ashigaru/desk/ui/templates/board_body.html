@@ -1,4 +1,18 @@
 {% from "_actions.html" import forms %}
+{% for group in waiting %}
+<div class="attn waiting">
+  <div class="attn-head"><h2>{{ group.title }}</h2>{% if group.more %}<span class="label">{{ group.more }} more</span>{% endif %}</div>
+  <div class="attn-list">
+    {% for w in group.rows %}
+    <div class="ask linked">
+      <p><strong><a href="{{ w.href }}">{{ w.task }}</a></strong> <span class="id">{{ w.id }}</span> <span class="label">{{ w.age }}</span></p>
+      {% if w.why %}<p class="why">{{ w.why }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endfor %}
+
 <div class="attn">
   <div class="attn-head"><h2>Needs you</h2><span class="label">{{ needs|length }} waiting</span></div>
   {% if needs %}
