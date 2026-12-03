@@ -22,7 +22,7 @@ off). Each pass, for a forge that cuts (forges.Cutting):
    green on every check the Desk holds is read back and merged, pinned to its head, when it comes
    from `ashigaru/release-<version>` in the repo itself (never a fork's branch of that name), every
    check its base branch requires has passed, nobody flagged it (FLAGS), nobody's latest review
-   requests changes, and its author is a bot that may write to the repo (the App's own). The line
+   requests changes, and its author is a trusted bot (ASHIGARU_FORGE_AUTHORS: the App's own). The line
    cap of automerge.py does not apply: the bot wrote it from the CHANGELOG. Each judgment is kept on
    the lease (`judged` {sha, at, why}); a head is judged again once another check lands on it. A
    merge ends the lease `merged` at once; sdlc's `write` job tags it.
@@ -31,8 +31,9 @@ off). Each pass, for a forge that cuts (forges.Cutting):
    the CONTAINER name, which is not always the unit's), a forge that files tickets (forges.Filing,
    RT) creates one in the DEPLOY queue, its body `service:`, `repo:` and `commit:` (40 characters),
    and nothing else; the lease keeps the key as `deploy`. The deploy robot deploys it. A ticket is
-   claimed before it is filed (`deploy` = FILING), so two passes never file two; one whose filing
-   failed is released for the next pass.
+   claimed before it is filed (`deploy` = `filing:<when>`), so two passes never file two; one whose
+   filing failed is released for the next pass, and one left claimed past STALE (the Desk stopped
+   mid-filing) is taken again.
 
 Every forge call runs outside any transaction. A webhook delivery wakes the cutter (`kick`), a
 writeback.Finisher over `run`; each sweep run is the retry.
@@ -64,8 +65,10 @@ HELD = "release-held"
 SERVICES = "deploy-services"
 """The deploy robot's registry as the Desk reads it: `{"owner/repo": "container"}`."""
 DEPLOY_QUEUE = "Deploy"
-FILING = "filing"
-"""A lease's `deploy` while its ticket is being filed."""
+FILING = "filing:"
+"""A lease's `deploy` while its ticket is being filed, followed by when it was claimed."""
+STALE = timedelta(minutes=30)
+"""A filing claimed this long ago was cut short (the Desk stopped mid-filing): it is taken again."""
 HOLD = timedelta(hours=1)
 ACTOR = "desk"
 DRAINING = (State.QUEUED, State.TRIAGE, State.ASSIGNED, State.WORKING)
@@ -74,7 +77,7 @@ HANDED = timedelta(days=7)
 """How long after a lease merged the Desk still reads its commit."""
 BRANCH = "ashigaru/release-{version}"
 BOT = "[bot]"
-"""A release PR's author is an App's bot that may write to the repo, as intake's lease_of claims one."""
+"""A release PR's author is an App's bot the Desk trusts by name (ASHIGARU_FORGE_AUTHORS)."""
 FEATURE = re.compile(r"^### (?:Added|Changed|Deprecated)\b", re.MULTILINE)
 BREAKING = re.compile(r"\bBREAKING\b|^### Removed\b", re.MULTILINE)
 NOT_GREEN = ", ".join(f"'{verdict}'" for verdict in sorted(ci.NOT_GREEN))
@@ -114,10 +117,15 @@ UNREAD = f"""
 """
 UNFILED = f"""
     SELECT id, repo, version, merged_commit FROM releases
-    WHERE started_by = '{ACTOR}' AND ended_why = 'merged' AND merged_commit IS NOT NULL AND deploy IS NULL
+    WHERE started_by = '{ACTOR}' AND ended_why = 'merged' AND merged_commit IS NOT NULL
+      AND (deploy IS NULL OR deploy LIKE '{FILING}%' AND deploy < :stale)
     ORDER BY id
 """
-CLAIM_DEPLOY = f"UPDATE releases SET deploy = '{FILING}' WHERE id = ? AND deploy IS NULL"
+"""Merged leases with no deploy ticket, or whose filing was cut short (claimed before `stale`)."""
+CLAIM_DEPLOY = f"""
+    UPDATE releases SET deploy = :claim
+    WHERE id = :id AND (deploy IS NULL OR deploy LIKE '{FILING}%' AND deploy < :stale)
+"""
 SET_DEPLOY = "UPDATE releases SET deploy = ? WHERE id = ?"
 SET_COMMIT = "UPDATE releases SET merged_commit = ? WHERE id = ? AND merged_commit IS NULL"
 SET_JUDGED = "UPDATE releases SET judged = ? WHERE id = ? AND ended_at IS NULL"
@@ -271,8 +279,11 @@ def refusal(pull: Any, repo: str, sha: str, version: str, required: dict[str, An
     return next((why for refused, why in reasons if refused), None)
 
 
-def _merge(conn: sqlite3.Connection, forge: Cutting, token: Token, row: sqlite3.Row) -> bool:
-    """Judge one lease's release PR and merge it when `refusal` passes; True when it merged."""
+def _merge(
+    conn: sqlite3.Connection, forge: Cutting, token: Token, row: sqlite3.Row, authors: frozenset[str]
+) -> bool:
+    """Judge one lease's release PR and merge it when `refusal` passes and its author is a bot in
+    `authors`; True when it merged."""
     where = forge.locate(row["pr"])
     if where is None:
         return False
@@ -286,8 +297,8 @@ def _merge(conn: sqlite3.Connection, forge: Cutting, token: Token, row: sqlite3.
             LOG.warning("required checks of %s unread: %s", row["pr"], writeback.failed(error))
             required = None
         why = refusal(pull, repo, row["sha"], row["version"], required)
-        if why is None and not (pull.author.endswith(BOT) and forge.may_write(repo, pull.author, token)):
-            why = f"its author {pull.author} is not the release bot"
+        if why is None and not (pull.author.endswith(BOT) and pull.author in authors):
+            why = f"its author {pull.author} is not a trusted bot"
     if why is None and not forge.merge(repo, number, row["sha"], token):
         why = "the forge would not merge it"
     with store.transaction(conn):
@@ -330,12 +341,14 @@ def hand_over(conn: sqlite3.Connection, forge: Filing, token: Token) -> tuple[li
     """File a deploy ticket for each merged lease of a registered service. Returns (the tickets filed,
     what failed)."""
     registry, filed, errors = services(conn), [], []
-    for row in conn.execute(UNFILED).fetchall():
+    stale = FILING + (datetime.now(UTC) - STALE).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for row in conn.execute(UNFILED, {"stale": stale}).fetchall():
         service = registry.get(row["repo"])
         if service is None:
             continue
         with store.transaction(conn):
-            if not conn.execute(CLAIM_DEPLOY, (row["id"],)).rowcount:
+            claim = {"id": row["id"], "claim": FILING + store.now(), "stale": stale}
+            if not conn.execute(CLAIM_DEPLOY, claim).rowcount:
                 continue
         try:
             subject = f"Deploy {service} {row['version']}"
@@ -352,9 +365,11 @@ def hand_over(conn: sqlite3.Connection, forge: Filing, token: Token) -> tuple[li
     return filed, errors
 
 
-def release(conn: sqlite3.Connection, forge: Cutting, token: Token) -> tuple[list[str], list[str]]:
-    """Cut each due repo, merge each green release PR, and read the commits merged leases merged as.
-    Returns (the versions cut and PRs merged, what failed)."""
+def release(
+    conn: sqlite3.Connection, forge: Cutting, token: Token, authors: frozenset[str]
+) -> tuple[list[str], list[str]]:
+    """Cut each due repo, merge each green release PR a bot in `authors` opened, and read the commits
+    merged leases merged as. Returns (the versions cut and PRs merged, what failed)."""
     done: list[str] = []
     errors: list[str] = []
     started = datetime.now(UTC)
@@ -366,7 +381,7 @@ def release(conn: sqlite3.Connection, forge: Cutting, token: Token) -> tuple[lis
             errors.append(f"cut {repo}: {writeback.failed(error)}")
     for row in conn.execute(MERGING).fetchall():
         try:
-            if _merge(conn, forge, token, row):
+            if _merge(conn, forge, token, row, authors):
                 done.append(row["pr"])
         except (OSError, ValueError) as error:
             errors.append(f"merge {row['pr']}: {writeback.failed(error)}")
@@ -374,12 +389,15 @@ def release(conn: sqlite3.Connection, forge: Cutting, token: Token) -> tuple[lis
     return done, errors
 
 
-def run(conn: sqlite3.Connection, forge: Forge, token: Token) -> tuple[list[str], list[str]]:
-    """One pass for this forge: `release` on a forge that cuts; `hand_over` on one that files. Returns
-    (what it did: versions cut, PRs merged, tickets filed; what failed). Nothing while the mark is off."""
+def run(
+    conn: sqlite3.Connection, forge: Forge, token: Token, authors: frozenset[str] = frozenset()
+) -> tuple[list[str], list[str]]:
+    """One pass for this forge: `release` on a forge that cuts, merging only a release PR a bot in
+    `authors` (the forge's trusted authors) opened; `hand_over` on one that files. Returns (what it
+    did: versions cut, PRs merged, tickets filed; what failed). Nothing while the mark is off."""
     if not enabled(conn):
         return [], []
-    passes = [release(conn, forge, token)] if isinstance(forge, Cutting) else []
+    passes = [release(conn, forge, token, authors)] if isinstance(forge, Cutting) else []
     if isinstance(forge, Filing):
         passes.append(hand_over(conn, forge, token))
     done = [each for did, _ in passes for each in did]

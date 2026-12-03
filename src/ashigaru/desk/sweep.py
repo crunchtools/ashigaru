@@ -534,7 +534,7 @@ def _write_back(conn: sqlite3.Connection, settings: Settings, counts: Counts) ->
         writeback.name(conn, forge, settings.token),
         writeback.finish(conn, forge, settings.token),
         automerge.run(conn, forge, settings.token),
-        cuts.run(conn, forge, settings.token),
+        cuts.run(conn, forge, settings.token, settings.authors),
     ):
         counts.errors += failed
 

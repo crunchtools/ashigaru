@@ -19,6 +19,7 @@ from ashigaru.desk.model import Kind, Verdict
 
 REPO = "example-org/widgets"
 BOT = "ashigaru-example[bot]"
+AUTHORS = frozenset({BOT})
 HEAD, MERGED = "b" * 40, "c" * 40
 RELEASED_AT, MERGED_AT = "2026-11-01T00:00:00Z", "2026-11-20T00:00:00Z"
 CHANGELOG = """# Changelog
@@ -50,7 +51,6 @@ class Forge(GitHub):
         self.requires: dict[str, Verdict] = {"sdlc ci": Verdict.SUCCESS}
         self.merged: list[tuple[str, int, str]] = []
         self.trees = 0
-        self.writer = True
 
     def released_at(self, repo: str, token: Any) -> str | None:
         return self.since
@@ -75,9 +75,6 @@ class Forge(GitHub):
 
     def required(self, repo: str, sha: str, branch: str | None, token: Any) -> tuple[str, dict[str, Verdict]]:
         return branch or "main", self.requires
-
-    def may_write(self, repo: str, account: str, token: Any) -> bool:
-        return self.writer
 
     def merge(self, repo: str, number: int, sha: str, token: Any) -> bool:
         self.merged.append((repo, number, sha))
@@ -157,11 +154,11 @@ def test_from_the_last_merge_to_a_filed_deploy_ticket(client: TestClient, conn: 
     switch(conn)
     forge, tracker = Forge(), Tracker()
 
-    assert cuts.run(conn, forge, "token") == ([], []), "the repo's queue has not drained"
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []), "the repo's queue has not drained"
     assert forge.dispatched == [] and forge.trees == 0
 
     conn.execute("UPDATE items SET state = 'done' WHERE id = ?", (last,))  # the last merge lands, wrapped
-    assert cuts.run(conn, forge, "token") == ([f"{REPO} 1.3.0"], [])
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([f"{REPO} 1.3.0"], [])
     includes = f"Includes: {first}, {last}"
     assert forge.dispatched == [(REPO, {"version": "1.3.0", "item": last, "includes": includes})]
     taken = lease(conn)
@@ -171,14 +168,14 @@ def test_from_the_last_merge_to_a_filed_deploy_ticket(client: TestClient, conn: 
         [first, last],
         None,
     )
-    assert cuts.run(conn, forge, "token") == ([], []), "one release in flight"
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []), "one release in flight"
 
     assert deliver(conn, release_pr()) == last, "the bot's PR is the lease's"
     assert lease(conn)["pr"] == f"{REPO}#90"
     green(conn, "pending")
-    assert cuts.run(conn, forge, "token") == ([], []) and forge.merged == [], "not green yet"
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []) and forge.merged == [], "not green yet"
     green(conn)
-    assert cuts.run(conn, forge, "token") == ([f"{REPO}#90"], [])
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([f"{REPO}#90"], [])
     assert forge.merged == [(REPO, 90, HEAD)]
     ended = lease(conn)
     assert (ended["ended_why"], ended["merged_commit"], ended["deploy"]) == ("merged", MERGED, None)
@@ -189,7 +186,7 @@ def test_from_the_last_merge_to_a_filed_deploy_ticket(client: TestClient, conn: 
     assert lease(conn)["deploy"] == "RT#901"
     assert cuts.run(conn, tracker, "token") == ([], []), "one ticket per release"
     assert store.release_of(conn, first) == f"{REPO} 1.3.0", "the batch shipped: sealed"
-    assert cuts.run(conn, forge, "token") == ([], []), "nothing left to cut"
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []), "nothing left to cut"
 
 
 @pytest.mark.parametrize("value", [None, "off", "yes"])
@@ -198,7 +195,7 @@ def test_the_mark_is_the_off_switch(client: TestClient, conn: sqlite3.Connection
     if value is not None:
         switch(conn, value)
     forge = Forge()
-    assert cuts.run(conn, forge, "token") == ([], []) and forge.trees == 0
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []) and forge.trees == 0
 
 
 def test_release_now_skips_the_wait(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -207,7 +204,7 @@ def test_release_now_skips_the_wait(client: TestClient, conn: sqlite3.Connection
     switch(conn)
     store.set_mark(conn, cuts.NOW, f"other/repo, {REPO.upper()}", "Scott")
     forge = Forge()
-    assert cuts.run(conn, forge, "token") == ([f"{REPO} 1.3.0"], [])
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([f"{REPO} 1.3.0"], [])
     assert (store.get_mark(conn, cuts.NOW) or {})["value"] == "other/repo", "asked once, done once"
 
 
@@ -217,13 +214,13 @@ def test_a_refused_preflight_holds_the_repo_until_its_batch_changes(
     work(client, conn, 11)
     switch(conn)
     forge = Forge({**FILES, "CHANGELOG.md": "## [Unreleased]\n\n## [1.2.0]\n"})
-    assert cuts.run(conn, forge, "token") == ([], [])
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], [])
     held = json.loads((store.get_mark(conn, cuts.HELD) or {})["value"])[REPO]
     assert "nothing under `## [Unreleased]`" in held["why"] and forge.dispatched == []
-    assert cuts.run(conn, forge, "token") == ([], []) and forge.trees == 1, "held: not read again"
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []) and forge.trees == 1, "held: not read again"
     forge.files["CHANGELOG.md"] = CHANGELOG
     work(client, conn, 12)
-    assert cuts.run(conn, forge, "token") == ([f"{REPO} 1.3.0"], []), "a new merge reads it again"
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([f"{REPO} 1.3.0"], []), "a new merge reads it again"
     assert REPO not in json.loads((store.get_mark(conn, cuts.HELD) or {})["value"])
 
 
@@ -232,13 +229,13 @@ def test_release_now_set_after_a_hold_reads_it_again(client: TestClient, conn: s
     switch(conn)
     forge = Forge()
     forge.dispatching = False
-    assert cuts.run(conn, forge, "token") == ([], [])
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], [])
     forge.dispatching = True
-    assert cuts.run(conn, forge, "token") == ([], []), "held"
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []), "held"
     conn.execute("UPDATE marks SET value = json_set(value, '$.\"' || ? || '\".at', '2000-01-01T00:00:00Z')"
                  " WHERE name = ?", (REPO, cuts.HELD))  # fmt: skip
     store.set_mark(conn, cuts.NOW, REPO, "Scott")
-    assert cuts.run(conn, forge, "token") == ([f"{REPO} 1.3.0"], [])
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([f"{REPO} 1.3.0"], [])
 
 
 def test_nothing_merged_since_the_last_release_is_not_cut(
@@ -248,7 +245,7 @@ def test_nothing_merged_since_the_last_release_is_not_cut(
     switch(conn)
     forge = Forge()
     forge.since = "2026-11-30T00:00:00Z"
-    assert cuts.run(conn, forge, "token") == ([], []) and forge.dispatched == []
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []) and forge.dispatched == []
 
 
 def test_a_refused_dispatch_ends_the_lease(client: TestClient, conn: sqlite3.Connection) -> None:
@@ -256,7 +253,7 @@ def test_a_refused_dispatch_ends_the_lease(client: TestClient, conn: sqlite3.Con
     switch(conn)
     forge = Forge()
     forge.refuse = True
-    done, errors = cuts.run(conn, forge, "token")
+    done, errors = cuts.run(conn, forge, "token", AUTHORS)
     assert done == [] and len(errors) == 1 and errors[0].startswith(f"cut {REPO}: ")
     assert lease(conn)["ended_why"] == "dispatch-failed"
 
@@ -267,7 +264,8 @@ def test_a_refused_dispatch_ends_the_lease(client: TestClient, conn: sqlite3.Con
         ({"head_ref": "ashigaru/release-1.3.1"}, {}, "it is not from ashigaru/release-1.3.0"),
         ({"head_repo": "someone/widgets"}, {}, f"its branch is not in {REPO}: a fork's"),
         ({"head_repo": None}, {}, f"its branch is not in {REPO}: a fork's"),
-        ({"author": "a-writer"}, {}, "its author a-writer is not the release bot"),
+        ({"author": "a-writer"}, {}, "its author a-writer is not a trusted bot"),
+        ({"author": "another-app[bot]"}, {}, "its author another-app[bot] is not a trusted bot"),
         ({"labels": frozenset({"needs-human"})}, {}, "flagged needs-human"),
         ({}, {"sdlc ci": Verdict.FAILURE}, "required checks not green: sdlc ci"),
         ({"changes_requested": frozenset({"a"})}, {}, "changes requested by a"),
@@ -279,11 +277,11 @@ def test_a_release_pr_that_fails_a_rule_is_left_for_prime(
     work(client, conn, 11)
     switch(conn)
     forge = Forge()
-    cuts.run(conn, forge, "token")
+    cuts.run(conn, forge, "token", AUTHORS)
     deliver(conn, release_pr())
     green(conn)
     forge.pr, forge.requires = dataclasses.replace(forge.pr, **pull), required
-    assert cuts.run(conn, forge, "token") == ([], []) and forge.merged == []
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []) and forge.merged == []
     judged = json.loads(lease(conn)["judged"])
     assert (judged["sha"], judged["merged"], judged["why"]) == (HEAD, False, why)
     assert lease(conn)["ended_at"] is None
@@ -293,10 +291,10 @@ def test_a_repo_not_in_the_registry_gets_no_ticket(client: TestClient, conn: sql
     work(client, conn, 11)
     switch(conn)
     forge, tracker = Forge(), Tracker()
-    cuts.run(conn, forge, "token")
+    cuts.run(conn, forge, "token", AUTHORS)
     deliver(conn, release_pr())
     green(conn)
-    cuts.run(conn, forge, "token")
+    cuts.run(conn, forge, "token", AUTHORS)
     assert cuts.run(conn, tracker, "token") == ([], []) and tracker.filed == []
 
 
@@ -323,13 +321,28 @@ def test_a_failed_filing_is_filed_again_once(client: TestClient, conn: sqlite3.C
     store.set_mark(conn, cuts.SERVICES, json.dumps({REPO: "widgets-web"}), "Josui Prime")
     switch(conn)
     forge, tracker = Forge(), Tracker()
-    cuts.run(conn, forge, "token")
+    cuts.run(conn, forge, "token", AUTHORS)
     deliver(conn, release_pr())
     green(conn)
-    cuts.run(conn, forge, "token")
+    cuts.run(conn, forge, "token", AUTHORS)
     tracker.down = 1
     done, errors = cuts.run(conn, tracker, "token")
     assert (done, errors) == ([], [f"deploy ticket for {REPO} 1.3.0: OSError"])
     assert lease(conn)["deploy"] is None, "the claim is let go"
     assert cuts.run(conn, tracker, "token") == (["RT#901"], [])
     assert cuts.run(conn, tracker, "token") == ([], []) and len(tracker.filed) == 1
+
+
+def test_a_filing_cut_short_is_taken_again(client: TestClient, conn: sqlite3.Connection) -> None:
+    work(client, conn, 11)
+    store.set_mark(conn, cuts.SERVICES, json.dumps({REPO: "widgets-web"}), "Josui Prime")
+    switch(conn)
+    forge, tracker = Forge(), Tracker()
+    cuts.run(conn, forge, "token", AUTHORS)
+    deliver(conn, release_pr())
+    green(conn)
+    cuts.run(conn, forge, "token", AUTHORS)
+    conn.execute("UPDATE releases SET deploy = ?", (cuts.FILING + store.now(),))
+    assert cuts.run(conn, tracker, "token") == ([], []), "another pass is filing it"
+    conn.execute("UPDATE releases SET deploy = ?", (cuts.FILING + "2000-01-01T00:00:00Z",))
+    assert cuts.run(conn, tracker, "token") == (["RT#901"], []), "the Desk stopped mid-filing"

@@ -600,7 +600,8 @@ the lease claimed is green on every check the Desk holds, the Desk reads it
 back and squash-merges it pinned to its head when it comes from
 `ashigaru/release-<version>` in the repo itself (a fork's branch of that name never merges), every check its base branch requires passed, it
 carries no `needs-human` label, no reviewer's latest review requests
-changes and its author is a bot that may write to the repo (the App's own); the line cap of auto-merge does not apply. Each
+changes and its author is a bot among the forge's trusted authors
+(`ASHIGARU_FORGE_AUTHORS_GITHUB`, the App's own); the line cap of auto-merge does not apply. Each
 judgment is kept on the lease (`judged`), and a merge ends the lease `merged` at
 once. The lease then records the commit its PR merged as (`merged_commit`),
 and, for a repo the `deploy-services` mark names (`{"owner/repo": "container"}`,
