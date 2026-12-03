@@ -221,6 +221,13 @@ def _asked(conn: sqlite3.Connection) -> dict[str, str]:
     }
 
 
+def _spoke(event: dict[str, Any], me: str, asked: dict[str, str]) -> Last:
+    """Who spoke last once `event` is said: the Desk, with the item if it was an ask, or someone else."""
+    if event.get("sender") != me:
+        return Last()
+    return Last(desk=True, ask=asked.get(str(event.get("event_id"))))
+
+
 def heard(
     conn: sqlite3.Connection, events: Iterable[dict[str, Any]], me: str, scott: str, last: Last
 ) -> tuple[list[str], Last]:
@@ -229,14 +236,11 @@ def heard(
     replies, asked = [], _asked(conn)
     for event in events:
         sender, content = event.get("sender"), event.get("content") or {}
-        if sender == me:
-            last = Last(desk=True, ask=asked.get(str(event.get("event_id"))))
-            continue
         if sender == scott and content.get("msgtype") == "m.text":
             reply = answer(conn, str(content.get("body", "")), last)
             if reply is not None:
                 replies.append(reply)
-        last = Last()
+        last = _spoke(event, me, asked)
     return replies, last
 
 
@@ -252,7 +256,7 @@ def run(db_path: str, room: Room, scott: str) -> dict[str, list[str]]:
             last = Last(**mark.get("last", {}))
             replies, last = heard(conn, [] if first else events, me, scott, last)
             if first:  # where the room is, nothing more: what came before is not an answer
-                _, last = heard(conn, events[-1:], me, "", last)
+                last = _spoke(events[-1], me, _asked(conn)) if events else Last()
             mark = {"since": since, "last": dataclasses.asdict(last)}
             store.set_mark(conn, MARK, json.dumps(mark), ACTOR)
         done: dict[str, list[str]] = {"replied": replies, "sent": []}
