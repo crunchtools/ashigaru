@@ -50,7 +50,8 @@ class FakeRoom:
         return self.txns[txn]
 
     def say(self, sender: str, body: str) -> None:
-        self.timeline.append({"sender": sender, "content": {"msgtype": "m.text", "body": body}})
+        said = {"sender": sender, "content": {"msgtype": "m.text", "body": body}}
+        self.timeline.append(said | {"event_id": f"$e{len(self.timeline)}"})
 
     def said(self) -> list[str]:
         return [event["content"]["body"] for event in self.timeline if event["sender"] == ME]
@@ -164,6 +165,32 @@ def test_others_and_words_before_the_desk_watched_are_not_answers(
     assert item_of(conn, item)["state"] == "triage"
 
 
+def test_after_the_desks_own_reply_a_bare_word_asks_which(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path, room: FakeRoom
+) -> None:
+    first, second = asked_l(client, keys), asked_l(client, keys)
+    ran(db, room)
+    room.say(SCOTT, f"yes {first}")
+    ran(db, room)
+    room.say(SCOTT, "yes")  # after "Got it", not after second's ask: it may be his first again
+    assert ran(db, room)["replied"] == [f"Which one? Reply yes or no with its number: {second}."]
+    assert (item_of(conn, first)["state"], item_of(conn, second)["state"]) == ("queued", "triage")
+
+
+def test_a_bare_word_answers_the_ask_the_desk_sent_last(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path, room: FakeRoom
+) -> None:
+    first = asked_l(client, keys)
+    ran(db, room)
+    room.say(SCOTT, f"no {first}")
+    ran(db, room)
+    second = asked_l(client, keys)
+    ran(db, room)
+    room.say(SCOTT, "yes")
+    ran(db, room)
+    assert item_of(conn, second)["state"] == "queued"
+
+
 def test_with_two_asks_a_bare_word_asks_which_and_a_named_one_answers(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path, room: FakeRoom
 ) -> None:
@@ -260,7 +287,15 @@ def test_the_client_sends_with_its_token_and_follows_no_redirect() -> None:
 def test_the_mark_holds_where_the_room_was_read(conn: sqlite3.Connection, db: Path, room: FakeRoom) -> None:
     ran(db, room)
     mark = store.get_mark(conn, phone.MARK)
-    assert mark is not None and json.loads(mark["value"]) == {"since": "1", "spoke_last": False}
+    assert mark is not None
+    assert json.loads(mark["value"]) == {"since": "1", "last": {"desk": False, "ask": None}}
+
+
+def test_the_token_never_prints() -> None:
+    settings = phone.Settings(
+        homeserver="https://m.example.org", room="!r:x", token="syt_secret", scott=SCOTT
+    )
+    assert "syt_secret" not in repr(settings) and "syt_secret" not in str(settings)
 
 
 # The catalogue

@@ -5,8 +5,10 @@ triage.phone_ask). Every EVERY seconds, one pass (`run`):
 
 1. reads the room since the last pass (/sync, from the `phone` mark) and takes each answer of
    Scott's (`answer`): "yes" or "no", alone or with the item's id ("yes a2246"). A bare word answers
-   only when the Desk spoke last in the room and exactly one ask waits on him, since the room is the
-   one his texts to Josui Prime arrive in; otherwise the Desk asks which. An answer applies as
+   an ask only when the Desk's last message in the room was that ask and no other waits on him: the
+   room is the one his texts to Josui Prime arrive in, so a bare word after someone else spoke is not
+   the Desk's, and one after the Desk's own reply, or with two asks out, is ambiguous, so the Desk
+   asks which. An answer applies as
    triage's `reply` (triage.ruling), relayed by the Desk, and the Desk says what it did. The first
    pass only finds where the room is: nothing said before the Desk was watching is an answer;
 2. sends each ask not yet sent (`asks`) and records it (`sent`) on the item. Its transaction id is
@@ -62,7 +64,7 @@ ASKS = f"""
 class Settings:
     homeserver: str
     room: str
-    token: str
+    token: str = dataclasses.field(repr=False)
     scott: str
     """Scott's ID in the room: the bridge's stand-in for his number."""
     every: float = EVERY
@@ -171,28 +173,34 @@ def sent(conn: sqlite3.Connection, item_id: str, event: str) -> None:
     store.update_item(conn, item_id, {"extra": {**item["extra"], "triage": record}}, ACTOR, source="phone")
 
 
-def _chosen(
-    conn: sqlite3.Connection, named: str, spoke_last: bool
-) -> tuple[dict[str, Any] | None, str | None]:
+@dataclasses.dataclass
+class Last:
+    """Who spoke last in the room: the Desk (`desk`), and if its message was an ask, whose (`ask`)."""
+
+    desk: bool = False
+    ask: str | None = None
+
+
+def _chosen(conn: sqlite3.Connection, named: str, last: Last) -> tuple[dict[str, Any] | None, str | None]:
     """The ask an answer is for, else what the Desk says back instead (None: it was not for the Desk)."""
     waiting = [item for item in asks(conn) if "phone_sent" in item["extra"]["triage"]]
     if named:
         chosen = next((item for item in waiting if item["id"] == named), None)
         return chosen, None if chosen else f"{named} is not waiting on you: nothing changed."
-    if not spoke_last or not waiting:
+    if not last.desk or not waiting:
         return None, None  # a bare yes to whoever spoke last, not to the Desk
-    if len(waiting) > 1:
-        return None, f"Which one? Reply yes or no with its number: {', '.join(i['id'] for i in waiting)}."
-    return waiting[0], None
+    if [item["id"] for item in waiting] == [last.ask]:
+        return waiting[0], None
+    return None, f"Which one? Reply yes or no with its number: {', '.join(i['id'] for i in waiting)}."
 
 
-def answer(conn: sqlite3.Connection, body: str, spoke_last: bool) -> str | None:
+def answer(conn: sqlite3.Connection, body: str, last: Last) -> str | None:
     """Apply one message of Scott's, if it is an answer: what the Desk says back, else None. The caller
     holds the transaction."""
     said = ANSWER.match(body)
     if said is None:
         return None
-    chosen, instead = _chosen(conn, (said["item"] or "").lower(), spoke_last)
+    chosen, instead = _chosen(conn, (said["item"] or "").lower(), last)
     if chosen is None:
         return instead
     try:
@@ -204,23 +212,32 @@ def answer(conn: sqlite3.Connection, body: str, spoke_last: bool) -> str | None:
     return f"Got it: {chosen['id']} {done}."
 
 
+def _asked(conn: sqlite3.Connection) -> dict[str, str]:
+    """Each sent ask's event, and the item it asks about."""
+    return {
+        item["extra"]["triage"]["phone_sent"]["event"]: item["id"]
+        for item in asks(conn)
+        if "phone_sent" in item["extra"]["triage"]
+    }
+
+
 def heard(
-    conn: sqlite3.Connection, events: Iterable[dict[str, Any]], me: str, scott: str, spoke_last: bool
-) -> tuple[list[str], bool]:
+    conn: sqlite3.Connection, events: Iterable[dict[str, Any]], me: str, scott: str, last: Last
+) -> tuple[list[str], Last]:
     """Take Scott's answers among the room's new messages, in order: what the Desk says back to each,
-    and whether the Desk spoke last after them. The caller holds the transaction."""
-    replies = []
+    and who spoke last after them. The caller holds the transaction."""
+    replies, asked = [], _asked(conn)
     for event in events:
         sender, content = event.get("sender"), event.get("content") or {}
         if sender == me:
-            spoke_last = True
+            last = Last(desk=True, ask=asked.get(str(event.get("event_id"))))
             continue
         if sender == scott and content.get("msgtype") == "m.text":
-            reply = answer(conn, str(content.get("body", "")), spoke_last)
+            reply = answer(conn, str(content.get("body", "")), last)
             if reply is not None:
                 replies.append(reply)
-        spoke_last = False
-    return replies, spoke_last
+        last = Last()
+    return replies, last
 
 
 def run(db_path: str, room: Room, scott: str) -> dict[str, list[str]]:
@@ -232,12 +249,12 @@ def run(db_path: str, room: Room, scott: str) -> dict[str, list[str]]:
         events, since = room.sync(mark.get("since"))
         with store.transaction(conn):
             first = "since" not in mark
-            replies, spoke_last = heard(
-                conn, [] if first else events, me, scott, mark.get("spoke_last", False)
-            )
+            last = Last(**mark.get("last", {}))
+            replies, last = heard(conn, [] if first else events, me, scott, last)
             if first:  # where the room is, nothing more: what came before is not an answer
-                spoke_last = bool(events) and events[-1].get("sender") == me
-            store.set_mark(conn, MARK, json.dumps({"since": since, "spoke_last": spoke_last}), ACTOR)
+                _, last = heard(conn, events[-1:], me, "", last)
+            mark = {"since": since, "last": dataclasses.asdict(last)}
+            store.set_mark(conn, MARK, json.dumps(mark), ACTOR)
         done: dict[str, list[str]] = {"replied": replies, "sent": []}
         for n, text in enumerate(replies):
             room.send(text, f"reply-{since}-{n}")
@@ -247,7 +264,7 @@ def run(db_path: str, room: Room, scott: str) -> dict[str, list[str]]:
             with store.transaction(conn):
                 sent(conn, item["id"], event)
             done["sent"].append(item["id"])
-        return done  # what it sent comes back in the next sync, in order: then the Desk spoke last
+        return done  # what it sent comes back in the next sync, in order, and is the Desk's last word
     finally:
         conn.close()
 
