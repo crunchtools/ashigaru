@@ -735,6 +735,19 @@ def get_item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any] | None:
     return decode(row) if row else None
 
 
+CLEARING = """
+    SELECT id FROM items WHERE seat = ? AND wrap = 'clear-requested' ORDER BY updated_at DESC, id DESC LIMIT 1
+"""
+"""The item whose CC-DONE asked the seat's own /clear, open or closed since: until the new session
+clears it, the seat still remembers that work and takes no other."""
+
+
+def clearing(conn: sqlite3.Connection, seat: str) -> str | None:
+    """The item on the seat waiting for the seat's own /clear (CLEARING), or None."""
+    row = conn.execute(CLEARING, (seat,)).fetchone()
+    return str(row[0]) if row else None
+
+
 def seat_holder(conn: sqlite3.Connection, seat: str, other_than: str | None = None) -> str | None:
     """The open item the seat holds, other than `other_than`; a seat holds at most one."""
     row = conn.execute(

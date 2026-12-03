@@ -59,10 +59,16 @@ SEAT_STATES = frozenset({State.WORKING, State.REVIEW, State.BLOCKED})
 
 
 class Wrap(StrEnum):
-    """Wrap-up, orthogonal to state: /cc seat sent, then the seat cleared."""
+    """Wrap-up, orthogonal to state: /cc seat sent, then its CC-DONE asks the seat's own /clear (an
+    auto item), then the seat cleared."""
 
     WRAPPING = "wrapping"
+    CLEAR_REQUESTED = "clear-requested"
     CLEARED = "cleared"
+
+
+WRAP_STAGES = frozenset({Wrap.WRAPPING, Wrap.CLEAR_REQUESTED})
+"""Being wrapped: the seat still holds the item, and takes no other."""
 
 
 class Kind(StrEnum):
@@ -362,7 +368,8 @@ class Queue(BaseModel):
 
 
 class WrapUp(BaseModel):
-    """`ashigaru wrap`, one meaning for the CLI and MCP. `wrapping` records that /cc seat was sent.
+    """`ashigaru wrap`, one meaning for the CLI and MCP. `wrapping` records that /cc seat was sent;
+    `clear-requested` asks the seat's own /clear CLEAR_GRACE from now, as a CC-DONE does.
     `cleared` refuses until the item is memorized (CC-DONE) or `learned` is given, and its seat's turn
     is idle, unless `force`; then it clears the wrap and closes the item in `state`, freeing the seat.
     Even forced, it refuses while an up seat has started no session since taking the item."""
@@ -838,6 +845,9 @@ LEASE_ACTIVE = timedelta(minutes=60)
 """How long a seat mid-turn counts as up after its last request: a long tool call posts nothing."""
 ACK_AFTER = timedelta(minutes=10)
 """How long an item `next` handed a seat may wait for the seat's next turn before it is queued again."""
+CLEAR_GRACE = timedelta(minutes=5)
+"""How long after an auto item's CC-DONE its seat's `next` is told to /clear: time to finish the turn, and
+for a person watching to step in."""
 
 SEAT_ROW_FIELDS = frozenset({"turn", "task", "waiting_on", "said"})
 """`since` is in neither: the Desk stamps it when status changes, so no one can jump the pick queue."""
@@ -1248,11 +1258,13 @@ class NextWait(BaseModel):
 
 class NextItem(BaseModel):
     """What a free seat claimed: the item, and the brief its hook hands Claude Code. For a stalled seat,
-    once per stall, the item it holds and a nudge as the brief (dispatch.nudge). For Josui Prime, no
-    item and a wake as the brief (dispatch.prime_wake)."""
+    once per stall, the item it holds and a nudge as the brief (dispatch.nudge). For a landed item, the
+    item and the /cc seat brief (dispatch.wrap_brief); once its CC-DONE is CLEAR_GRACE old, the item,
+    no brief and `clear`. For Josui Prime, no item and a wake as the brief (dispatch.prime_wake)."""
 
     item: Item | None = None
-    brief: str
+    brief: str = ""
+    clear: bool = Field(default=False, description="Type /clear into the seat's session: its wrap is due.")
 
 
 class CIWait(BaseModel):

@@ -17,10 +17,12 @@ from . import outcomes as served
 from .ci import Required
 from .model import (
     ACK_AFTER,
+    CLEAR_GRACE,
     CLOSED,
     LEASE,
     LEASE_ACTIVE,
     SEAT_ROW_FIELDS,
+    WRAP_STAGES,
     Billing,
     BlockedOn,
     Health,
@@ -38,11 +40,13 @@ PICK_SEAT = """
     SELECT name FROM seats
     WHERE lane = :lane AND status = 'free' AND owner IS NULL AND turn = 'idle' AND lease_until >= :now
       AND name IS NOT :barred
+      AND NOT EXISTS (SELECT 1 FROM items w WHERE w.seat = seats.name AND w.wrap = 'clear-requested')
     ORDER BY since, name
     LIMIT 1
 """
 """The seat an assign picks: free, unheld, idle and up (its lease live), free longest, and not the
-author of the second-seat review it picks for (`barred`)."""
+author of the second-seat review it picks for (`barred`), nor one whose own /clear is still due
+(`store.clearing`)."""
 
 WAITING_ON = f"""
     SELECT value FROM json_each(:after)
@@ -131,6 +135,7 @@ FREE_SEAT = """
     SELECT name FROM seats
     WHERE lane = :lane AND status = 'free' AND owner IS NULL AND turn = 'idle' AND lease_until >= :now
       AND since <= :before AND name IS NOT :barred
+      AND NOT EXISTS (SELECT 1 FROM items w WHERE w.seat = seats.name AND w.wrap = 'clear-requested')
     ORDER BY since, name
     LIMIT 1
 """
@@ -203,6 +208,11 @@ PRIME_ROUND = (
 )
 NUDGE = "nudge"
 """The source of the event that records a stall's nudge, and the `extra` key that holds its heard_at."""
+SELF_WRAP = "self-wrap"
+"""The source of the events of a wrap the seat runs itself: `next` sending /cc seat, its CC-DONE asking
+the /clear, the new session closing the item."""
+CLEAR_REQUESTED = "clear_requested"
+"""The `extra` key holding when an auto item's CC-DONE asked its seat's /clear."""
 SCOTT, PRIME = "scott", "prime"
 PRIME_ROWS = frozenset({"unlinked", "closed-upstream", "reopened-shipped", "over-envelope", "silent"})
 """NEEDS YOU rows Prime acts on whatever their item: link a PR, finish children, create a new item, rule on
@@ -302,7 +312,7 @@ def _ready(conn: sqlite3.Connection, item: dict[str, Any]) -> None:
             f"{item['id']} is {item['state']}, not ready: triage sizes it and moves it to queued first",
             "unready",
         )
-    if item["wrap"] == Wrap.WRAPPING:
+    if item["wrap"] in WRAP_STAGES:
         raise store.Conflict(f"{item['id']} is being wrapped on {item['seat'] or 'no seat'}", "wrapping")
     waiting = [row[0] for row in conn.execute(WAITING_ON, {"after": json.dumps(item["after"])})]
     if waiting:
@@ -397,6 +407,8 @@ def _take(
             f"{item['id']} is the second-seat review of {seat['name']}'s own work; another seat takes it",
             "author",
         )
+    if (clearing := store.clearing(conn, seat["name"])) not in (None, item["id"]):
+        raise store.Conflict(f"seat {seat['name']!r} is clearing {clearing}: its /clear is due", "busy")
     fields = {"seat": seat["name"], "state": State.ASSIGNED, "epoch": seat["epoch"]}
     if item["lane"] is None and seat["lane"] is not None:
         fields["lane"] = seat["lane"]
@@ -623,7 +635,8 @@ def _waiting_seat(conn: sqlite3.Connection, seat: str, own: Own | None = None) -
     current = store.get_seat(conn, seat)
     fence(current, seat, own)
     item_id = current["item"] if current and not current["owner"] else None
-    wrapping = item_id is not None and (store.get_item(conn, item_id) or {}).get("wrap") == Wrap.WRAPPING
+    wrapping = item_id is not None and (store.get_item(conn, item_id) or {}).get("wrap") in WRAP_STAGES
+    wrapping = wrapping or (current is not None and store.clearing(conn, seat) is not None)
     row = current if current and wrapping and current["turn"] == Turn.IDLE else _free(current, seat)
     if row["lane"] is None:
         raise store.Conflict(f"seat {seat!r} has no lane; Josui sets it before it can claim", "no-lane")
@@ -637,14 +650,8 @@ def _idle_on(
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """The unheld, idle seat and the auto item it holds, not being wrapped, or None. Stale-session as
     `fence`."""
-    seat = store.get_seat(conn, name)
-    fence(seat, name, own)
-    if not seat or seat["owner"] or not seat["item"] or seat["turn"] != Turn.IDLE:
-        return None
-    item = store.get_item(conn, seat["item"])
-    if item is None or item["mode"] != Mode.AUTO or item["wrap"] or item["seat"] != name:
-        return None
-    return seat, item
+    found = _held_idle(conn, name, own)
+    return None if found is None or found[1]["wrap"] else found
 
 
 def _handed(conn: sqlite3.Connection, name: str, own: Own | None) -> dict[str, Any] | None:
@@ -660,6 +667,97 @@ def _handed(conn: sqlite3.Connection, name: str, own: Own | None) -> dict[str, A
         return None
     fresh = (item["assigned_at"] or "") >= stamp(datetime.now(UTC) - ACK_AFTER)
     return item if how[0] == AUTOASSIGN or fresh else None
+
+
+def _held_idle(
+    conn: sqlite3.Connection, name: str, own: Own | None
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """The unheld, idle seat and the auto item it holds, wrapping or not, or None: one closed while it
+    waits for the seat's own /clear is still the seat's (`store.clearing`). Stale-session as `fence`."""
+    seat = store.get_seat(conn, name)
+    fence(seat, name, own)
+    held = seat and (seat["item"] or store.clearing(conn, name))
+    if not seat or seat["owner"] or not held or seat["turn"] != Turn.IDLE:
+        return None
+    item = store.get_item(conn, held)
+    if item is None or item["mode"] != Mode.AUTO or item["seat"] != name:
+        return None
+    return seat, item
+
+
+def _wrap_due(
+    conn: sqlite3.Connection, name: str, own: Own | None, at: datetime
+) -> tuple[dict[str, Any], str] | None:
+    """The idle seat's auto item and what its wrap needs next, or None: `cc` for one landed and not yet
+    wrapped, `clear` for one whose CC-DONE asked the /clear CLEAR_GRACE ago, in the session that
+    took it (a /clear that has landed is the new session's to close: `_cleared`)."""
+    found = _held_idle(conn, name, own)
+    if found is None:
+        return None
+    seat, item = found
+    if item["wrap"] is None and item["landed_at"] and item["state"] != State.ABANDONED:
+        return item, "cc"
+    asked = item["extra"].get(CLEAR_REQUESTED)
+    if (
+        item["wrap"] == Wrap.CLEAR_REQUESTED
+        and asked
+        and asked <= stamp(at - CLEAR_GRACE)
+        and not _landed(item, seat)
+    ):
+        return item, "clear"
+    return None
+
+
+def self_wrap(
+    conn: sqlite3.Connection, name: str, own: Own | None = None, at: datetime | None = None
+) -> dict[str, Any] | None:
+    """The seat's own wrap, which `next` hands it so Prime's round is not needed: an auto item that
+    landed while the idle seat held it moves to `wrapping` and comes back with `wrap_brief`, which
+    `next` answers with the /cc seat brief; its CC-DONE asks the /clear (`clear_request`), and
+    CLEAR_GRACE later the item comes back with `clear`, which `next` answers with `clear` for the hook
+    to type /clear; the new session closes it (`_cleared`). Asked again until the /clear lands, so a
+    refused one is tried again. Reads first, so a seat with no wrap due costs no write lock."""
+    when = at or datetime.now(UTC)
+    found = _wrap_due(conn, name, own, when)
+    if found is None:
+        return None
+    if found[1] == "clear":
+        return {**found[0], "clear": True}
+    with store.transaction(conn):
+        found = _wrap_due(conn, name, own, when)
+        if found is None or found[1] != "cc":
+            return None
+        item = found[0]
+        store.update_item(conn, item["id"], {"wrap": Wrap.WRAPPING}, "desk", SELF_WRAP)
+        return {**(store.get_item(conn, item["id"]) or item), "wrap_brief": True}
+
+
+def unwrap(conn: sqlite3.Connection, item_id: str) -> None:
+    """Undo `self_wrap`'s move to wrapping whose hook went away before the answer, as `unclaim` undoes
+    a claim: the /cc seat brief goes out again on the seat's next ask, if nothing has moved since."""
+    with store.transaction(conn):
+        item = store.get_item(conn, item_id)
+        if item is None or item["wrap"] != Wrap.WRAPPING or item["memorized"]:
+            return
+        store.update_item(conn, item_id, {"wrap": None}, "desk", SELF_WRAP)
+
+
+def clear_request(item: dict[str, Any], fields: dict[str, Any], at: str) -> dict[str, Any]:
+    """`fields` for a write to `item`, with the /clear asked when they are the CC-DONE of an auto item
+    being wrapped: the seat's own `next` types it CLEAR_GRACE later (`self_wrap`)."""
+    if not fields.get("memorized") or item["mode"] != Mode.AUTO or item["wrap"] != Wrap.WRAPPING:
+        return fields
+    extra = {**item["extra"], **fields.get("extra", {}), CLEAR_REQUESTED: at}
+    return {**fields, "wrap": Wrap.CLEAR_REQUESTED, "extra": extra}
+
+
+def wrap_brief(item: dict[str, Any]) -> str:
+    """What a seat whose item landed is told: save its learnings, and its session is cleared after."""
+    return (
+        f"[{item['id']}] landed: your PR merged. Run /cc seat now, record it with "
+        f"`ashigaru report {item['id']} CC-DONE`, and end your turn. {CLEAR_GRACE.seconds // 60} minutes "
+        "later this seat's session is cleared, and the new session closes the item."
+    )
 
 
 def _stalled(
@@ -708,9 +806,13 @@ def unnudge(conn: sqlite3.Connection, item_id: str, heard_at: str) -> None:
 
 
 def hand_back(conn: sqlite3.Connection, item: dict[str, Any], seat: str) -> None:
-    """What `next` found for a hook that has gone: a nudge is undone (`unnudge`), a claim handed back
-    (`unclaim`)."""
-    if item.get("nudge"):
+    """What `next` found for a hook that has gone: a nudge is undone (`unnudge`), a self-wrap's move to
+    wrapping too (`unwrap`), a claim handed back (`unclaim`); a /clear changed nothing."""
+    if item.get("clear"):
+        return
+    if item.get("wrap_brief"):
+        unwrap(conn, item["id"])
+    elif item.get("nudge"):
         unnudge(conn, item["id"], item["nudge"])
     else:
         unclaim(conn, item["id"], seat)
@@ -837,7 +939,9 @@ def next_item(conn: sqlite3.Connection, seat: str, own: Own | None = None) -> di
     when the seat cannot take work at all, so its hook stops asking. Reads first and takes the write lock only
     to claim, so a waiting seat's looks cost no lock while the switch is off or the lane is empty. The claim
     waits for the seat's next turn to acknowledge it (ACK_AFTER). An item the Desk assigned the seat itself
-    (`_handed`) comes first, already the seat's."""
+    (`_handed`) comes first, already the seat's; before it, the seat's own wrap (`self_wrap`)."""
+    if (wrapped := self_wrap(conn, seat, own)) is not None:
+        return wrapped
     if (handed := _handed(conn, seat, own)) is not None:
         return handed
     if (stalled := nudge(conn, seat, own)) is not None:
@@ -966,8 +1070,16 @@ def _cleared(
     """The session holding `held` is gone (a /clear, or a new session started): nothing in the seat
     remembers the work. Scott's hold ends with a /clear, which closes his item done; a new session
     leaves his item open and seatless. Josui's item, unless it is wrapping (`wrap` settles that one),
-    leaves the seat: blocked when it was under way, so NEEDS YOU shows it, else as it stands."""
+    leaves the seat: blocked when it was under way, so NEEDS YOU shows it, else as it stands. Josui's
+    item whose CC-DONE asked the /clear (`clear_request`) is closed by it, even if it closed meanwhile:
+    the wrap cleared, an open item done; one Scott took over keeps his rules."""
     if held is None:
+        return
+    if held["mode"] == Mode.AUTO and held["wrap"] == Wrap.CLEAR_REQUESTED:
+        closing: dict[str, Any] = {"wrap": Wrap.CLEARED}
+        if held["state"] not in CLOSED:
+            closing["state"] = State.DONE
+        store.update_item(conn, held["id"], closing, actor, source=SELF_WRAP)
         return
     gone = f"seat {name} was {'cleared' if source == 'clear' else 'restarted'} before the wrap"
     if held["mode"] == Mode.MANUAL:
@@ -980,6 +1092,20 @@ def _cleared(
     else:
         return
     store.update_item(conn, held["id"], fields, actor, source=source)
+
+
+def _stepped_in(conn: sqlite3.Connection, name: str, actor: str) -> None:
+    """A person typed into the seat during its wrap's grace: the seat's own /clear is off, and the item
+    goes back to `wrapping`, for Prime's wrap (CLEAR_GRACE is for this)."""
+    found = store.clearing(conn, name)
+    item = store.get_item(conn, found) if found else None
+    if item is None:
+        return
+    extra = {key: value for key, value in item["extra"].items() if key != CLEAR_REQUESTED}
+    note = f"{name}: a person typed during the wrap's grace, so the seat's own /clear is off"
+    store.update_item(
+        conn, item["id"], {"wrap": Wrap.WRAPPING, "extra": extra, "note": note}, actor, source=SELF_WRAP
+    )
 
 
 def _prompted(
@@ -1010,6 +1136,7 @@ def _report_seat(
     conn: sqlite3.Connection, name: str, fields: dict[str, Any], actor: str, own: Own | None
 ) -> dict[str, Any]:
     before = store.get_seat(conn, name)
+    typed = bool(fields.get("task")) and fields.get("turn") == Turn.ACTIVE
     if own and fields.get("task") and (before or {}).get("task"):
         # The session's first typed prompt set the task; a later one is just a turn.
         fields = {key: value for key, value in fields.items() if key != "task"}
@@ -1019,6 +1146,8 @@ def _report_seat(
     seat = store.write_seat(conn, name, fields)
     if not set(fields) - {"lease_until"} <= SEAT_ROW_FIELDS:
         return seat
+    if typed:
+        _stepped_in(conn, name, actor)
     held = store.get_item(conn, before["item"]) if before and before["item"] else None
     if "task" in fields and fields["task"] is None:
         _cleared(conn, held, name, actor, "clear")
@@ -1143,7 +1272,8 @@ def start_session(
         store.write_seat(conn, name, {"epoch": epoch, "session_id": session_id, **fresh, **dropped})
         store.record_session(conn, name, session_id, epoch)
         if source != "resume":
-            held = store.get_item(conn, current["item"]) if current and current["item"] else None
+            holding = current and (current["item"] or store.clearing(conn, name))
+            held = store.get_item(conn, holding) if holding else None
             _cleared(conn, held, name, actor, "clear" if source == "clear" else "startup")
         fields = {"turn": Turn.IDLE, "task": None} if source == "clear" else {"turn": Turn.IDLE}
         return epoch, _report_seat(conn, name, fields, actor, Own(epoch))
@@ -1250,7 +1380,8 @@ class Refused(Exception):
 def wrap(
     conn: sqlite3.Connection, item_id: str, request: dict[str, Any], actor: str, version: int | None = None
 ) -> None:
-    """`wrap`, for the CLI and MCP alike. `wrapping` records that /cc seat was sent. `cleared` refuses
+    """`wrap`, for the CLI and MCP alike. `wrapping` records that /cc seat was sent; `clear-requested`
+    asks the seat's own /clear CLEAR_GRACE from now, as a CC-DONE does (`clear_request`). `cleared` refuses
     (Refused) until the item is memorized or a Learned line comes with the request, and while its
     seat's turn is active, unless forced; then it clears the wrap and closes an open item, which
     frees the seat. Forced or not, it refuses while an up seat holding the item has not started a
@@ -1262,6 +1393,8 @@ def wrap(
         fields: dict[str, Any] = {"wrap": request["stage"]}
         if request.get("learned"):
             fields["learned"] = request["learned"]
+        if request["stage"] == Wrap.CLEAR_REQUESTED:
+            fields["extra"] = {**item["extra"], CLEAR_REQUESTED: store.now()}
         if request["stage"] == Wrap.CLEARED:
             _clearing(conn, item, request, actor)
             if item["state"] not in CLOSED:

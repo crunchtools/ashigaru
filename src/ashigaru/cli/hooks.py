@@ -51,7 +51,16 @@ seat-state.json hooks and keep their rules.
                   Stop starts the next wait (a2219): nothing else would,
                   and the lease lapses with the seat up. Every `next` holds
                   a shared lock on tmpfs while it waits, so one that runs
-                  out while another still waits stays quiet.
+                  out while another still waits stays quiet. An answer
+                  with `clear` (the item's wrap is due: its CC-DONE is
+                  five minutes old) runs CLEAR_COMMAND, which types /clear
+                  into the seat's own idle session, and asks again after
+                  CLEAR_RETRY: the Desk answers `clear` until the new
+                  session closes the item, so a /clear refused or
+                  swallowed is typed again, and the /clear that lands
+                  ends this session's `next` (stale-session). A tmpfs
+                  mark per item keeps a second `next` from typing within
+                  CLEAR_RETRY of the first.
   statusline      The status line command, not a hook: model, context, session
                   tokens and running cost to POST /v1/seats/{name}/usage. It
                   runs on every refresh, so it posts at most once per
@@ -80,6 +89,7 @@ import os
 import re
 import signal
 import stat
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping
@@ -121,6 +131,11 @@ NEXT_PASSING = frozenset({HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_MANY_REQUES
 NEXT_CHECK_IN = 180.0
 # The 409 codes that pass: the seat is mid-wrap or held, so ask again with the backoff.
 NEXT_BUSY = frozenset({"busy", "held"})
+# What types /clear into this seat's own session, when the Desk says its wrap is due; how long it may
+# take; and, refused (a person typing, a turn running), the pause before the Desk is asked again.
+CLEAR_COMMAND = ("claude-supervisor", "clear")
+CLEAR_SECONDS = 30.0
+CLEAR_RETRY = 30.0
 # The 409 code for a session the Desk has ended or superseded.
 STALE = "stale-session"
 # The sources a session is registered for; compact is not a new session.
@@ -497,8 +512,8 @@ def _next(
                     raise stale
                 continue
             rejoin.settle()  # an answer that is not stale-session: the Desk has this session
-            brief = found.get("brief") if isinstance(found, dict) else None
-            if isinstance(brief, str) and brief.strip():
+            brief = _brief(found, state, deadline)
+            if brief is not None:
                 return brief
             time.sleep(NEXT_PAUSE)
     except _Stale as stale:
@@ -509,6 +524,20 @@ def _next(
         return _rearm() if waiting.last() else None
     finally:
         waiting.close()
+
+
+def _brief(found: Any, env: Mapping[str, str], deadline: float) -> str | None:
+    """The brief in the Desk's answer, or None to ask again: after CLEAR_RETRY when the answer is a due
+    /clear, which `_clear` types."""
+    if not isinstance(found, dict):
+        return None
+    if found.get("clear"):
+        item = found.get("item")
+        _clear(str(item.get("id")) if isinstance(item, dict) else "unknown", env)
+        time.sleep(min(CLEAR_RETRY, max(0.0, deadline - time.monotonic())))
+        return None
+    brief = found.get("brief")
+    return brief if isinstance(brief, str) and brief.strip() else None
 
 
 class _Waiting:
@@ -628,6 +657,58 @@ def _mark_told_once(session: str | None, env: Mapping[str, str]) -> bool:
     return _put(mark, "", f"session {session} is not marked told")
 
 
+def clear_mark(item: str, env: Mapping[str, str]) -> Path:
+    """The mark that a `next` typed the item's /clear, as fresh as it was typed."""
+    return _state(env) / f"clearing-{UNSAFE.sub('_', item)}"
+
+
+def _clear(item: str, env: Mapping[str, str]) -> None:
+    """Type the item's due /clear into this seat's session, unless another `next` typed it within
+    CLEAR_RETRY (`_claim`). A /clear refused is said on stderr and drops the mark, so the next ask
+    types it; one typed keeps it, so a swallowed one is typed again once it is CLEAR_RETRY old."""
+    mark = clear_mark(item, env)
+    if not _claim(mark):
+        return
+    refused = _type_clear()
+    if refused is not None:
+        print(f"ashigaru hook next: the session was not cleared: {refused}", file=sys.stderr)
+        mark.unlink(missing_ok=True)
+
+
+def _type_clear() -> str | None:
+    """Run CLEAR_COMMAND: None once it typed /clear, else why it did not."""
+    try:
+        done = subprocess.run(
+            CLEAR_COMMAND, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=CLEAR_SECONDS
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return str(error)
+    return None if done.returncode == 0 else done.stderr.strip() or f"exit {done.returncode}"
+
+
+def _claim(mark: Path) -> bool:
+    """Make the mark, taking over one CLEAR_RETRY old: True when this call holds it, or tmpfs refused
+    it (the clear goes unmarked), False when another `next` typed the clear within CLEAR_RETRY."""
+    for _ in range(2):
+        try:
+            mark.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if not _private(mark.parent):
+                return True
+            os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            try:
+                if time.time() - mark.stat().st_mtime < CLEAR_RETRY:
+                    return False
+            except FileNotFoundError:
+                continue
+            mark.unlink(missing_ok=True)
+            continue
+        except OSError:
+            return True
+        return True
+    return False
+
+
 def _latest_is(session: str, env: Mapping[str, str]) -> bool:
     """Record the session as the latest started, before session-start posts. When tmpfs refuses, no
     session of the seat's rejoins."""
@@ -745,7 +826,7 @@ def _throttled(event: dict[str, Any], env: Mapping[str, str]) -> bool:
     partial = state_path.with_suffix(".tmp")
     partial.write_text(json.dumps(state))
     partial.replace(state_path)
-    kept = ("usage-*.json", "registered-*", "told-*")
+    kept = ("usage-*.json", "registered-*", "told-*", "clearing-*")
     for old in [path for pattern in kept for path in state_path.parent.glob(pattern)]:
         if now - old.stat().st_mtime > STATE_KEPT.total_seconds():
             old.unlink(missing_ok=True)

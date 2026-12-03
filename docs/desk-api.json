@@ -3119,11 +3119,18 @@
         "type": "object"
       },
       "NextItem": {
-        "description": "What a free seat claimed: the item, and the brief its hook hands Claude Code. For a stalled seat,\nonce per stall, the item it holds and a nudge as the brief (dispatch.nudge). For Josui Prime, no\nitem and a wake as the brief (dispatch.prime_wake).",
+        "description": "What a free seat claimed: the item, and the brief its hook hands Claude Code. For a stalled seat,\nonce per stall, the item it holds and a nudge as the brief (dispatch.nudge). For a landed item, the\nitem and the /cc seat brief (dispatch.wrap_brief); once its CC-DONE is CLEAR_GRACE old, the item,\nno brief and `clear`. For Josui Prime, no item and a wake as the brief (dispatch.prime_wake).",
         "properties": {
           "brief": {
+            "default": "",
             "title": "Brief",
             "type": "string"
+          },
+          "clear": {
+            "default": false,
+            "description": "Type /clear into the seat's session: its wrap is due.",
+            "title": "Clear",
+            "type": "boolean"
           },
           "item": {
             "anyOf": [
@@ -3136,9 +3143,6 @@
             ]
           }
         },
-        "required": [
-          "brief"
-        ],
         "title": "NextItem",
         "type": "object"
       },
@@ -5645,9 +5649,10 @@
         "type": "object"
       },
       "Wrap": {
-        "description": "Wrap-up, orthogonal to state: /cc seat sent, then the seat cleared.",
+        "description": "Wrap-up, orthogonal to state: /cc seat sent, then its CC-DONE asks the seat's own /clear (an\nauto item), then the seat cleared.",
         "enum": [
           "wrapping",
+          "clear-requested",
           "cleared"
         ],
         "title": "Wrap",
@@ -5655,7 +5660,7 @@
       },
       "WrapUp": {
         "additionalProperties": false,
-        "description": "`ashigaru wrap`, one meaning for the CLI and MCP. `wrapping` records that /cc seat was sent.\n`cleared` refuses until the item is memorized (CC-DONE) or `learned` is given, and its seat's turn\nis idle, unless `force`; then it clears the wrap and closes the item in `state`, freeing the seat.\nEven forced, it refuses while an up seat has started no session since taking the item.",
+        "description": "`ashigaru wrap`, one meaning for the CLI and MCP. `wrapping` records that /cc seat was sent;\n`clear-requested` asks the seat's own /clear CLEAR_GRACE from now, as a CC-DONE does.\n`cleared` refuses until the item is memorized (CC-DONE) or `learned` is given, and its seat's turn\nis idle, unless `force`; then it clears the wrap and closes the item in `state`, freeing the seat.\nEven forced, it refuses while an up seat has started no session since taking the item.",
         "properties": {
           "force": {
             "default": false,
@@ -9722,7 +9727,7 @@
     },
     "/v1/seats/{name}/next": {
       "post": {
-        "description": "The seat's `next` hook: claim the oldest queued auto item in the seat's lane whose `after` items\nare done, waiting up to `wait` seconds for one while the seat is idle. 204 when none came, the\n`autodispatch` mark is not `on`, or the client went away (nothing is claimed for a seat no longer\nlistening, and a claim made as it left is handed back); 409 when the seat cannot take work, its\n`code` saying why: busy or held (for now: ask again later), unseen or no-lane, or stale-session for\na session the Desk has ended. Asking renews the seat's lease. The seat's next turn acknowledges a\nclaim; one not acknowledged in ACK_AFTER goes back to the queue. A busy seat whose auto item has\ngone `stalled` is answered once per stall with that item and a nudge as its `brief`\n(`dispatch.nudge`), which wakes the seat as a brief does; nothing is claimed.",
+        "description": "The seat's `next` hook: claim the oldest queued auto item in the seat's lane whose `after` items\nare done, waiting up to `wait` seconds for one while the seat is idle. 204 when none came, the\n`autodispatch` mark is not `on`, or the client went away (nothing is claimed for a seat no longer\nlistening, and a claim made as it left is handed back); 409 when the seat cannot take work, its\n`code` saying why: busy or held (for now: ask again later), unseen or no-lane, or stale-session for\na session the Desk has ended. Asking renews the seat's lease. The seat's next turn acknowledges a\nclaim; one not acknowledged in ACK_AFTER goes back to the queue. A busy seat whose auto item has\ngone `stalled` is answered once per stall with that item and a nudge as its `brief`\n(`dispatch.nudge`), which wakes the seat as a brief does; nothing is claimed. An idle seat's own\nwrap comes first (`dispatch.self_wrap`): an auto item that landed is answered with the /cc seat\nbrief and moves to `wrapping`; once its CC-DONE is CLEAR_GRACE old, with `clear` and no brief, for\nthe hook to type /clear, until the new session that closes the item starts.",
         "operationId": "next_item_v1_seats__name__next_post",
         "parameters": [
           {

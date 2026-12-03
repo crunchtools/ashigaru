@@ -43,6 +43,7 @@ from .model import (
     SEAT_FIELDS,
     SEAT_ROW_FIELDS,
     SEAT_STATES,
+    WRAP_STAGES,
     ApiKey,
     Assign,
     Billing,
@@ -231,7 +232,7 @@ WRAPPED_STATES = frozenset({State.DONE, State.WONTDO})
 def wrap_report(item: Mapping[str, Any], fields: Mapping[str, Any] | None) -> bool:
     """Whether `fields` is the CC-DONE of /cc seat on an item Josui closed done or wontdo and is
     wrapping: Josui closes after the merge, then sends /cc seat, so the seat's report comes after."""
-    return fields == WRAP_REPORT and item["state"] in WRAPPED_STATES and item["wrap"] == Wrap.WRAPPING
+    return fields == WRAP_REPORT and item["state"] in WRAPPED_STATES and item["wrap"] in WRAP_STAGES
 
 
 def writable_item(
@@ -326,7 +327,7 @@ def _patch_item(
     done has committed, the write-back wakes to close the item's subject at its source (writeback.kick)."""
     with store.transaction(conn):
         item = writable_item(conn, item_id, who, checked, fields)
-        fields = _seat_checked(who, item, fields)
+        fields = dispatch.clear_request(item, _seat_checked(who, item, fields), store.now())
         if item["state"] == State.TRIAGE:
             leaving = fields.get("state", State.TRIAGE)
             if leaving not in TRIAGE_EXITS or fields.get("seat"):
@@ -909,7 +910,10 @@ async def next_item(
     a session the Desk has ended. Asking renews the seat's lease. The seat's next turn acknowledges a
     claim; one not acknowledged in ACK_AFTER goes back to the queue. A busy seat whose auto item has
     gone `stalled` is answered once per stall with that item and a nudge as its `brief`
-    (`dispatch.nudge`), which wakes the seat as a brief does; nothing is claimed."""
+    (`dispatch.nudge`), which wakes the seat as a brief does; nothing is claimed. An idle seat's own
+    wrap comes first (`dispatch.self_wrap`): an auto item that landed is answered with the /cc seat
+    brief and moves to `wrapping`; once its CC-DONE is CLEAR_GRACE old, with `clear` and no brief, for
+    the hook to type /clear, until the new session that closes the item starts."""
     own_seat(who, name)
     if name == dispatch.PRIME_SEAT:
         return await _prime_next(request, conn, query.wait)
@@ -942,7 +946,12 @@ async def next_item(
 
 
 def _seat_brief(conn: Conn, item: dict[str, Any]) -> NextItem:
-    """What `next` hands the seat with the item: a nudge for a stall, else the Desk's brief."""
+    """What `next` hands the seat with the item: its due /clear, the /cc seat brief of a landed item, a
+    nudge for a stall, else the Desk's brief."""
+    if item.get("clear"):
+        return NextItem(item=Item.model_validate(item), clear=True)
+    if item.get("wrap_brief"):
+        return NextItem(item=Item.model_validate(item), brief=dispatch.wrap_brief(item))
     if item.get("nudge"):
         return NextItem(item=Item.model_validate(item), brief=dispatch.nudge_brief(item))
     fixed = store.get_item(conn, item["fixes"]) if item.get("fixes") else None
