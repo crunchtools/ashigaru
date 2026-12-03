@@ -1,6 +1,6 @@
 """Auto-merge: the Desk merges a seat's small, clean PR itself, so only the rest wake Prime.
 
-Behind the `automerge` mark (`ashigaru mark automerge on`; any other value, or none, is off). A PR is
+Behind the `automerge` mark (`ashigaru mark automerge --set on`; any other value, or none, is off). A PR is
 due once it is the `pr` of an open auto item a seat holds, open and out of draft, with no changes
 requested and no second-seat review still open (reviews.py), and every check the Desk holds on its
 head has passed (dispatch.GREENED). It is then read back from the forge, and

@@ -130,9 +130,10 @@ def kick(kicks: list[Callable[[], None]] | None = None) -> None:
 
 
 class Finisher:
-    """The Desk's own writer of finished subjects: it sleeps until `kick`, then runs `finish` for each
-    forge off the event loop, so the item's close reaches its source in seconds rather than at the
-    next sweep. A failure is logged, never raised: the sweep is the retry."""
+    """The Desk's own writer to a source: it sleeps until `kick`, then runs its step for each forge off
+    the event loop, so a write lands in seconds rather than at the next sweep. By default the step is
+    `finish`, so an item's close reaches its source; automerge.py runs one over its own merge. A
+    failure is logged, never raised: the sweep is the retry."""
 
     def __init__(
         self,

@@ -14,7 +14,7 @@ from ashigaru.desk.forges.github import GitHub
 from ashigaru.desk.model import Verdict
 
 SEAT = "Exedore 1 - Max"
-REPO, SHA = "crunchtools/ashigaru", "a" * 40
+REPO, SHA = "example-org/widgets", "a" * 40
 PR = f"{REPO}#77"
 CLEAN = {automerge.GATEHOUSE: Verdict.SUCCESS}
 
@@ -23,7 +23,7 @@ class Forge(GitHub):
     """GitHub with the PR, its required checks, its author's permission and the merge in hand."""
 
     def __init__(self, **pull: Any) -> None:
-        self.pr = Pull(**{"author": "fatherlinux", "head_sha": SHA, "changed": 40, "open": True,
+        self.pr = Pull(**{"author": "a-writer", "head_sha": SHA, "changed": 40, "open": True,
                           "draft": False, "checks": CLEAN, **pull})  # fmt: skip
         self.requires: dict[str, Verdict] = {"sdlc ci": Verdict.SUCCESS}
         self.writer = True
@@ -129,7 +129,7 @@ def test_a_pr_with_a_check_not_green_on_the_desk_is_not_due(conn: sqlite3.Connec
         ({}, None, True, "the required checks could not be read"),
         ({"checks": {}}, {}, True, "Gatehouse has open findings or has not reported"),
         ({"labels": frozenset({"needs-human"})}, {}, True, "flagged needs-human"),
-        ({}, {}, False, "its author fatherlinux is not a trusted seat"),
+        ({}, {}, False, "its author a-writer is not a trusted seat"),
         ({"head_sha": "b" * 40}, {}, True, "its head moved"),
         ({"draft": True}, {}, True, "not open, or a draft"),
         ({"changed": automerge.MAX_LINES - 1}, {}, True, None),

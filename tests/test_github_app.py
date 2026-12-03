@@ -285,7 +285,7 @@ def test_a_merge_goes_with_a_token_minted_for_contents_write_alone(
     fake: FakeGitHub, key: rsa.RSAPrivateKey
 ) -> None:
     token = source(key, fake.clock)
-    assert github.FORGE.may_write(REPO, "fatherlinux", token)
+    assert github.FORGE.may_write(REPO, "a-writer", token)
     assert github.FORGE.merge(REPO, 7, "a" * 40, token)
     assert fake.granted == [github_app.READ, github_app.MERGE]
     read, merged = fake.calls[MINT_CALLS][2], fake.calls[-1][2]
