@@ -20,7 +20,7 @@ REPO = "crunchtools/trentina"
 FLOOR_REPO = "crunchtools/ashigaru"
 PLACEHOLDER = f"Triage {REPO}#7 (from github; read it at the ref)"
 TASK = "Retry PyPI timeouts in pip-audit"
-NOTHING: dict[str, list[str]] = {"over": [], "grace": [], "stopped": [], "held": []}
+NOTHING: dict[str, list[str]] = {"over": [], "woken": [], "grace": [], "stopped": [], "held": []}
 
 
 def in_triage(client: TestClient, repo: str = REPO, **fields: Any) -> str:
@@ -215,7 +215,7 @@ def test_the_envelopes_are_the_references_medians(client: TestClient, keys: Keys
 
 def closed_sized(conn: sqlite3.Connection, client: TestClient, hours: float, **fields: Any) -> str:
     """A sized item a seat took `hours` before its review, then done."""
-    item = in_triage(client, task=TASK, size=5, **fields)
+    item = in_triage(client, task=TASK, size=5, **{"pr": f"{REPO}#1", **fields})
     start = datetime.now(UTC) - timedelta(hours=hours + 1)
     with store.transaction(conn):
         store.update_item(conn, item, {"state": "queued"}, JOSUI)
@@ -235,7 +235,7 @@ def test_a_fix_counts_against_the_item_it_fixes(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     shipped = closed_sized(conn, client, 1.0)
-    fix = in_triage(client)
+    fix = in_triage(client, pr=f"{REPO}#2")
     assert (
         triaged(client, keys, fix, size=5, task=TASK, fixes=shipped, approve=True).json()["fixes"] == shipped
     )
@@ -316,30 +316,33 @@ def test_past_the_envelope_is_flagged_for_prime(
 ) -> None:
     item = held_for(conn, client, 0.75)
     with store.transaction(conn):
-        assert triage.stop_rule(conn) == {"over": [item], "grace": [], "stopped": [], "held": []}
+        assert triage.stop_rule(conn) == {**NOTHING, "over": [item]}
         assert triage.stop_rule(conn) == NOTHING, "flagged once per hold"
     assert primes(client, keys) == [("over-envelope", item)]
     assert needs(client, keys) == []
     assert (store.get_item(conn, item) or {})["state"] == "working"
 
 
-def test_past_twice_the_envelope_goes_back_to_triage_held(
+def test_past_twice_the_envelope_stays_with_its_seat_and_wakes_prime(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
 ) -> None:
-    item = held_for(conn, client, 2.0)
-    assert reconcile.triage_pass(str(db)) == {"triaged": 0, "over": 0, "grace": 0, "stopped": 1, "held": 0}
+    item = held_for(conn, client, 2.0, turn="idle")
+    done = reconcile.triage_pass(str(db))
+    assert done == {"triaged": 0, "over": 0, "woken": 1, "grace": 0, "stopped": 0, "held": 0}
     found = store.get_item(conn, item) or {}
-    assert (found["state"], found["seat"], found["extra"]["triage"]["awaiting"]) == ("triage", None, "held")
-    assert found["extra"]["stop"]["level"] == triage.STOPPED
-    assert (store.get_seat(conn, MINE) or {})["lease_until"] is None, "its session ended"
-    assert needs(client, keys) == [("triage-held", item)]
+    assert (found["state"], found["seat"], found["extra"]["stop"]["woken"]) == ("working", MINE, True)
+    assert found["extra"]["stop"]["level"] == triage.STOPPED and "triage" not in found["extra"]
+    assert (store.get_seat(conn, MINE) or {})["lease_until"] is not None, "its session goes on"
+    assert primes(client, keys) == [("over-envelope", item)] and needs(client, keys) == []
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == NOTHING, "woken once per hold"
 
 
 @pytest.mark.parametrize("merged_first", [True, False])
 def test_a_landed_item_sent_back_stays_held_for_scott(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path, merged_first: bool
 ) -> None:
-    item = held_for(conn, client, 2.0)
+    item = held_for(conn, client, 3.1 * envelope(conn, 13), size=13)
     pr = IntakeItem(f"{REPO}#998", "t", "u", "github", REPO, Kind.STORY, merged=True, head="ab" * 20)
     with store.transaction(conn):
         store.update_item(conn, item, {"pr": pr.subject_key}, JOSUI)
@@ -363,10 +366,10 @@ def envelope(conn: sqlite3.Connection, size: int = 1) -> float:
 
 
 def graced(conn: sqlite3.Connection, client: TestClient) -> str:
-    """An XS past twice its envelope, its seat mid-turn: in its grace turn."""
-    item = held_for(conn, client, 2.1 * envelope(conn), turn="active")
+    """An XL past three times its envelope, its seat mid-turn: in its grace turn."""
+    item = held_for(conn, client, 3.1 * envelope(conn, 13), size=13, turn="active")
     with store.transaction(conn):
-        assert triage.stop_rule(conn) == {"over": [], "grace": [item], "stopped": [], "held": []}
+        assert triage.stop_rule(conn) == {**NOTHING, "grace": [item]}
     return item
 
 
@@ -402,7 +405,7 @@ def test_a_grace_turn_no_hook_ended_goes_back_on_the_next_pass(
     item = graced(conn, client)
     with store.transaction(conn):
         conn.execute("UPDATE seats SET turn = 'idle' WHERE name = ?", (MINE,))  # reconcile's END_TURNS
-        assert triage.stop_rule(conn) == {"over": [], "grace": [], "stopped": [item], "held": []}
+        assert triage.stop_rule(conn) == {**NOTHING, "stopped": [item]}
     found = store.get_item(conn, item) or {}
     assert (found["state"], found["seat"]) == ("triage", None)
 
@@ -414,7 +417,7 @@ def test_a_grace_turn_ends_after_its_ceiling_in_time(client: TestClient, conn: s
         began = _stamp(datetime.now(UTC) - triage.GRACE - timedelta(minutes=1))
         extra = {**found["extra"], "stop": {**found["extra"]["stop"], "grace_at": began}}
         store.update_item(conn, item, {"extra": extra}, JOSUI)
-        assert triage.stop_rule(conn) == {"over": [], "grace": [], "stopped": [item], "held": []}
+        assert triage.stop_rule(conn) == {**NOTHING, "stopped": [item]}
     assert (store.get_seat(conn, MINE) or {})["turn"] == "active", "whatever the turn is doing"
     assert (store.get_item(conn, item) or {})["state"] == "triage"
 
@@ -424,18 +427,18 @@ def test_a_grace_turn_ends_after_its_ceiling_in_burn(
 ) -> None:
     monkeypatch.setattr(triage, "GRACE", timedelta(days=1))
     item = graced(conn, client)
-    later = datetime.now(UTC) + timedelta(hours=0.45 * envelope(conn))
+    later = datetime.now(UTC) + timedelta(hours=0.45 * envelope(conn, 13))
     with store.transaction(conn):
-        assert triage.stop_rule(conn, later) == {"over": [], "grace": [], "stopped": [item], "held": []}
+        assert triage.stop_rule(conn, later) == {**NOTHING, "stopped": [item]}
     assert (store.get_item(conn, item) or {})["state"] == "triage"
 
 
 def test_a_seat_found_past_the_burn_ceiling_gets_no_grace(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:
-    item = held_for(conn, client, 2.6 * envelope(conn), turn="active")
+    item = held_for(conn, client, 3.6 * envelope(conn, 13), size=13, turn="active")
     with store.transaction(conn):
-        assert triage.stop_rule(conn) == {"over": [], "grace": [], "stopped": [item], "held": []}
+        assert triage.stop_rule(conn) == {**NOTHING, "stopped": [item]}
 
 
 def test_an_xl_past_twice_its_envelope_is_flagged_for_scott_and_runs_on(
@@ -443,7 +446,7 @@ def test_an_xl_past_twice_its_envelope_is_flagged_for_scott_and_runs_on(
 ) -> None:
     item = held_for(conn, client, 2.5 * envelope(conn, 13), size=13, turn="active")
     with store.transaction(conn):
-        assert triage.stop_rule(conn) == {"over": [], "grace": [], "stopped": [], "held": [item]}
+        assert triage.stop_rule(conn) == {**NOTHING, "held": [item]}
         assert triage.stop_rule(conn) == NOTHING, "flagged once per hold"
     found = store.get_item(conn, item) or {}
     assert (found["state"], found["seat"], found["extra"]["stop"]["checkpoint"]) == ("working", MINE, True)
@@ -468,26 +471,26 @@ def test_an_xl_past_three_times_its_envelope_goes_back_like_any_other(
     assert found["state"] == ("triage" if kind == "stopped" else "working")
 
 
-def test_an_xl_past_its_envelope_is_prime_s_and_one_resized_below_xl_is_stopped(
+def test_an_xl_past_its_envelope_is_prime_s_and_one_resized_below_xl_wakes_prime(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     item = held_for(conn, client, 1.5 * envelope(conn, 13), size=13)
     with store.transaction(conn):
-        assert triage.stop_rule(conn) == {"over": [item], "grace": [], "stopped": [], "held": []}
+        assert triage.stop_rule(conn) == {**NOTHING, "over": [item]}
     assert ("over-envelope", item) in primes(client, keys)
     assert ("checkpoint", item) not in needs(client, keys)
     with store.transaction(conn):
         store.update_item(conn, item, {"size": 1}, JOSUI)  # past twice an XS envelope, and not an XL
-        assert triage.stop_rule(conn) == {"over": [], "grace": [], "stopped": [item], "held": []}
-    assert (store.get_item(conn, item) or {})["state"] == "triage"
+        assert triage.stop_rule(conn) == {**NOTHING, "woken": [item]}
+    assert (store.get_item(conn, item) or {})["state"] == "working"
 
 
-def test_an_xl_checkpoint_resized_below_xl_is_stopped(client: TestClient, conn: sqlite3.Connection) -> None:
+def test_an_xl_checkpoint_resized_below_xl_wakes_prime(client: TestClient, conn: sqlite3.Connection) -> None:
     item = held_for(conn, client, 2.5 * envelope(conn, 13), size=13)
     with store.transaction(conn):
         assert triage.stop_rule(conn)["held"] == [item]
         store.update_item(conn, item, {"size": 8}, JOSUI)
-        assert triage.stop_rule(conn)["stopped"] == [item], "past twice an L, and no longer a checkpoint"
+        assert triage.stop_rule(conn)["woken"] == [item], "past twice an L, and no longer a checkpoint"
 
 
 # Burn, and the push rows a seat reads back
@@ -579,10 +582,76 @@ def test_a_seat_waiting_on_scott_is_not_stopped(client: TestClient, conn: sqlite
         assert triage.stop_rule(conn) == NOTHING, "ten envelopes held, most of it waiting on Scott"
 
 
-def test_a_seat_waiting_on_ci_burns_on(client: TestClient, conn: sqlite3.Connection) -> None:
-    item = held_for(conn, client, 2.0 * envelope(conn), turn="idle")
+SHA = "ab" * 20
+
+
+def on_ci(conn: sqlite3.Connection, item: str, verdict: str, **since: float) -> None:
+    """The item's PR head, with its one check `verdict` since `since` ago."""
     with store.transaction(conn):
-        assert triage.stop_rule(conn)["stopped"] == [item], "an idle seat's clock still runs"
+        store.update_item(conn, item, {"pr": f"{REPO}#5"}, JOSUI)
+        subjects.record(
+            conn, IntakeItem(f"{REPO}#5", "t", "u", "github", REPO, Kind.STORY, head=SHA), "webhook"
+        )
+        check = {"repo": REPO, "sha": SHA, "key": "ci", "name": "ci", "verdict": verdict, "run": "1"}
+        when = _stamp(datetime.now(UTC) - timedelta(**since))
+        store.write_check(conn, {**check, "url": None, "source": "github", "updated_at": when})
+
+
+def test_a_seat_waiting_on_ci_does_not_burn(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
+    item = held_for(conn, client, 3.0 * envelope(conn), turn="idle")
+    on_ci(conn, item, "pending", hours=2.5 * envelope(conn))
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == NOTHING, "two and a half envelopes of it were CI's"
+    spells = (store.get_item(conn, item) or {})["extra"][catalogue.CI_WAIT]
+    assert len(spells) == 1 and spells[0][1] is None
+    per_hour, _ = catalogue.rate(conn)
+    assert per_hour is not None
+    burned = client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["burn"]
+    assert burned == pytest.approx(0.5 * envelope(conn) / per_hour, abs=0.2)
+    on_ci(conn, item, "success", seconds=1)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == NOTHING
+    spells = (store.get_item(conn, item) or {})["extra"][catalogue.CI_WAIT]
+    assert spells[0][1] is not None, "the spell ended when its check did"
+    later = datetime.now(UTC) + timedelta(hours=0.6 * envelope(conn))
+    with store.transaction(conn):
+        assert triage.stop_rule(conn, later) == {**NOTHING, "over": [item]}, "the seat's own hours run on"
+
+
+def test_a_ci_spell_before_its_seat_took_it_is_not_subtracted(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    item = held_for(conn, client, 1.5 * envelope(conn), turn="idle")
+    with store.transaction(conn):
+        found = store.get_item(conn, item) or {}
+        long_ago = [_stamp(datetime.now(UTC) - timedelta(hours=h)) for h in (9, 8)]
+        store.update_item(conn, item, {"extra": {**found["extra"], catalogue.CI_WAIT: [long_ago]}}, JOSUI)
+        assert triage.stop_rule(conn) == {**NOTHING, "over": [item]}
+    assert (store.get_item(conn, item) or {})["extra"][catalogue.CI_WAIT] == []
+
+
+def test_an_item_whose_checks_are_running_does_not_go_back(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    item = held_for(conn, client, 3.6 * envelope(conn, 13), size=13, turn="idle")
+    on_ci(conn, item, "pending", minutes=1)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == {**NOTHING, "grace": [item]}, "CI's wait, not a stop"
+        assert triage.stop_rule(conn) == NOTHING
+    assert (store.get_item(conn, item) or {})["state"] == "working"
+    on_ci(conn, item, "success", seconds=1)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == {**NOTHING, "stopped": [item]}, "back once its checks end"
+    assert (store.get_item(conn, item) or {})["state"] == "triage"
+
+
+def test_the_catalogue_counts_only_work_that_reached_review_through_a_pr(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    closed_sized(conn, client, 9.0)
+    closed_sized(conn, client, 0.1, pr=None)
+    found = client.get("/v1/catalogue", headers=keys[JOSUI]).json()
+    assert {e["size"]: e["actuals"] for e in found["envelopes"]}["M"] == 1
 
 
 def test_burn_ignores_what_happened_before_the_seat_took_it(

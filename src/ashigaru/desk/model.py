@@ -195,8 +195,8 @@ class Item(BaseModel):
     question_at: str | None = Field(None, description="When the open question was asked; the Desk stamps it.")
     burn: float | None = Field(
         None,
-        description="Points burned so far: its hours since a seat took it and its seat cost, at the "
-        "catalogue's rate per point. Null before a seat took it.",
+        description="Points burned so far: its hours since a seat took it, less those its PR checks ran, "
+        "and its seat cost, at the catalogue's rate per point. Null before a seat took it.",
     )
     version: int = Field(
         0, description="Its last event's seq. Sent back as If-Match, a write answers 412 once the item moved."
@@ -999,7 +999,7 @@ class NeedsYou(BaseModel):
     its children), or an item shipped in a merged release whose subject reopened at the source
     (`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M
     or L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's
-    envelope (`over-envelope`: past 200% it is back in triage once its seat's turn ends), or an XL a seat
+    envelope (`over-envelope`: past 200% Prime is woken to decide), or an XL a seat
     holds past twice its envelope, still running (`checkpoint`: raise its size), or auto
     work whose seat has been stalled for STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it).
 

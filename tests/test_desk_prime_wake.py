@@ -114,6 +114,17 @@ def test_the_stop_rule_halting_an_item_wakes_prime(client: TestClient, conn: sql
     assert f"- {work} by desk: {dispatch.HALTED}" in woke(conn)
 
 
+def test_an_item_past_twice_its_envelope_wakes_prime(client: TestClient, conn: sqlite3.Connection) -> None:
+    up_seat(conn, MINE, lane="exedore-max")
+    work = make(client, assign={"seat": MINE})
+    item = store.get_item(conn, work) or {}
+    armed(conn)
+    with store.transaction(conn):
+        stop = {"stop": {"level": 200, "woken": True}}
+        store.update_item(conn, work, {"extra": {**item["extra"], **stop}}, "desk", "stop")
+    assert f"- {work} by desk: {dispatch.TWICE}" in woke(conn)
+
+
 def test_a_release_lease_ending_wakes_prime(client: TestClient, conn: sqlite3.Connection) -> None:
     work = make(client)
     armed(conn)
