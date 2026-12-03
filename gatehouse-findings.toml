@@ -75,3 +75,11 @@ file = "src/ashigaru/desk/api.py"
 evidence = "if leaving == State.QUEUED and fields.get(\"size\", item[\"size\"]) is None:\n    raise ProblemError(..., \"unsized\")"
 status = "not-a-bug"
 reason = "Only an admin reaches it: a seat may move its item only to working, review or blocked (SEAT_STATES) and may not set size. An admin's PATCH out of triage is Josui's documented override (docs/desk-api.md, PATCH /items/{id}); the triage route is the checked door for everyone else."
+
+[[findings]]
+agent = "security"
+category = "security"
+file = "src/ashigaru/desk/dispatch.py"
+evidence = "open_items = waits.annotate(conn, store.check(conn, limit=QUEUE_LIMIT))"
+status = "not-a-bug"
+reason = "WAITING carries no field a caller cannot already read: GET /v1/check and GET /v1/work return the same store.check rows, raw task and blocked_reason included, to every authenticated identity, and redaction of Scott's private work is the web UI's (ui.private), which WAITING applies too. The one private text, a seat's own waiting_on, never enters a wait: a manual seat's wait reads only '<seat> asked Scott'."
