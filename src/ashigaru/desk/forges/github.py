@@ -69,10 +69,10 @@ SEARCHED = ("issue", "pr")
 """The `is:` qualifiers a sweep searches by, one search each: GitHub refuses a search with neither."""
 SWEEP_TIMEOUT = 10
 MERGE_METHOD = "squash"
-GATEHOUSE = ("Gatehouse triage / Gatehouse triage", 15368)
-"""Gatehouse's triage check as GitHub reports it (its reusable workflow's job, by caller / callee),
-and the App that must run it, GitHub Actions, as the org ruleset pins it: a same-named status or
-another App's check run is not Gatehouse."""
+GATEHOUSE = ("sdlc / gate (pull_request_target)", 15368)
+"""The check that carries Gatehouse's verdict: sdlc's gate job, run on the PR's own event, and the App
+that must run it, GitHub Actions, as the org's sdlc fleet CI ruleset pins it. The gate run on a review
+comment, a same-named status or another App's check run is not Gatehouse."""
 EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 """Git's blob of an empty file: an empty file added or removed shows no diff, and is no binary."""
 NO_LINES = frozenset({"renamed", "changed"})
