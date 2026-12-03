@@ -348,6 +348,10 @@ def test_needs_you_lists_a_waiting_manual_seat_then_manual_blocks_then_held_and_
     assert "crunchtools/x#7 by fatherlinux" in needs[2]["text"]
     client.patch(path, headers=keys[SEAT], json={"turn": "active"})
     assert [need["why"] for need in board(client, keys)["needs_you"]] == ["blocked", "held"]
+    client.patch(path, headers=keys[SEAT], json={"turn": "idle", "waiting_on": "Done: slide 4 kept."})
+    assert [need["why"] for need in board(client, keys)["needs_you"]] == ["blocked", "held"], (
+        "a2299: his own session at rest asks him nothing"
+    )
 
 
 def test_a_clear_drops_what_the_seat_was_waiting_on(client: TestClient, keys: Keys) -> None:

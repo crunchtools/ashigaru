@@ -182,7 +182,7 @@ def _held(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:
     if item["state"] not in UNDER_WAY or not name:
         return None
     if item["mode"] == Mode.MANUAL and seat and seat["turn"] == Turn.IDLE:
-        if asks(seat["waiting_on"]):
+        if asked(item, seat["waiting_on"]):
             return Owner.SCOTT, f"{name} asked Scott", seat["updated_at"]
         return NOBODY
     if name == PRIME_SEAT:
@@ -194,6 +194,12 @@ def asks(said: str | None) -> bool:
     """True when a seat's last words (its `waiting_on`) end on a question: every idle seat reports
     them, so only a question mark tells an ask from a session at rest."""
     return (said or "").rstrip().rstrip("*_`)\"'").endswith("?")
+
+
+def asked(item: dict[str, Any], said: str | None) -> bool:
+    """An idle seat waits on Scott's answer: its item carries a question, or its last words ask one.
+    The one predicate for WAITING and NEEDS YOU (dispatch.status)."""
+    return bool(item.get("question")) or asks(said)
 
 
 def _review(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:

@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Waiting on Scott lists only what waits on him (a2299): a question, a block on him, a held approval, an L for his phone. Every idle seat reports its last words, so each of his own manual sessions at rest showed there as "Manual session". An idle manual session now waits on nobody and leaves the board's WAITING (it still shows in Working and on the Seats page), unless its item carries a question or its last words end in a question mark.
+- Waiting on Scott lists only what waits on him (a2299): a question, a block on him, a held approval, an L for his phone. Every idle seat reports its last words, so each of his own manual sessions at rest showed there as "Manual session". An idle manual session now waits on nobody and leaves the board's WAITING (it still shows in Working and on the Seats page), unless its item carries a question or its last words end in a question mark. NEEDS YOU applies the same rule, so a held seat at rest no longer shows there as "A seat asked you a question".
 
 ## [7.2.1] - 2026-12-03
 
