@@ -16,6 +16,7 @@ A flag reads `machine: ...`, so the item waits on a machine (WAITING_ON), not on
 """
 
 import json
+import logging
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -37,6 +38,7 @@ FETCHERS = 4
 """Commits the forge is asked about at once, so a round waits on the slowest read, not their sum."""
 WAITING_ON = "machine"
 """What a flag says the item waits on, its first word."""
+LOG = logging.getLogger(__name__)
 
 LEASES = """
     SELECT r.id, r.item, r.repo, r.version, r.started_at, s.title FROM releases r
@@ -103,7 +105,8 @@ def _checks(conn: sqlite3.Connection, wanted: str, now: datetime, required: Requ
         for commit, read in asked.items():
             try:
                 reads[commit] = read.result()[1]
-            except (OSError, ValueError):
+            except (OSError, ValueError) as failed:
+                LOG.warning("machine watch could not read what %s requires of %s", *commit, exc_info=failed)
                 reads[commit] = None
     flagged = {
         item: _hung(checks, reads[heads[item]], now) for item, checks in oldest if heads[item] in reads
