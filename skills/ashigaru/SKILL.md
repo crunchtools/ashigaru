@@ -241,7 +241,9 @@ only marks it landed. A seat records its PR with
      with `ashigaru update a7 --check-after 2026-11-18T15:00Z`. An `idle` turn
      without a report gets SendMessage `"[a7] status? Reply DONE/BLOCKED/WORKING with one line."`
    - The board's light is `stalled` (amber): the Desk nudges the seat itself; do not.
-   - NEXT says `landed: wrap it`: its PR merged while the seat held it; `wrap` it.
+   - NEXT says `landed: wrap it` or `landed: wrapping`: its PR merged while the seat
+     held it, and the seat wraps itself (below). Step in with `wrap` only when it
+     has sat there 15 minutes, or the seat runs no `claude-supervisor`.
    - NEXT says `machine: ...` (listed first, under WAITING ON A MACHINE): a release
      with no PR (its dispatch failed: read the run, cut it again or `release --end`), or a
      required check pending 45 minutes (a hung runner: re-run it or restart the runner), or
@@ -405,7 +407,12 @@ to do.
 
 ## `wrap`
 
-Auto items only.
+Auto items only. A seat wraps its own landed work: its `next` sends it `/cc seat`
+(`wrapping`), its CC-DONE asks the clear (`clear-requested`), its hook types
+`/clear` five minutes later through `claude-supervisor clear`, and the new
+session closes the item. Prime's steps below are the fallback; step 1 can be
+`ashigaru wrap a7 --stage clear-requested` once CC-DONE is in, which hands the
+clear back to the seat.
 
 1. SendMessage `"[a7] run /cc seat"`, mark the stage with
    `ashigaru wrap a7 --stage wrapping`, and wait for `CC-DONE a7`. Record it

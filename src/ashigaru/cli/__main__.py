@@ -346,7 +346,10 @@ def parser() -> argparse.ArgumentParser:
     )
     wrap.add_argument("item")
     wrap.add_argument(
-        "--stage", choices=["wrapping", "cleared"], default="cleared", help="wrapping: /cc seat is sent"
+        "--stage",
+        choices=["wrapping", "clear-requested", "cleared"],
+        default="cleared",
+        help="wrapping: /cc seat is sent; clear-requested: the seat types its own /clear 5 minutes on",
     )
     wrap.add_argument("--learned", help="the report's Learned: line")
     wrap.add_argument("--state", choices=["done", "wontdo", "abandoned"], default="done")

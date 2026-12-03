@@ -751,3 +751,114 @@ def test_a_review_is_lent_to_the_other_max_lane_at_once_but_an_ordinary_item_is_
     assert client.post(f"/v1/items/{ordinary}/claim", headers=keys[DOLZA]).status_code == CONFLICT
     work = review(conn)
     assert next_item(client, keys, DOLZA).json()["item"]["id"] == work
+
+
+def landed(conn: sqlite3.Connection, work: str) -> None:
+    """Its PR merged while the seat held it, as the subjects sweep marks it."""
+    store.update_item(conn, work, {"landed_at": store.now()}, "desk", "landed")
+
+
+def asked_clear(conn: sqlite3.Connection, work: str, ago: timedelta) -> None:
+    found = store.get_item(conn, work)
+    assert found is not None
+    at = dispatch.stamp(datetime.now(UTC) - ago)
+    store.update_item(conn, work, {"extra": {**found["extra"], dispatch.CLEAR_REQUESTED: at}}, "test")
+
+
+def test_a_landed_item_wraps_itself_on_its_seat_without_prime(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """a2233 end to end: from the seat claiming its work to its next claim, no call is Prime's. The
+    landed item's seat is sent /cc seat over `next`, its CC-DONE asks the /clear, `next` says to type
+    it once CLEAR_GRACE has passed, and the new session the /clear starts closes the item."""
+    seat(conn, MINE)
+    switch(client, keys, "on")
+    first = item(client, keys, lane="exedore-max")
+    second = item(client, keys, lane="exedore-max")
+    assert next_item(client, keys, MINE).json()["item"]["id"] == first
+    claimed = conn.execute("SELECT max(seq) FROM events").fetchone()[0]
+    assert next_item(client, keys, MINE).status_code == CONFLICT  # busy with its work
+    landed(conn, first)
+    sent = next_item(client, keys, MINE).json()
+    assert sent["item"]["wrap"] == "wrapping" and not sent["clear"]
+    assert sent["brief"].startswith(f"[{first}] landed") and "/cc seat" in sent["brief"]
+    assert next_item(client, keys, MINE).status_code == NO_CONTENT  # sent once; it waits
+
+    done = client.post(f"/v1/items/{first}/report", headers=keys[MINE], json={"verb": "CC-DONE"}).json()
+    assert (done["wrap"], done["memorized"]) == ("clear-requested", True)
+    assert done["extra"][dispatch.CLEAR_REQUESTED]
+    assert next_item(client, keys, MINE).status_code == NO_CONTENT  # the grace
+    asked_clear(conn, first, dispatch.CLEAR_GRACE)
+    for _ in range(2):  # asked again until the /clear lands, so a refused one is tried again
+        due = next_item(client, keys, MINE).json()
+        assert (due["item"]["id"], due["brief"], due["clear"]) == (first, "", True)
+
+    body = {"session_id": "s2", "source": "clear"}
+    epoch = client.post(f"/v1/seats/{MINE}/session", headers=keys[MINE], json=body).json()["epoch"]
+    closed = client.get(f"/v1/items/{first}", headers=keys[MINE]).json()
+    assert (closed["state"], closed["wrap"], closed["closed_at"] is not None) == ("done", "cleared", True)
+    own = {**keys[MINE], "X-Ashigaru-Epoch": str(epoch)}
+    assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=own).json()["item"]["id"] == second
+    sources = {row[0] for row in conn.execute("SELECT source FROM events WHERE item_id = ?", (first,))}
+    assert dispatch.SELF_WRAP in sources
+    actors = {row[0] for row in conn.execute("SELECT actor FROM events WHERE seq > ?", (claimed,))}
+    assert JOSUI not in actors
+
+
+def test_a_landed_item_waits_for_its_seat_to_be_idle(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    switch(client, keys, "on")
+    work = item(client, keys, lane="exedore-max")
+    assert next_item(client, keys, MINE).json()["item"]["id"] == work
+    landed(conn, work)
+    client.patch(f"/v1/seats/{MINE}", headers=keys[MINE], json={"turn": "active"})
+    assert next_item(client, keys, MINE).status_code == CONFLICT
+    found = store.get_item(conn, work)
+    assert found is not None and found["wrap"] is None
+
+
+def test_scotts_item_never_wraps_itself(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
+    seat(conn, MINE)
+    work = hold(client, keys, MINE, mode="manual", lane="exedore-max")
+    landed(conn, work)
+    assert dispatch.self_wrap(conn, MINE) is None
+    client.post(f"/v1/items/{work}/wrap", headers=keys[JOSUI], json={"stage": "wrapping"})
+    reported = client.post(f"/v1/items/{work}/report", headers=keys[MINE], json={"verb": "CC-DONE"})
+    assert reported.json()["wrap"] == "wrapping"
+
+
+def test_the_clear_is_not_asked_again_once_it_has_landed(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """A /clear that landed is the new session's to close; until it does, another would clear it too."""
+    seat(conn, MINE)
+    switch(client, keys, "on")
+    work = item(client, keys, lane="exedore-max")
+    body = {"session_id": "s1", "source": "startup"}
+    epoch = client.post(f"/v1/seats/{MINE}/session", headers=keys[MINE], json=body).json()["epoch"]
+    own = {**keys[MINE], "X-Ashigaru-Epoch": str(epoch)}
+    assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=own).json()["item"]["id"] == work
+    client.post(f"/v1/items/{work}/wrap", headers=keys[JOSUI], json={"stage": "wrapping"})
+    client.post(f"/v1/items/{work}/report", headers=own, json={"verb": "CC-DONE"})
+    asked_clear(conn, work, dispatch.CLEAR_GRACE)
+    assert dispatch.self_wrap(conn, MINE) is not None
+    conn.execute("UPDATE seats SET epoch = epoch + 1, session_id = 's2' WHERE name = ?", (MINE,))
+    assert dispatch.self_wrap(conn, MINE) is None
+
+
+def test_a_wrap_brief_for_a_client_that_has_gone_is_handed_back(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    switch(client, keys, "on")
+    work = item(client, keys, lane="exedore-max")
+    assert next_item(client, keys, MINE).json()["item"]["id"] == work
+    landed(conn, work)
+    found = dispatch.self_wrap(conn, MINE)
+    assert found is not None and found["wrap"] == "wrapping"
+    dispatch.hand_back(conn, found, MINE)
+    back = store.get_item(conn, work)
+    assert back is not None and (back["wrap"], back["seat"]) == (None, MINE)
+    assert next_item(client, keys, MINE).json()["brief"].startswith(f"[{work}] landed")

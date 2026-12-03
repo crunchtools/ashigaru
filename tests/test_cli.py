@@ -1434,6 +1434,61 @@ def test_next_wakes_the_seat_with_the_brief_on_stderr(
     assert len(asks) == len(["204", "204", "200"]) and asks[0].query == {"wait": [str(hooks.NEXT_WAIT)]}
 
 
+class Clears:
+    """CLEAR_COMMAND in place of claude-supervisor: each call's exit status, in turn."""
+
+    def __init__(self, *codes: int) -> None:
+        self.codes, self.calls = list(codes), 0
+
+    def __call__(self, command: Any, **kwargs: Any) -> Any:
+        assert tuple(command) == hooks.CLEAR_COMMAND and kwargs["stdin"] is hooks.subprocess.DEVNULL
+        self.calls += 1
+        return hooks.subprocess.CompletedProcess(command, self.codes.pop(0), "", "busy")
+
+
+def test_next_types_the_clear_the_desk_says_is_due_and_ends_quietly(
+    waking: FakeDesk, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a2233: a landed item's seat wraps itself; its `next` types the /clear its CC-DONE asked for."""
+    pauses: list[float] = []
+    monkeypatch.setattr(hooks.time, "sleep", pauses.append)
+    clears = Clears(1, 0)
+    monkeypatch.setattr(hooks.subprocess, "run", clears)
+    waking.on("POST", NEXT, (200, {"item": {"id": "a7"}, "brief": "", "clear": True}))
+    assert hook("next", {"hook_event_name": "Stop", "session_id": "s1"}) == 0
+    captured = capsys.readouterr()
+    assert hooks.WAKE_MARK not in captured.err and "the session was not cleared: busy" in captured.err
+    assert clears.calls == len(["refused", "typed"]) and pauses.count(hooks.CLEAR_RETRY) == 1
+    assert hooks.clear_mark("s1", os.environ).exists()
+
+
+def test_next_types_a_sessions_clear_once(waking: FakeDesk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two `next`s of one session (SessionStart's and a Stop's) both told to clear type one /clear: a
+    second would clear the new session, and the work it just claimed."""
+    clears = Clears(0)
+    monkeypatch.setattr(hooks.subprocess, "run", clears)
+    waking.on("POST", NEXT, (200, {"brief": "", "clear": True}))
+    assert hook("next", {"hook_event_name": "Stop", "session_id": "s1"}) == 0
+    assert hook("next", {"hook_event_name": "Stop", "session_id": "s1"}) == 0
+    assert clears.calls == 1
+
+
+def test_next_carries_on_when_nothing_can_clear_the_session(
+    waking: FakeDesk, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(command: Any, **kwargs: Any) -> Any:
+        raise FileNotFoundError(2, "No such file or directory", command[0])
+
+    monkeypatch.setattr(hooks.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(hooks.subprocess, "run", missing)
+    answers = iter([(200, {"brief": "", "clear": True}), (200, {"brief": "Desk assignment a8"})])
+    waking.on("POST", NEXT, lambda seen: next(answers))
+    assert hook("next", {"hook_event_name": "Stop", "session_id": "s1"}) == hooks.WAKE
+    captured = capsys.readouterr()
+    assert "the session was not cleared" in captured.err and captured.err.endswith("Desk assignment a8\n")
+    assert not hooks.clear_mark("s1", os.environ).exists()
+
+
 @pytest.mark.parametrize(
     "refused",
     [(401, None), (403, None), (404, None), (409, None), (409, "unseen"), (409, "no-lane")],

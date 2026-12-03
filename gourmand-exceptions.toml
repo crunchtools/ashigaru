@@ -185,3 +185,27 @@ path = "src/ashigaru/cli/preflight.py"
 pattern = "_git"
 justification = "tree runs git twice (ls-remote, clone); _git gives both the timeout, no prompt and a PreflightError naming the failure"
 classification = "by_design"
+
+# The seat's own /clear (a2233): matched against hooks._throttled on statement
+# shape alone, as relock was; one claims a tmpfs mark and runs a command, the
+# other throttles the status line.
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/cli/hooks.py"
+item = "_clear"
+justification = "matched against hooks._throttled (the status line throttle) on statement shape alone: a run of guards and early returns, no shared logic"
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "single_use_helpers"
+path = "src/ashigaru/cli/hooks.py"
+pattern = "_clear"
+justification = "keeps the once-a-session mark and the command that types /clear out of _brief, which reads the Desk's answer; inlined, _brief carries the mark's three outcomes and the refusal path"
+classification = "by_design"
+
+[[exceptions]]
+check = "single_use_helpers"
+path = "src/ashigaru/cli/hooks.py"
+pattern = "_claim"
+justification = "the exclusive create of the clear mark has three outcomes (made, already there, tmpfs refused); inlined, _clear needs two except clauses beside its own refusal path"
+classification = "by_design"

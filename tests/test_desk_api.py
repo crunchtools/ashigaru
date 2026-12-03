@@ -180,7 +180,7 @@ def test_a_seat_reports_cc_done_on_its_item_closed_and_wrapping(
     assert reported.status_code == OK
     assert (reported.json()["state"], reported.json()["wrap"], reported.json()["memorized"]) == (
         closed,
-        "wrapping",
+        "clear-requested",
         True,
     )
 

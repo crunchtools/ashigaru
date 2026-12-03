@@ -216,13 +216,13 @@ def _clock(stamp: str) -> str:
 
 
 def step(row: dict[str, Any], now: str, red: frozenset[str] = frozenset()) -> str | None:
-    """NEXT: the one next step. A blocker, else a landed PR to wrap, else a PR in `red` (its CI failed),
-    else its `machine` flag (machines.py), else an overdue check, else the item's own next, else its
-    result."""
+    """NEXT: the one next step. A blocker, else a landed PR to wrap (or wrapping on its seat), else a
+    PR in `red` (its CI failed), else its `machine` flag (machines.py), else an overdue check, else the
+    item's own next, else its result."""
     if row["state"] == State.BLOCKED:
         return f"blocked: {row['blocked_reason']}" if row.get("blocked_reason") else "blocked"
     if row.get("landed_at") and row["state"] not in CLOSED:
-        return "landed: wrap it"
+        return "landed: wrapping" if row.get("wrap") else "landed: wrap it"
     if row.get("pr") in red:
         return f"{row['pr']} CI red"
     if row.get("machine"):

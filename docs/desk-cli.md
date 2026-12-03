@@ -122,6 +122,10 @@ wakes the idle session with it. Every wake opens with the line `Claude-Superviso
 `claude-supervisor run`, whose wake loop delivers only what follows that line, an exit 2 without
 it (a usage error, a crash) is logged rather than sent to the session. A seat whose auto item has gone `stalled` (30 minutes quiet) is answered once per stall with a nudge brief (`[aN] stalled Nm: ...`) the same way; the hook still running is what reaches it. The Desk claims only while the seat's turn is
 idle, so a seat reading a brief that came another way is never handed a second.
+A seat wraps its own landed work this way too: the Desk sends `/cc seat` as a brief, and once the
+CC-DONE is 5 minutes old answers `clear`, on which the hook runs `claude-supervisor clear` to type
+`/clear` into its own session, once a session (a tmpfs mark), and ends; a refused clear (a turn
+running, a person typing) is asked again 30 seconds on. The new session closes the item.
 A transient 409 (`busy`, `held`) is asked again with backoff. On `stale-session` it
 wakes the seat with "this session is stale... /clear to rejoin", unless a newer
 session on the seat superseded the hook, which then stops silently. A startup or
