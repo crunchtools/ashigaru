@@ -183,10 +183,16 @@ def named(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
     if not (item.author_writes or item.links):
         return None
     mine = {"", (item.repo or "").lower(), *item.crosses}
-    found = [row for name in names_in(item) if (row := store.get_item(conn, name)) and repo_of(row) in mine]
-    open_ = (row["id"] for row in found if row["state"] not in CLOSED and row["wrap"] != Wrap.CLEARED)
-    closed = (row["id"] for row in found if row["state"] in CLOSED)
-    return next(open_, None) or next(closed, None)
+    closed = None
+    for name in names_in(item):
+        found = store.get_item(conn, name)
+        if not found or repo_of(found) not in mine:
+            continue
+        if found["state"] not in CLOSED and found["wrap"] != Wrap.CLEARED:
+            return name
+        if found["state"] in CLOSED and closed is None:
+            closed = name
+    return closed
 
 
 def link(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
