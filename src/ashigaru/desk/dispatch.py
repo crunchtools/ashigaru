@@ -41,9 +41,9 @@ PICK_SEAT = """
 """
 """The seat an assign picks: free, unheld, idle and up (its lease live), free longest."""
 
-WAITING_ON = """
+WAITING_ON = f"""
     SELECT value FROM json_each(:after)
-    WHERE value NOT IN (SELECT id FROM items WHERE state = 'done')
+    WHERE value NOT IN ({store.SETTLED})
 """
 
 OUTCOMES = """
@@ -98,17 +98,24 @@ AUTODISPATCH = "autodispatch"
 """The mark that is the dispatch switch: `on` lets free seats claim queued auto work; off by default."""
 NEXT_READY = f"""
     SELECT * FROM items
-    WHERE {store.OPEN} AND state = 'queued' AND seat IS NULL AND mode = 'auto' AND lane = :lane
+    WHERE {store.OPEN} AND state = 'queued' AND seat IS NULL AND mode = 'auto'
+      AND (lane = :lane OR lane = :lends AND coalesce(queued_at, created_at) <= :lent_before)
       AND wrap IS NULL
       AND NOT EXISTS (
           SELECT 1 FROM json_each(items.after)
-          WHERE value NOT IN (SELECT id FROM items WHERE state = 'done')
+          WHERE value NOT IN ({store.SETTLED})
       )
-    ORDER BY created_at, id
+    ORDER BY lane != :lane, created_at, id
     LIMIT 1
 """
 """What a free seat in the lane claims: the oldest queued auto item, not being wrapped, whose `after`
-items are done. A wrapping item `_ready` refuses must not head the lane, or no item behind it is claimed."""
+items are settled (done or landed), its own lane's before one the other Max lane lends it (`LENDS`).
+A wrapping item `_ready` refuses must not head the lane, or no item behind it is claimed."""
+LENDS: dict[str, str] = {Lane.DOLZA_MAX: Lane.EXEDORE_MAX, Lane.EXEDORE_MAX: Lane.DOLZA_MAX}
+"""The lane whose queued items a free seat in this one may take once they have waited LEND_AFTER: the
+two Max lanes, which bill to the same plan."""
+LEND_AFTER = timedelta(minutes=20)
+"""How long a Max item waits in its own lane before a free seat in the other Max lane may take it."""
 AUTOASSIGN = "autoassign"
 """The mark that turns the Desk's own assign off (`off`); on by default. Also the source of its events."""
 ASSIGN_AFTER = timedelta(minutes=10)
@@ -256,9 +263,23 @@ UNREADY = frozenset({State.TRIAGE, State.PROPOSED})
 """States nothing assigns or claims: triage moves an item to queued (ready) first."""
 
 
+def _next_ready(conn: sqlite3.Connection, lane: str, when: datetime) -> sqlite3.Row | None:
+    """NEXT_READY for a free seat in the lane at `when`."""
+    found: sqlite3.Row | None = conn.execute(
+        NEXT_READY, {"lane": lane, "lends": LENDS.get(lane), "lent_before": stamp(when - LEND_AFTER)}
+    ).fetchone()
+    return found
+
+
+def _lent(item: dict[str, Any], lane: str, when: datetime) -> bool:
+    """The other Max lane lends the item to a seat in this one: it has waited LEND_AFTER."""
+    waited = item["queued_at"] or item["created_at"]
+    return LENDS.get(lane) == item["lane"] and waited <= stamp(when - LEND_AFTER)
+
+
 def _ready(conn: sqlite3.Connection, item: dict[str, Any]) -> None:
     """Raise Conflict unless the item is open, past triage, not being wrapped, and everything it waits
-    on is done."""
+    on is settled (done, or landed)."""
     if item["state"] in CLOSED or item["wrap"] == Wrap.CLEARED:
         raise store.Conflict(f"{item['id']} is closed")
     if item["state"] in UNREADY:
@@ -414,7 +435,8 @@ def assign_in(
 def claim(
     conn: sqlite3.Connection, item_id: str, seat: str, own: Own | None = None, version: int | None = None
 ) -> None:
-    """desk_claim: a free seat takes a queued, unowned, auto item in its lane. Fails closed: a seat
+    """desk_claim: a free seat takes a queued, unowned, auto item in its lane, or one the other Max
+    lane lends it (`_lent`). Fails closed: a seat
     with no lane claims nothing, and an item with no lane is claimed by no seat; Josui sets its lane
     or assigns it. A session the Desk has ended claims nothing (`fence`)."""
     with store.transaction(conn):
@@ -435,7 +457,7 @@ def claim(
             raise store.Conflict(f"seat {seat!r} has no lane; Josui sets it before it can claim", "no-lane")
         if item["lane"] is None:
             raise store.Conflict(f"{item_id} has no lane; Josui sets it or assigns the item")
-        if item["lane"] != row["lane"]:
+        if item["lane"] != row["lane"] and not _lent(item, row["lane"], datetime.now(UTC)):
             raise store.Conflict(f"{item_id} is in lane {item['lane']}, seat {seat!r} in {row['lane']}")
         _take(conn, item, row, seat, "claim")
 
@@ -448,7 +470,7 @@ def prime_claim(conn: sqlite3.Connection, item_id: str, actor: str, version: int
     it, and the stop rule, which reads seats, leaves it alone. Prime takes a queued item, or, since
     Prime triages, one in triage as it stands. Refused: anything that waits on Scott (waits.derive: a
     question, a maintainer's hold, triage's hold or a size he approves), Scott's manual work, a closed
-    or wrapping item, one a seat holds, one waiting on `after` items not done. Prime lets go by
+    or wrapping item, one a seat holds, one waiting on `after` items not settled. Prime lets go by
     assigning it to a seat, requeuing it, or closing it."""
     with store.transaction(conn):
         item = _read(conn, item_id, version)
@@ -586,8 +608,7 @@ def _waiting_seat(conn: sqlite3.Connection, seat: str, own: Own | None = None) -
         raise store.Conflict(f"seat {seat!r} has no lane; Josui sets it before it can claim", "no-lane")
     if wrapping or row["turn"] != Turn.IDLE or not autodispatch(conn):
         return None
-    found: sqlite3.Row | None = conn.execute(NEXT_READY, {"lane": row["lane"]}).fetchone()
-    return found
+    return _next_ready(conn, row["lane"], datetime.now(UTC))
 
 
 def _idle_on(
@@ -763,17 +784,17 @@ def _stale(conn: sqlite3.Connection, when: datetime) -> list[dict[str, Any]]:
 
 def auto_assign(conn: sqlite3.Connection, at: datetime | None = None) -> list[tuple[str, str]]:
     """The Desk's own assign, the caller holding the transaction: in each lane where the oldest ready
-    auto item (NEXT_READY, as a claim takes it) has been queued for ASSIGN_AFTER and an unheld seat
-    that is up and idle has been free that long, the seat gets the item. The seat's `next` delivers it
-    (`_handed`); unacknowledged in ACK_AFTER it goes back to the queue. Off while the AUTOASSIGN mark
-    is `off`. Returns the (item, seat) pairs."""
+    auto item (NEXT_READY, as a claim takes it, lent ones too) has been queued for ASSIGN_AFTER and an
+    unheld seat that is up and idle has been free that long, the seat gets the item. The seat's `next`
+    delivers it (`_handed`); unacknowledged in ACK_AFTER it goes back to the queue. Off while the
+    AUTOASSIGN mark is `off`. Returns the (item, seat) pairs."""
     mark = store.get_mark(conn, AUTOASSIGN)
     if mark is not None and mark["value"] == "off":
         return []
     when = at or datetime.now(UTC)
     before, given = stamp(when - ASSIGN_AFTER), []
     for lane in Lane:
-        found = conn.execute(NEXT_READY, {"lane": lane}).fetchone()
+        found = _next_ready(conn, lane, when)
         if found is None or (found["queued_at"] or found["created_at"]) > before:
             continue
         picked = conn.execute(FREE_SEAT, {"lane": lane, "now": stamp(when), "before": before}).fetchone()
@@ -787,11 +808,11 @@ def auto_assign(conn: sqlite3.Connection, at: datetime | None = None) -> list[tu
 
 
 def next_item(conn: sqlite3.Connection, seat: str, own: Own | None = None) -> dict[str, Any] | None:
-    """`POST /seats/{name}/next`: the free, idle seat claims the oldest queued auto item in its lane
-    whose `after` items are done, or None to keep waiting. Raises Conflict when the seat cannot take
-    work at all, so its hook stops asking. Reads first and takes the write lock only to claim, so a
-    waiting seat's looks cost no lock while the switch is off or the lane is empty. The claim waits
-    for the seat's next turn to acknowledge it (ACK_AFTER). An item the Desk assigned the seat itself
+    """`POST /seats/{name}/next`: the free, idle seat claims the oldest queued auto item in its lane whose
+    `after` items are settled (or one the other Max lane lends it), or None to keep waiting. Raises Conflict
+    when the seat cannot take work at all, so its hook stops asking. Reads first and takes the write lock only
+    to claim, so a waiting seat's looks cost no lock while the switch is off or the lane is empty. The claim
+    waits for the seat's next turn to acknowledge it (ACK_AFTER). An item the Desk assigned the seat itself
     (`_handed`) comes first, already the seat's."""
     if (handed := _handed(conn, seat, own)) is not None:
         return handed
