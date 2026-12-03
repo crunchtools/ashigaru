@@ -12,8 +12,9 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import catalogue, ci, health, intake, store, subjects, sweep, waits, writeback
+from . import catalogue, ci, health, intake, machines, store, subjects, sweep, waits, writeback
 from . import outcomes as served
+from .ci import Required
 from .model import (
     ACK_AFTER,
     CLOSED,
@@ -1658,7 +1659,9 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
         for found in intake.unlinked(conn, QUEUE_LIMIT)
     ]
     scott, prime = route(needs)
-    open_items = waits.annotate(conn, store.check(conn, limit=QUEUE_LIMIT))
+    open_items = store.check(conn, limit=QUEUE_LIMIT)
+    machines.mark(conn, open_items)
+    waits.annotate(conn, open_items)
     return {
         "busy": busy,
         "free": [row["name"] for row in idle if not row["missing"]],
@@ -1671,16 +1674,24 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
     }
 
 
-def work(conn: sqlite3.Connection, show_all: bool = False, since: str | None = None) -> dict[str, Any]:
-    """`ashigaru work`, the whole check round: the check table, the seats with how many are up and how
-    many items are open, the queue, and the catch-up. The check table stops at QUEUE_LIMIT rows
-    (`truncated`); GET /v1/items pages the rest. Like every view of the queue, it first settles items
-    whose subject moved (subjects.hygiene)."""
+def work(
+    conn: sqlite3.Connection,
+    show_all: bool = False,
+    since: str | None = None,
+    required: Required | None = None,
+) -> dict[str, Any]:
+    """`ashigaru work`, the whole check round: the rows waiting on a machine (machines.py), the check
+    table, the seats with how many are up and how many items are open, the queue, and the catch-up.
+    The check table stops at QUEUE_LIMIT rows (`truncated`); GET /v1/items pages the rest. Like every
+    view of the queue, it first settles items whose subject moved (subjects.hygiene). `required`, the
+    forge's lookup, confirms a hung check (machines.py)."""
     _settle(conn)
     items = store.check(conn, show_all, limit=QUEUE_LIMIT + 1)
     roster = seats(conn)
+    rows = served.arrange(conn, catalogue.annotate(conn, items[:QUEUE_LIMIT]), required)
     return {
-        "items": waits.annotate(conn, served.arrange(conn, catalogue.annotate(conn, items[:QUEUE_LIMIT]))),
+        "machine": [row for row in rows if row.get("machine")],
+        "items": waits.annotate(conn, rows),
         "truncated": len(items) > QUEUE_LIMIT,
         "seats": roster,
         "summary": summary(conn, roster),

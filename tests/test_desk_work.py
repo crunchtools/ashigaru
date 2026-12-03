@@ -263,8 +263,8 @@ def test_an_advance_that_lost_the_race_says_so(
     seen(conn, 1, ago(hours=1))
     round_ = dispatch.work
 
-    def raced(conn: sqlite3.Connection, show_all: bool = False, since: str | None = None) -> dict[str, Any]:
-        found = round_(conn, show_all, since)
+    def raced(conn: sqlite3.Connection, show_all: bool, since: str | None, required: Any) -> dict[str, Any]:
+        found = round_(conn, show_all, since, required)
         store.set_mark(conn, dispatch.SWEEP, str(found["catch_up"]["until"] + 1), "another round")
         return found
 

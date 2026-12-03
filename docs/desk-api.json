@@ -806,7 +806,7 @@
                 "type": "null"
               }
             ],
-            "description": "NEXT: its blocker, a landed or overdue flag, else its next or result.",
+            "description": "NEXT: its blocker, a landed, machine or overdue flag, else its next or result.",
             "title": "Step"
           },
           "task": {
@@ -977,6 +977,18 @@
             "title": "Id",
             "type": "string"
           },
+          "machine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it waits on a machine for: a release with no PR, or a required check hung.",
+            "title": "Machine"
+          },
           "mode": {
             "$ref": "#/components/schemas/Mode"
           },
@@ -1079,7 +1091,7 @@
                 "type": "null"
               }
             ],
-            "description": "NEXT: its blocker, a landed or overdue flag, a red PR, else its next or result.",
+            "description": "NEXT: its blocker, a landed flag, a red PR, a machine or overdue flag, else next.",
             "title": "Step"
           },
           "task": {
@@ -4090,6 +4102,14 @@
               "$ref": "#/components/schemas/CheckRow"
             },
             "title": "Items",
+            "type": "array"
+          },
+          "machine": {
+            "description": "The rows of `items` waiting on a machine, the round's top.",
+            "items": {
+              "$ref": "#/components/schemas/CheckRow"
+            },
+            "title": "Machine",
             "type": "array"
           },
           "queue": {

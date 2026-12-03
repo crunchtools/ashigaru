@@ -2,6 +2,7 @@
 and records each request, so the client is tested over the wire, timeouts included."""
 
 import json
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -72,10 +73,18 @@ def _handler(desk: FakeDesk) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Quiet when the client hung up first, as a hook past its timeout does on a loaded machine: the
+        default prints the traceback to stderr, which a test's capsys reads as the hook's own output."""
+        if not isinstance(sys.exception(), ConnectionError):
+            super().handle_error(request, client_address)
+
+
 @contextmanager
 def serve() -> Iterator[FakeDesk]:
     desk = FakeDesk()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(desk))
+    server = Server(("127.0.0.1", 0), _handler(desk))
     server.daemon_threads = True
     desk.url = f"http://127.0.0.1:{server.server_address[1]}"
     thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)

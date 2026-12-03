@@ -241,12 +241,16 @@ only marks it landed. A seat records its PR with
      without a report gets SendMessage `"[a7] status? Reply DONE/BLOCKED/WORKING with one line."`
    - The board's light is `stalled` (amber): the Desk nudges the seat itself; do not.
    - NEXT says `landed: wrap it`: its PR merged while the seat held it; `wrap` it.
+   - NEXT says `machine: ...` (listed first, under WAITING ON A MACHINE): a release
+     with no PR (its dispatch failed: read the run, cut it again or `release --end`), or a
+     required check pending 45 minutes (a hung runner: re-run it or restart the runner), or
+     `result missed` (the Desk lost its delivery: re-run it). The seat cannot.
    - Stuck in a loop or waiting on a prompt nobody will answer: tell Scott.
 3. Drain the queue (`queue` step 1) from the round's queue and seats.
 4. Report the check table as the Desk orders it, in Scott's columns: WORK,
    TIME, SEAT, STATE (`manual · blocked`; auto bare), OUTCOME (`-` when none),
    the whole TASK, and NEXT, the one next step (a blocker, `landed: wrap it`,
-   `overdue since 15:00`, `owner/repo#N CI red`, else the item's next). Rows
+   `machine: ...`, `overdue since 15:00`, `owner/repo#N CI red`, else the item's next). Rows
    come grouped by outcome, groups holding work only Scott can move first. Below it, the seat line, then **Queued** items, then
    **New since last check** from the catch-up: ref, title, lane (or `held`),
    `filed_by`, and any **Reopened**.

@@ -658,7 +658,11 @@ class CheckRow(BaseModel):
     outcome: str | None = Field(None, description="The outcome it serves: its parent, or its PR's story's.")
     outcome_label: str | None = Field(None, description="RT#N, owner/repo#N, or a one-off outcome's name.")
     step: str | None = Field(
-        None, description="NEXT: its blocker, a landed or overdue flag, a red PR, else its next or result."
+        None,
+        description="NEXT: its blocker, a landed flag, a red PR, a machine or overdue flag, else next.",
+    )
+    machine: str | None = Field(
+        None, description="What it waits on a machine for: a release with no PR, or a required check hung."
     )
     needs_you: bool = Field(
         False, description="Scott's to move: his blocked work, or a subject held for him."
@@ -720,7 +724,7 @@ class ChangeRow(BaseModel):
     writes: int = Field(description="How many writes in the window.")
     at: str = Field(description="When it last changed.")
     step: str | None = Field(
-        None, description="NEXT: its blocker, a landed or overdue flag, else its next or result."
+        None, description="NEXT: its blocker, a landed, machine or overdue flag, else its next or result."
     )
 
 
@@ -924,6 +928,9 @@ class WaitGroup(BaseModel):
 class Round(BaseModel):
     """`ashigaru work`: everything the check round reads, in one call."""
 
+    machine: list[CheckRow] = Field(
+        default_factory=list, description="The rows of `items` waiting on a machine, the round's top."
+    )
     items: list[CheckRow] = Field(description="The check table: open items, blocked first, then newest.")
     truncated: bool = Field(False, description="True when `items` stopped at its limit of 1000.")
     seats: list[Seat]

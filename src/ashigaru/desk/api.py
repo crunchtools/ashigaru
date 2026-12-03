@@ -20,7 +20,21 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.concurrency import run_in_threadpool
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from . import auth, catalogue, changes, dispatch, releases, store, subjects, sweep, triage, waits, writeback
+from . import (
+    auth,
+    catalogue,
+    changes,
+    ci,
+    dispatch,
+    machines,
+    releases,
+    store,
+    subjects,
+    sweep,
+    triage,
+    waits,
+    writeback,
+)
 from . import outcomes as served
 from .forges import Token
 from .model import (
@@ -618,11 +632,22 @@ def check(conn: Conn, who: Who, show_all: Annotated[bool, Query(alias="all")] = 
     """The check table alone, as `items` in /v1/work: open items, blocked first, then newest. `all`
     includes closed and cleared items."""
     store.expire_proposed(conn)
-    rows = waits.annotate(conn, catalogue.annotate(conn, store.check(conn, show_all)))
+    rows = catalogue.annotate(conn, store.check(conn, show_all))
+    machines.mark(conn, rows)
+    waits.annotate(conn, rows)
     return [CheckRow.model_validate(row) for row in rows]
 
 
 Since = Annotated[str | None, Query(description="Start the catch-up at this time instead of the sweep mark.")]
+
+
+def lookup(request: Request) -> ci.Required:
+    """The forge's required-check lookup the CI waiters use, which the round asks of a hung check."""
+    required: ci.Required = request.app.state.waiters.required
+    return required
+
+
+Lookup = Annotated[ci.Required, Depends(lookup)]
 
 
 def mine(who: auth.Caller, seat: dict[str, Any]) -> dict[str, Any]:
@@ -631,9 +656,11 @@ def mine(who: auth.Caller, seat: dict[str, Any]) -> dict[str, Any]:
     return seat if who.admin or seat["name"] == who.name else {**seat, "waiting_on": None}
 
 
-def _round(conn: sqlite3.Connection, who: auth.Caller, show_all: bool, since: str | None) -> Round:
+def _round(
+    conn: sqlite3.Connection, who: auth.Caller, show_all: bool, since: str | None, required: ci.Required
+) -> Round:
     try:
-        found = dispatch.work(conn, show_all, since)
+        found = dispatch.work(conn, show_all, since, required)
         return Round.model_validate({**found, "seats": [mine(who, seat) for seat in found["seats"]]})
     except ValueError as error:
         what = "since" if since is not None else "the sweep mark"
@@ -642,18 +669,26 @@ def _round(conn: sqlite3.Connection, who: auth.Caller, show_all: bool, since: st
 
 @router.get("/v1/work", tags=["views"], responses=errors(401, 422))
 def work(
-    conn: Conn, who: Who, show_all: Annotated[bool, Query(alias="all")] = False, since: Since = None
+    conn: Conn,
+    who: Who,
+    required: Lookup,
+    show_all: Annotated[bool, Query(alias="all")] = False,
+    since: Since = None,
 ) -> Round:
     """`ashigaru work`, the whole check round in one call: the check table (open items unless `all`),
     the seats with how many are up and how many items are open, the queue, and the forge catch-up
     from the org webhook's intake after the sweep mark. It leaves the mark alone; like every view of
     the queue, it abandons proposed children past their expiry."""
-    return _round(conn, who, show_all, since)
+    return _round(conn, who, show_all, since, required)
 
 
 @router.post("/v1/work", tags=["views"], responses=errors(401, 403, 422))
 def advance(
-    conn: Conn, who: Admin, show_all: Annotated[bool, Query(alias="all")] = False, since: Since = None
+    conn: Conn,
+    who: Admin,
+    required: Lookup,
+    show_all: Annotated[bool, Query(alias="all")] = False,
+    since: Since = None,
 ) -> Round:
     """`ashigaru work --advance`, admin: the same round, then the sweep mark moves to its catch-up's
     `until`, the last event it covered, so the next round starts after it and nothing is lost or
@@ -662,7 +697,7 @@ def advance(
     move the mark past events it never read."""
     if since is not None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "since cannot be used with advance")
-    found = _round(conn, who, show_all, since)
+    found = _round(conn, who, show_all, since, required)
     moved = store.advance_mark(conn, dispatch.SWEEP, found.catch_up.until, who.name)
     return found.model_copy(update={"catch_up": found.catch_up.model_copy(update={"advanced": moved})})
 
@@ -1184,7 +1219,6 @@ def create_app(
     set as `app.state.reconciler` runs the same way (serve always sets one).
     """
     from . import (
-        ci,
         mcp,  # imported here: its tools call this module's routes
         ui,
         webhooks,

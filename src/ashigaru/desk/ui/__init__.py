@@ -40,7 +40,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from .. import auth, catalogue, ci, dispatch, health, releases, store, subjects
+from .. import auth, catalogue, ci, dispatch, health, machines, releases, store, subjects
 from .. import outcomes as served
 from ..model import (
     CLOSED,
@@ -875,7 +875,9 @@ def _facts(conn: sqlite3.Connection, row: Mapping[str, Any]) -> list[tuple[str, 
         facts.append(("Source", row["ref"], row["ref"] if row["ref"].startswith("https://") else None))
     if row.get("done_when"):
         facts.append(("Done when", row["done_when"], None))
-    if step := served.step(dict(row), store.now()):
+    item = dict(row)
+    machines.mark(conn, [item])
+    if step := served.step(item, store.now()):
         facts.append(("Next", step, None))
     if row.get("result") and row["state"] in (State.REVIEW, *CLOSED):
         facts.append(("Result", row["result"], None))

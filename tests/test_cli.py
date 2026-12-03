@@ -295,6 +295,15 @@ def test_work_renders_the_whole_round(desk: FakeDesk, capsys: pytest.CaptureFixt
     assert "REOPENED" not in out
 
 
+def test_work_puts_what_waits_on_a_machine_first(desk: FakeDesk, capsys: pytest.CaptureFixture[str]) -> None:
+    stuck = round_()["items"][0] | {"step": "machine: release crunchtools/x 1.2.3 has no PR since 15:29"}
+    desk.on("GET", "/v1/work", (200, round_(items=[stuck], machine=[stuck])))
+    assert main(["work", "--all"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("WAITING ON A MACHINE\nWORK")
+    assert [line.split()[0] for line in out.splitlines() if line.startswith("a2 ")] == ["a2", "a2"]
+
+
 def test_the_round_shows_the_id_first_and_the_mode_in_its_own_column(
     desk: FakeDesk, capsys: pytest.CaptureFixture[str]
 ) -> None:
