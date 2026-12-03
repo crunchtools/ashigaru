@@ -92,10 +92,10 @@ def test_an_ls_ask_is_sent_once_and_recorded(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path, room: FakeRoom
 ) -> None:
     item = asked_l(client, keys)
-    assert ran(db, room) == {"replied": [], "sent": [item]}
+    assert ran(db, room) == {"replied": [], "sent": [item], "reran": []}
     asked = item_of(conn, item)["extra"]["triage"]
     assert room.said() == [asked["phone"]] and asked["phone_sent"]["event"] == "$e1"
-    assert ran(db, room) == {"replied": [], "sent": []} and len(room.said()) == 1
+    assert ran(db, room) == {"replied": [], "sent": [], "reran": []} and len(room.said()) == 1
 
 
 def test_a_resend_after_a_lost_record_is_the_same_message(

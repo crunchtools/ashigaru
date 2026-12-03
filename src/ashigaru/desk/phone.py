@@ -1,4 +1,5 @@
-"""Scott's phone: the Desk sends an L's approval ask itself and takes his one-word answer back.
+"""Scott's phone: the Desk sends an L's approval ask itself and takes his one-word answer back, and
+the same for a change to his rules (rules.py).
 
 A verdict that leaves an L waiting for Scott carries the text that asks him (`extra.triage.phone`,
 triage.phone_ask). Every EVERY seconds, one pass (`run`):
@@ -13,7 +14,11 @@ triage.phone_ask). Every EVERY seconds, one pass (`run`):
    pass only finds where the room is: nothing said before the Desk was watching is an answer;
 2. sends each ask not yet sent (`asks`) and records it (`sent`) on the item. Its transaction id is
    the item and its verdict's time, so a pass that dies between the send and the record sends it
-   again only as the same message, which the homeserver drops.
+   again only as the same message, which the homeserver drops;
+3. reruns the scott-rules check of each rule change he answered (`rerun`), so it reads his answer.
+
+A rule change's ask has the id `r<n>`, an item's `a<n>`; both wait on him the same way. His answer to
+a rule change approves or declines that one PR head and nothing else: no API, CLI or MCP route does.
 
 The room is the one Josui's RCS bridge carries to Scott's phone; the Desk posts as its own bot, whose
 token is kept in OpenBao and mounted into the container as a file. Without the homeserver, the room,
@@ -30,13 +35,13 @@ import logging
 import re
 import sqlite3
 import urllib.parse
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from http import HTTPStatus
 from typing import Any, Protocol
 
 from starlette.concurrency import run_in_threadpool
 
-from . import store, triage
+from . import rules, store, triage
 from .model import State, TriageRequest
 
 EVERY = 60.0
@@ -47,8 +52,9 @@ MARK = "phone"
 TIMEOUT = 20.0
 PAGE = 50
 """The most of the room's new messages one pass reads: a minute of Scott's texts is far fewer."""
-ANSWER = re.compile(r"^\s*(?P<word>yes|y|no|n)\b[\s.!,]*(?P<item>a\d+)?[\s.!]*$", re.IGNORECASE)
-"""An answer: the one word, then the item's id if he named it. Anything else is not for the Desk."""
+ANSWER = re.compile(r"^\s*(?P<word>yes|y|no|n)\b[\s.!,]*(?P<item>[ar]\d+)?[\s.!]*$", re.IGNORECASE)
+"""An answer: the one word, then the ask's id if he named it. Anything else is not for the Desk."""
+YES = ("yes", "y")
 LOG = logging.getLogger(__name__)
 
 ASKS = f"""
@@ -79,6 +85,10 @@ class Room(Protocol):
     def send(self, text: str, txn: str) -> str: ...
 
     def me(self) -> str: ...
+
+
+Rerun = Callable[[str, str], None]
+"""Rerun the scott-rules check on a repo's commit; raises when the forge refuses."""
 
 
 class Unsafe(ValueError):
@@ -181,17 +191,25 @@ class Last:
     ask: str | None = None
 
 
-def _chosen(conn: sqlite3.Connection, named: str, last: Last) -> tuple[dict[str, Any] | None, str | None]:
+def _chosen(conn: sqlite3.Connection, named: str, last: Last) -> tuple[str | None, str | None]:
     """The ask an answer is for, else what the Desk says back instead (None: it was not for the Desk)."""
-    waiting = [item for item in asks(conn) if "phone_sent" in item["extra"]["triage"]]
+    waiting = list(_asked(conn).values())
     if named:
-        chosen = next((item for item in waiting if item["id"] == named), None)
-        return chosen, None if chosen else f"{named} is not waiting on you: nothing changed."
+        return (
+            (named, None) if named in waiting else (None, f"{named} is not waiting on you: nothing changed.")
+        )
     if not last.desk or not waiting:
         return None, None  # a bare yes to whoever spoke last, not to the Desk
-    if [item["id"] for item in waiting] == [last.ask]:
+    if waiting == [last.ask]:
         return waiting[0], None
-    return None, f"Which one? Reply yes or no with its number: {', '.join(i['id'] for i in waiting)}."
+    return None, f"Which one? Reply yes or no with its number: {', '.join(waiting)}."
+
+
+def _ruled(conn: sqlite3.Connection, approval: str, word: str) -> str:
+    """His answer to a rule change: that head approved or declined, its check rerun after the pass."""
+    yes = word.lower() in YES
+    store.rule_answered(conn, int(approval.removeprefix(rules.ID)), yes, triage.SCOTT)
+    return f"Got it: {approval} {'approved' if yes else 'declined'}; its check runs again."
 
 
 def answer(conn: sqlite3.Connection, body: str, last: Last) -> str | None:
@@ -200,9 +218,14 @@ def answer(conn: sqlite3.Connection, body: str, last: Last) -> str | None:
     said = ANSWER.match(body)
     if said is None:
         return None
-    chosen, instead = _chosen(conn, (said["item"] or "").lower(), last)
-    if chosen is None:
+    named, instead = _chosen(conn, (said["item"] or "").lower(), last)
+    if named is None:
         return instead
+    if named.startswith(rules.ID):
+        return _ruled(conn, named, said["word"])
+    chosen = store.get_item(conn, named)
+    if chosen is None:
+        return f"{named} is not waiting on you: nothing changed."
     try:
         fields = triage.ruling(conn, chosen, TriageRequest.model_validate({"reply": said["word"]}), ACTOR)
     except (triage.Unfit, store.Conflict) as error:
@@ -213,11 +236,14 @@ def answer(conn: sqlite3.Connection, body: str, last: Last) -> str | None:
 
 
 def _asked(conn: sqlite3.Connection) -> dict[str, str]:
-    """Each sent ask's event, and the item it asks about."""
-    return {
+    """Each sent ask's event, and what it asks about: an item, then a rule change, oldest first."""
+    items = {
         item["extra"]["triage"]["phone_sent"]["event"]: item["id"]
         for item in asks(conn)
         if "phone_sent" in item["extra"]["triage"]
+    }
+    return items | {
+        row["sent_event"]: f"{rules.ID}{row['id']}" for row in store.rule_asks(conn) if row["sent_event"]
     }
 
 
@@ -244,8 +270,57 @@ def heard(
     return replies, last
 
 
-def run(db_path: str, room: Room, scott: str) -> dict[str, list[str]]:
-    """One pass: take Scott's answers, then send the asks not yet sent. What it applied and sent."""
+def rerun(conn: sqlite3.Connection, again: Rerun | None) -> list[str]:
+    """Rerun the check of each rule change Scott answered, once: the rule changes whose check it reran.
+    A refusal is kept on the approval and logged, never retried: Scott reruns it by hand."""
+    done = []
+    for row in store.rule_reruns(conn):
+        error = _rerun_one(row, again)
+        if error is None:
+            done.append(f"{rules.ID}{row['id']}")
+        with store.transaction(conn):
+            store.rule_rerun(conn, row["id"], error)
+    return done
+
+
+def _rerun_one(row: dict[str, Any], again: Rerun | None) -> str | None:
+    """Rerun one approval's check: None when it ran, else why not, logged."""
+    if again is None:
+        return _refused(row, "the Desk has no App to rerun checks with")
+    try:
+        again(row["repo"], row["sha"])
+    except (OSError, ValueError) as failed:
+        return _refused(row, failed)
+    return None
+
+
+def _refused(row: dict[str, Any], failed: str | Exception) -> str:
+    """Log why a check was not rerun, and return it to keep on the approval."""
+    why = str(failed)[:500] or type(failed).__name__
+    LOG.error(
+        "could not rerun %s on %s %s: %s (the App needs Actions: write)",
+        rules.CHECK,
+        row["repo"],
+        row["sha"],
+        why,
+    )
+    return why
+
+
+def _send_rules(conn: sqlite3.Connection, room: Room) -> list[str]:
+    sent_now = []
+    for row in store.rule_asks(conn):
+        if row["sent_event"] is None:
+            event = room.send(rules.ask_text(row), f"{rules.ID}{row['id']}")
+            with store.transaction(conn):
+                store.rule_sent(conn, row["id"], event)
+            sent_now.append(f"{rules.ID}{row['id']}")
+    return sent_now
+
+
+def run(db_path: str, room: Room, scott: str, again: Rerun | None = None) -> dict[str, list[str]]:
+    """One pass: take Scott's answers, send the asks not yet sent, then rerun the checks of the rule
+    changes he answered (`again`). What it applied, sent and reran."""
     conn = store.connect(db_path)
     try:
         me = room.me()
@@ -259,7 +334,7 @@ def run(db_path: str, room: Room, scott: str) -> dict[str, list[str]]:
                 last = _spoke(events[-1], me, _asked(conn)) if events else Last()
             mark = {"since": since, "last": dataclasses.asdict(last)}
             store.set_mark(conn, MARK, json.dumps(mark), ACTOR)
-        done: dict[str, list[str]] = {"replied": replies, "sent": []}
+        done: dict[str, list[str]] = {"replied": replies, "sent": [], "reran": rerun(conn, again)}
         for n, text in enumerate(replies):
             room.send(text, f"reply-{since}-{n}")
         pending = [item for item in asks(conn) if "phone_sent" not in item["extra"]["triage"]]
@@ -268,6 +343,7 @@ def run(db_path: str, room: Room, scott: str) -> dict[str, list[str]]:
             with store.transaction(conn):
                 sent(conn, item["id"], event)
             done["sent"].append(item["id"])
+        done["sent"] += _send_rules(conn, room)
         return done  # what it sent comes back in the next sync, in order, and is the Desk's last word
     finally:
         conn.close()
@@ -276,13 +352,13 @@ def run(db_path: str, room: Room, scott: str) -> dict[str, list[str]]:
 class Phone:
     """The timer: a pass at startup, then every `settings.every` seconds; lives on the event loop."""
 
-    def __init__(self, db_path: str, settings: Settings, room: Room) -> None:
-        self.db_path, self.settings, self.room = db_path, settings, room
+    def __init__(self, db_path: str, settings: Settings, room: Room, again: Rerun | None = None) -> None:
+        self.db_path, self.settings, self.room, self.again = db_path, settings, room, again
 
     async def loop(self) -> None:
         while True:
             try:
-                await run_in_threadpool(run, self.db_path, self.room, self.settings.scott)
+                await run_in_threadpool(run, self.db_path, self.room, self.settings.scott, self.again)
             except Exception:  # the timer outlives any one pass; an unsent ask goes on the next
                 LOG.exception("the phone pass failed")
             await asyncio.sleep(self.settings.every)

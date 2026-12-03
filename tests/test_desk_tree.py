@@ -620,8 +620,8 @@ def test_the_migration_is_additive_so_the_desk_before_it_still_runs(tmp_path: Pa
     after = columns(old)
     for table, cols in before.items():
         assert after[table][: len(cols)] == cols, table
-    assert set(after) - set(before) == {"releases", "ui_sessions"}, (
-        "the web UI's sign-ins, a table of their own"
+    assert set(after) - set(before) == {"releases", "ui_sessions", "rule_approvals"}, (
+        "the web UI's sign-ins and Scott's rule approvals, tables of their own"
     )
     added, fixes, blocked_on, summary, *asked = after["items"][len(before["items"]) :]
     assert (blocked_on[1], blocked_on[3], blocked_on[4]) == ("blocked_on", 0, None), "who a block waits on"

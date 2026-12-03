@@ -417,6 +417,28 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE items ADD COLUMN question_by TEXT;
     ALTER TABLE items ADD COLUMN question_at TEXT;
     """,
+    # Additive: Scott's phone approvals of a rule change (rules.py), one per PR head. Only his answer on
+    # the phone moves one past pending; a newer head supersedes an unanswered one.
+    """
+    CREATE TABLE rule_approvals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo TEXT NOT NULL,
+        pr INTEGER NOT NULL,
+        sha TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending',
+        asked_at TEXT NOT NULL,
+        asked_by TEXT NOT NULL,
+        sent_at TEXT,
+        sent_event TEXT,
+        answered_at TEXT,
+        answered_by TEXT,
+        rerun_at TEXT,
+        rerun_error TEXT,
+        UNIQUE (repo, pr, sha)
+    );
+    CREATE INDEX rule_approvals_pending ON rule_approvals(state) WHERE state = 'pending';
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {
@@ -1361,3 +1383,76 @@ def advance_mark(conn: sqlite3.Connection, name: str, seq: int, actor: str) -> b
         (name, str(seq), now(), actor, seq),
     )
     return moved.rowcount > 0
+
+
+# Rule approvals
+
+
+Head = tuple[str, int, str]
+"""A PR's head: its repo (`owner/name`, lowercase), its number and its commit."""
+
+
+def rule_approval(conn: sqlite3.Connection, head: Head) -> dict[str, Any] | None:
+    """The approval asked for a PR's head, if one was."""
+    row = conn.execute("SELECT * FROM rule_approvals WHERE repo = ? AND pr = ? AND sha = ?", head).fetchone()
+    return dict(row) if row else None
+
+
+def ask_rule_approval(conn: sqlite3.Connection, head: Head, summary: str, actor: str) -> dict[str, Any]:
+    """Record the ask for a PR's head, once: a second ask for the same head changes nothing, and an
+    unanswered ask for an older head is superseded, so Scott's answer to it approves nothing. The caller
+    holds the transaction."""
+    found = rule_approval(conn, head)
+    repo, pr, sha = head
+    if found is not None:
+        return found
+    conn.execute(
+        "UPDATE rule_approvals SET state = 'superseded' WHERE repo = ? AND pr = ? AND state = 'pending'",
+        (repo, pr),
+    )
+    made = conn.execute(
+        "INSERT INTO rule_approvals (repo, pr, sha, summary, asked_at, asked_by) VALUES (?, ?, ?, ?, ?, ?)"
+        " RETURNING *",
+        (repo, pr, sha, summary, now(), actor),
+    ).fetchone()
+    return dict(made)
+
+
+def rule_asks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every rule approval waiting on Scott's answer, sent or not, oldest first."""
+    rows = conn.execute("SELECT * FROM rule_approvals WHERE state = 'pending' ORDER BY id").fetchall()
+    return [dict(row) for row in rows]
+
+
+def rule_sent(conn: sqlite3.Connection, approval: int, event: str) -> None:
+    """Record the ask sent to his phone, while it still waits."""
+    conn.execute(
+        "UPDATE rule_approvals SET sent_at = ?, sent_event = ? WHERE id = ? AND state = 'pending'",
+        (now(), event, approval),
+    )
+
+
+def rule_answered(conn: sqlite3.Connection, approval: int, approved: bool, by: str) -> bool:
+    """Scott's answer, from his phone alone (phone.answer): whether it was still waiting."""
+    state = "approved" if approved else "declined"
+    moved = conn.execute(
+        "UPDATE rule_approvals SET state = ?, answered_at = ?, answered_by = ?"
+        " WHERE id = ? AND state = 'pending'",
+        (state, now(), by, approval),
+    )
+    return moved.rowcount == 1
+
+
+def rule_reruns(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every answered approval whose check has not been rerun yet."""
+    rows = conn.execute(
+        "SELECT * FROM rule_approvals"
+        " WHERE state IN ('approved', 'declined') AND rerun_at IS NULL ORDER BY id"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def rule_rerun(conn: sqlite3.Connection, approval: int, error: str | None) -> None:
+    conn.execute(
+        "UPDATE rule_approvals SET rerun_at = ?, rerun_error = ? WHERE id = ?", (now(), error, approval)
+    )
