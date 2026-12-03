@@ -51,7 +51,8 @@ ACTOR = "desk"
 SOURCE = "writeback"
 
 
-def _failed(error: Exception) -> str:
+def failed(error: Exception) -> str:
+    """A forge error as a run error says it: its HTTP status or its type, never its text."""
     return f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
 
 
@@ -76,7 +77,7 @@ def name(
             if forge.name_subject(row["subject_key"], row["id"], row["title"] or "", token):
                 written.append(row["id"])
         except (OSError, ValueError) as error:
-            errors.append(f"name {row['subject_key']}: {_failed(error)}")
+            errors.append(f"name {row['subject_key']}: {failed(error)}")
             LOG.warning("could not name %s %s: %s", row["subject_key"], row["id"], errors[-1])
     return written, errors
 
@@ -91,7 +92,7 @@ def finish(conn: sqlite3.Connection, forge: Forge, token: Token) -> tuple[list[s
         try:
             wrote = forge.finish_subject(row["subject_key"], token)
         except (OSError, ValueError) as error:
-            errors.append(f"finish {row['subject_key']}: {_failed(error)}")
+            errors.append(f"finish {row['subject_key']}: {failed(error)}")
             LOG.warning("could not finish %s %s: %s", row["subject_key"], row["id"], errors[-1])
             continue
         _finished(conn, row["id"])
@@ -100,16 +101,18 @@ def finish(conn: sqlite3.Connection, forge: Forge, token: Token) -> tuple[list[s
     return written, errors
 
 
-def finish_due(db_path: str, forges: Mapping[str, Forge], tokens: Mapping[str, Token]) -> list[str]:
-    """`finish` for every forge the Desk writes back to, on a connection of its own. Returns the ids
-    whose subject it closed."""
+Step = Callable[[sqlite3.Connection, Forge, Token], tuple[list[str], list[str]]]
+"""One forge's pass: (the ids it wrote for, what failed)."""
+
+
+def each_forge(
+    db_path: str, forges: Mapping[str, Forge], tokens: Mapping[str, Token], step: Step
+) -> list[str]:
+    """`step` for every forge, on a connection of its own, such as `finish` for every forge the Desk
+    writes back to. Returns the ids it wrote for."""
     conn = store.connect(db_path)
     try:
-        return [
-            closed
-            for name, forge in forges.items()
-            for closed in finish(conn, forge, tokens.get(name, ""))[0]
-        ]
+        return [done for name, forge in forges.items() for done in step(conn, forge, tokens.get(name, ""))[0]]
     finally:
         conn.close()
 
@@ -118,20 +121,31 @@ KICKS: list[Callable[[], None]] = []
 """The running Desk's Finisher, while it runs: what `kick` wakes."""
 
 
-def kick() -> None:
-    """Wake the Finisher, if one runs: a write closed an item done, or a delivery may have. The caller
-    has committed, so what is due is there to read. Safe from any thread; nothing when none runs."""
-    for wake in list(KICKS):
+def kick(kicks: list[Callable[[], None]] | None = None) -> None:
+    """Wake the Finisher on `kicks` (KICKS when None), if one runs: a write closed an item done, or a
+    delivery may have. The caller has committed, so what is due is there to read. Safe from any
+    thread; nothing when none runs."""
+    for wake in list(KICKS if kicks is None else kicks):
         wake()
 
 
 class Finisher:
-    """The Desk's own writer of finished subjects: it sleeps until `kick`, then runs `finish_due` off
-    the event loop, so the item's close reaches its source in seconds rather than at the next sweep.
-    A failure is logged, never raised: the sweep is the retry."""
+    """The Desk's own writer of finished subjects: it sleeps until `kick`, then runs `finish` for each
+    forge off the event loop, so the item's close reaches its source in seconds rather than at the
+    next sweep. A failure is logged, never raised: the sweep is the retry."""
 
-    def __init__(self, db_path: str, forges: Mapping[str, Forge], tokens: Mapping[str, Token]) -> None:
+    def __init__(
+        self,
+        db_path: str,
+        forges: Mapping[str, Forge],
+        tokens: Mapping[str, Token],
+        step: Step | None = None,
+        kicks: list[Callable[[], None]] | None = None,
+    ) -> None:
+        """`step` is the pass it runs and `kicks` the list `kick` wakes it on: write-back's
+        (`finish`, KICKS) when None, or another writer's, such as automerge.py's."""
         self.db_path, self.forges, self.tokens = db_path, forges, tokens
+        self.step, self.kicks = step, kicks
         self._woken = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -141,16 +155,17 @@ class Finisher:
 
     async def loop(self) -> None:
         self._loop = asyncio.get_running_loop()
-        kicks = KICKS
+        kicks = KICKS if self.kicks is None else self.kicks
         kicks.append(self.kick)
         try:
             while True:
                 await self._woken.wait()
                 self._woken.clear()
                 try:
-                    await run_in_threadpool(finish_due, self.db_path, self.forges, self.tokens)
+                    step = finish if self.step is None else self.step
+                    await run_in_threadpool(each_forge, self.db_path, self.forges, self.tokens, step)
                 except Exception:  # the writer outlives any one pass
-                    LOG.exception("finishing subjects at their source failed; the sweep retries")
+                    LOG.exception("writing to a source failed; the sweep retries")
         finally:
             kicks.remove(self.kick)
 

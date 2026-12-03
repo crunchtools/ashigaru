@@ -228,6 +228,36 @@ class Writer(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Pull:
+    """What auto-merge reads of one open PR (automerge.py): its author, head, size, labels and the
+    verdict of each check that reported on the head, by name."""
+
+    author: str
+    head_sha: str
+    changed: int
+    """Lines added plus lines removed."""
+    open: bool
+    draft: bool
+    labels: frozenset[str] = frozenset()
+    checks: Mapping[str, Verdict] = field(default_factory=dict)
+
+
+@runtime_checkable
+class Merging(Forge, Protocol):
+    """A forge the Desk may merge a PR on (automerge.py). Both raise OSError or ValueError when the
+    forge cannot say."""
+
+    def pull(self, repo: str, number: int, token: Token) -> Pull:
+        """The PR as it stands now, its head's checks included."""
+        ...
+
+    def merge(self, repo: str, number: int, sha: str, token: Token) -> bool:
+        """Squash-merge the PR only while its head is still `sha`. False when the forge refuses it as
+        not mergeable or as moved; True when it merged."""
+        ...
+
+
 class AppForge(Forge, Protocol):
     """A forge whose API can be read as an App installed on an org, not with a person's token."""
 

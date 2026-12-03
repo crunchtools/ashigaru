@@ -145,7 +145,8 @@ or on any other 4xx but 408 and 429 (a refused key, a Desk too old for the
 request), it checks in again every 3 minutes
 rather than exiting; a Desk that is down or restarting (5xx, 429) is
 asked again with backoff up to 5 minutes. Nothing flows until an admin sets the `autodispatch` mark to
-`on` (`ashigaru mark autodispatch --set on`); any other value is off. Independently, the Desk assigns ready auto work itself after 10 minutes
+`on` (`ashigaru mark autodispatch --set on`); any other value is off. The `automerge` mark works the same way for the Desk's
+own merge of a seat's small, clean PR (desk-api.md, Auto-merge). Independently, the Desk assigns ready auto work itself after 10 minutes
 to an idle seat free that long in its lane, which `next` delivers whatever `autodispatch` says;
 `ashigaru mark autoassign --set off` stops that.
 

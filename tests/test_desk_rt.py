@@ -602,13 +602,13 @@ def test_the_finisher_outlives_a_failed_pass_and_a_kick_after_it_stops_wakes_not
 ) -> None:
     calls: list[str] = []
 
-    def flaky(db_path: str, forges: Any, tokens: Any) -> list[str]:
+    def flaky(db_path: str, forges: Any, tokens: Any, step: Any) -> list[str]:
         calls.append(db_path)
         if len(calls) == 1:
             raise OSError("RT is down")
         return []
 
-    monkeypatch.setattr(writeback, "finish_due", flaky)
+    monkeypatch.setattr(writeback, "each_forge", flaky)
     monkeypatch.setattr(writeback, "KICKS", [])
 
     async def until(count: int) -> None:
@@ -638,7 +638,7 @@ def test_the_finisher_outlives_a_failed_pass_and_a_kick_after_it_stops_wakes_not
     assert calls == ["desk.db", "desk.db"]
 
 
-def test_finish_due_closes_only_through_the_forges_that_write_back(
+def test_finishing_closes_only_through_the_forges_that_write_back(
     db: Path, conn: sqlite3.Connection, desk: TestClient, adapter: rt.RT, fake_rt: FakeRT
 ) -> None:
     fake_rt.add(9)
@@ -647,6 +647,9 @@ def test_finish_due_closes_only_through_the_forges_that_write_back(
         store.update_item(conn, item_for(conn, "RT#9")["id"], {"state": State.DONE}, "test")
     fake_rt.puts.clear()
     forges = {"github": FORGES["github"], "rt": adapter}
-    assert writeback.finish_due(str(db), forges, {"rt": TOKEN}) == [item_for(conn, "RT#9")["id"]]
+    finish = (str(db), forges, {"rt": TOKEN}, writeback.finish)
+    assert writeback.each_forge(*finish) == [item_for(conn, "RT#9")["id"]]
     assert resolved_puts(fake_rt) == [(9, {"Status": "resolved"})]
-    assert writeback.finish_due(str(db), forges, {"rt": TOKEN}) == [], "closed once, never again"
+    assert writeback.each_forge(str(db), forges, {"rt": TOKEN}, writeback.finish) == [], (
+        "closed once, never again"
+    )

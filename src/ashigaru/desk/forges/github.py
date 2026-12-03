@@ -31,7 +31,18 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from ..model import Kind, Verdict, subject_key
-from .base import CIUpdate, Delivery, Found, IntakeItem, Releases, Search, Token, bearer, payload_get
+from .base import (
+    CIUpdate,
+    Delivery,
+    Found,
+    IntakeItem,
+    Pull,
+    Releases,
+    Search,
+    Token,
+    bearer,
+    payload_get,
+)
 
 SIGNATURE = "x-hub-signature-256"
 EVENT = "x-github-event"
@@ -57,6 +68,9 @@ SEARCH_PAGES = 10
 SEARCHED = ("issue", "pr")
 """The `is:` qualifiers a sweep searches by, one search each: GitHub refuses a search with neither."""
 SWEEP_TIMEOUT = 10
+MERGE_METHOD = "squash"
+MERGE_REFUSED = frozenset({405, 409})
+"""What PUT .../merge answers for a PR that cannot merge now (405) or whose head moved (409)."""
 LOG = logging.getLogger(__name__)
 
 CONCLUSIONS = {
@@ -555,6 +569,51 @@ class GitHub:
             matched = [v for a, v in by_name.get(check, []) if app is None or a == app]
             verdicts.setdefault(check, []).append(_combine(matched) if matched else Verdict.PENDING)
         return name, {check: _combine(found) for check, found in verdicts.items()}
+
+    def pull(self, repo: str, number: int, token: Token) -> Pull:
+        """The PR and what each check has reported on its head, by name (`reported`, App ignored)."""
+        base = f"{API}/repos/{_valid(repo, token)}"
+        found = _get(f"{base}/pulls/{int(number)}", token, SWEEP_TIMEOUT)
+        if not isinstance(found, Mapping):
+            raise ValueError("the pull request is not an object")
+        sha, author = payload_get(found, "head", "sha"), payload_get(found, "user", "login")
+        added, removed = found.get("additions"), found.get("deletions")
+        if not (isinstance(sha, str) and isinstance(author, str)):
+            raise ValueError("the pull request has no head or author")
+        if not (isinstance(added, int) and isinstance(removed, int)):
+            raise ValueError("the pull request has no size")
+        by_name: dict[str, list[Verdict]] = {}
+        for (check, _), verdict in reported(repo, sha, token).items():
+            by_name.setdefault(check, []).append(verdict)
+        return Pull(
+            author=author,
+            head_sha=sha.lower(),
+            changed=added + removed,
+            open=found.get("state") == "open" and not found.get("merged"),
+            draft=bool(found.get("draft")),
+            labels=frozenset(label["name"] for label in _items(found.get("labels")) if "name" in label),
+            checks={check: _combine(verdicts) for check, verdicts in by_name.items()},
+        )
+
+    def merge(self, repo: str, number: int, sha: str, token: Token) -> bool:
+        """PUT .../merge, squash, pinned to `sha`, with the App's merge token (github_app.MERGE: the App
+        needs Contents: write) or the given one. 405 and 409 are a refusal (False); any other error
+        propagates."""
+        writer = getattr(token, "writer", None)
+        request = urllib.request.Request(
+            f"{API}/repos/{_valid(repo, token)}/pulls/{int(number)}/merge",
+            data=json.dumps({"sha": sha, "merge_method": MERGE_METHOD}).encode(),
+            headers={**_headers(writer() if callable(writer) else token), "Content-Type": "application/json"},
+            method="PUT",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=SWEEP_TIMEOUT) as response:
+                found = json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code in MERGE_REFUSED:
+                return False
+            raise
+        return isinstance(found, Mapping) and found.get("merged") is True
 
 
 FORGE = GitHub()

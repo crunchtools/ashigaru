@@ -18,6 +18,7 @@ turns into "could not read" or a no; the next read tries again. Neither the JWT,
 token is ever logged or put in an error.
 """
 
+import copy
 import json
 import threading
 import time
@@ -49,6 +50,9 @@ READ = {
 """What the Desk reads with, and all the token holds. Metadata: collaborator permissions, rulesets,
 tags; contents: branches, CHANGELOG.md, PRs; issues and pull_requests: subjects and search; checks
 and statuses: a commit's required checks. The App must hold each, or GitHub refuses to mint (422)."""
+MERGE = {"contents": "write"}
+"""What the merge token holds, and all: PUT .../pulls/{n}/merge needs Contents: write (automerge.py).
+Minted apart from READ, and only when the Desk merges, so an App without it fails merges alone."""
 
 
 def _call(method: str, url: str, bearer: str, body: Mapping[str, Any] | None = None) -> Any:
@@ -72,7 +76,15 @@ def _call(method: str, url: str, bearer: str, body: Mapping[str, Any] | None = N
 class InstallationToken:
     """Called, the org installation's current token: a source the adapter asks before each request."""
 
-    def __init__(self, app_id: str, key_pem: str, org: str, *, clock: Callable[[], float] = time.time):
+    def __init__(
+        self,
+        app_id: str,
+        key_pem: str,
+        org: str,
+        *,
+        clock: Callable[[], float] = time.time,
+        permissions: Mapping[str, str] = READ,
+    ):
         if not app_id.strip():
             raise ValueError("an App ID or Client ID is needed")
         if not ACCOUNT.match(org):
@@ -87,6 +99,18 @@ class InstallationToken:
         self._lock = threading.Lock()
         self._token = ""
         self._expires = 0.0
+        self._permissions = dict(permissions)
+        self._writer: InstallationToken | None = None
+
+    def writer(self) -> "InstallationToken":
+        """The same installation's merge token (MERGE), a source of its own, made on first use."""
+        with self._lock:
+            if self._writer is None:
+                writer = copy.copy(self)
+                writer._lock, writer._token, writer._expires = threading.Lock(), "", 0.0
+                writer._permissions, writer._writer = dict(MERGE), None
+                self._writer = writer
+            return self._writer
 
     def __repr__(self) -> str:
         return f"InstallationToken(org={self._org!r})"
@@ -105,7 +129,7 @@ class InstallationToken:
                 if not isinstance(installation, int) or isinstance(installation, bool):
                     raise ValueError("the org's installation has no id")
                 url = f"{API}/app/installations/{installation}/access_tokens"
-                minted = _call("POST", url, app, {"permissions": READ})
+                minted = _call("POST", url, app, {"permissions": self._permissions})
                 token = minted.get("token") if isinstance(minted, Mapping) else None
                 expires = minted.get("expires_at") if isinstance(minted, Mapping) else None
                 if not (isinstance(token, str) and token and isinstance(expires, str)):

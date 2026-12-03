@@ -67,6 +67,7 @@ class FakeGitHub:
         self.calls: list[tuple[str, str, str]] = []
         self.minted = 0
         self.down = False
+        self.granted: list[dict[str, str]] = []
 
     def __call__(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
         assert timeout == TIMEOUT
@@ -91,9 +92,14 @@ class FakeGitHub:
         if url == f"{github.API}/app/installations/{INSTALLATION}/access_tokens":
             assert method == "POST" and request.data is not None
             assert isinstance(request.data, bytes)
-            assert json.loads(request.data) == {"permissions": github_app.READ}
+            granted = json.loads(request.data)["permissions"]
+            assert granted in (github_app.READ, github_app.MERGE)
+            self.granted.append(granted)
             self.minted += 1
             return self.answer({"token": f"ghs_{self.minted}", "expires_at": stamp(self.clock.now + HOUR)})
+        if url.endswith("/merge"):
+            assert method == "PUT" and isinstance(request.data, bytes)
+            return self.answer({"merged": json.loads(request.data)["merge_method"] == "squash"})
         return self.answer({"permission": "write"})
 
     @staticmethod
@@ -273,3 +279,16 @@ def test_the_sweep_shares_serves_app_token(
     tokens = desk_main.forge_tokens()
     made = desk_main.sweeper(str(tmp_path / "desk.db"), tokens)
     assert made is not None and made.settings.token is tokens["github"]
+
+
+def test_a_merge_goes_with_a_token_minted_for_contents_write_alone(
+    fake: FakeGitHub, key: rsa.RSAPrivateKey
+) -> None:
+    token = source(key, fake.clock)
+    assert github.FORGE.may_write(REPO, "fatherlinux", token)
+    assert github.FORGE.merge(REPO, 7, "a" * 40, token)
+    assert fake.granted == [github_app.READ, github_app.MERGE]
+    read, merged = fake.calls[MINT_CALLS][2], fake.calls[-1][2]
+    assert fake.calls[-1][:2] == ("PUT", f"{github.API}/repos/{REPO}/pulls/7/merge")
+    assert read == "ghs_1" and merged == "ghs_2"
+    assert token.writer() is token.writer()  # one merge token, cached like the read one

@@ -355,7 +355,8 @@ org, which covers each repo the App is installed on, new private ones included (
 limited to selected repos gets 403 on those). The Desk mints it as sdlc does (an RS256 JWT, then
 `POST /app/installations/{id}/access_tokens`), asking for read alone: metadata (collaborator
 permissions, rulesets, tags), contents, issues, pull requests, checks and commit statuses, all of
-which the App must hold or GitHub refuses to mint. The collaborator permission API needs only
+which the App must hold or GitHub refuses to mint. Auto-merge mints a second token, Contents: write alone,
+only when it merges. The collaborator permission API needs only
 metadata, so no organization permission is involved. A token is reused until five minutes before
 it expires, and a failed renewal keeps the old one while it lasts. GitHub never calls an app's bot a writer, so
 the accounts in `ASHIGARU_FORGE_AUTHORS_GITHUB` (the image sets
@@ -558,6 +559,19 @@ when it is marked ready. Either Max lane takes it at once (no 20-minute lend
 wait), and no claim, `next`, assign or the Desk's own assign gives it to its
 `author` seat: claim and a named-seat assign are 409 `author`, and a lane
 assign picks another seat.
+
+**Auto-merge.** While the `automerge` mark is `on` (any other value, or none,
+is off), the Desk merges a seat's PR itself (`automerge.py`): the `pr` of an
+open auto item a seat holds, open, out of draft, no changes requested, no
+second-seat review still open, every check the Desk holds on its head passed.
+It reads the PR back and squash-merges it, pinned to that head, only when every
+check the branch requires passed, `Gatehouse triage` passed (no open findings),
+it carries no `needs-human` label, its author may write to the repo, and it is
+under 150 changed lines. Anything else is left for Prime, whom the green PR
+wakes as before. Each outcome is kept as `extra.automerge` `{sha, at, merged,
+why}`; a head is judged again once another check lands on it. A webhook
+delivery wakes it; each sweep run is the retry. The merge goes with a token of
+its own minted for Contents: write alone, so the App must hold Contents: write.
 
 
 **Intake.** An issue or PR becomes an item keyed `owner/repo#N`, lower case as

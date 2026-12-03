@@ -51,7 +51,10 @@ multi-agent research system"; Claude Code docs, Agent teams.
 - A PR merges once its required sdlc checks pass and every Gatehouse finding
   is answered. CI is the merge gate (Scott, 2026-11-28); `gatehouse+ai` work
   also gets the second-seat review the Desk files (see triage). Only Prime
-  merges, releases and deploys.
+  merges, releases and deploys, except that with `ashigaru mark automerge
+  --set on` the Desk merges a seat's green PR itself when Gatehouse is clear,
+  nobody flagged it, its author writes and it is under 150 changed lines; the
+  item's `extra.automerge.why` says why one was left for you.
 - `manual` items are Scott's: report on them, never nudge, `/cc` or clear them.
 - Never label or comment on an issue for bookkeeping; the Desk is the record.
 - A finding is not work. Prime never files an issue, ticket or sandbox issue to

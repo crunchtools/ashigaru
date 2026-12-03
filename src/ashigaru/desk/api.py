@@ -22,6 +22,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from . import (
     auth,
+    automerge,
     catalogue,
     changes,
     ci,
@@ -1244,9 +1245,12 @@ def create_app(
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         finisher = writeback.Finisher(app.state.db_path, app.state.forges, app.state.forge_tokens)
+        merger = writeback.Finisher(
+            app.state.db_path, app.state.forges, app.state.forge_tokens, automerge.run, automerge.KICKS
+        )
         timers = [
             asyncio.create_task(each.loop())
-            for each in (app.state.sweeper, app.state.reconciler, app.state.phone, finisher)
+            for each in (app.state.sweeper, app.state.reconciler, app.state.phone, finisher, merger)
             if each
         ]
         try:
