@@ -242,7 +242,7 @@ The catch-up is the Desk's own record of the org webhook and the RT scrip, so no
 runs (the Desk's own hourly `sweep` searches the org and the RT queue too, and resolves an RT
 ticket once its item closes done). **New** lists every issue and PR first seen in the window: the Desk has
 already recorded it in `triage`, `auto` in its lane when its author may write to the repo or
-is a trusted author (`ashigaru-crunchtools-com[bot]`), otherwise `held` (no lane, `manual`) until a maintainer adds a lane label. A writer's or trusted author's PR that names no item is never queued (no review item: its writer owns it, CI is the gate); it shows as `unlinked` instead. A bot that is not a trusted author (`dependabot[bot]`, `renovate[bot]`) is not queued when first seen; a Dependabot or Renovate PR still open a day later is queued `auto` on exedore-max to land or close, and never listed as an outsider. Its
+is a trusted author (`ashigaru-crunchtools-com[bot]`), otherwise `held` (no lane, `manual`) until a maintainer adds a lane label. A writer's PR (not the app's bot's) that names no item is never queued (no review item: its writer owns it, CI is the gate); it shows as `unlinked` instead. A bot that is not a trusted author (`dependabot[bot]`, `renovate[bot]`) is not queued when first seen; a Dependabot or Renovate PR still open a day later is queued `auto` on exedore-max to land or close, and never listed as an outsider. Its
 title is the source's text, never a brief. **Reopened** lists subjects open
 again at the source whose item is closed: requeue the ones that need work with
 `ashigaru update a7 --state queued`, which frees any seat it held.
@@ -301,8 +301,8 @@ sweep that used to run here is `work`'s catch-up.
 
 `ashigaru sweep`: the Desk's own sweep of GitHub, when it has an org and a
 token. It re-reads every open item's subject and PR, searches the org for
-issues and PRs updated since the `sweep-search` mark (listing a member's or a
-trusted author's PR that names no item as `unlinked`, queuing their issue only when it carries the `desk` label, held unless the author writes to that repo; anyone else's, other bots included, is only listed under NEEDS
+issues and PRs updated since the `sweep-search` mark (queuing a trusted author's PR,
+listing a member's PR that names no item as `unlinked`, queuing a member's issue only when it carries the `desk` label, held unless the author writes to that repo; anyone else's, other bots included, is only listed under NEEDS
 YOU as `outsider`, never stored: if it is work, `create` an item for it), and
 settles everything. A writer's PR links to the open item it names (an
 `Ashigaru-Item: a7` trailer, a branch `fix/a7-<slug>`, or `(a7)`) as that item's

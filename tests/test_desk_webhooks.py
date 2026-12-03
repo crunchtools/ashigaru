@@ -1299,13 +1299,13 @@ def bot_pr(action: str = "opened", by: str = BOT, head: str = FORK_HEAD) -> dict
     return {**body, "action": action, "sender": {"login": by}, **pushed}
 
 
-def test_the_apps_pr_is_listed_unlinked_once_the_desk_lists_its_bot(
+def test_the_apps_pr_is_queued_once_the_desk_lists_its_bot(
     trusting: TestClient, trusting_the_bot: TestClient, conn: sqlite3.Connection
 ) -> None:
     deliver(trusting, "pull_request", bot_pr(), "d-1")  # before the Desk listed the app's bot
-    assert pr_item(conn) == {} and intake.unlinked(conn) == []
+    assert pr_item(conn) == {}
     deliver(trusting_the_bot, "pull_request", bot_pr("edited"), "d-2")
-    assert pr_item(conn) == {} and [row["author"] for row in intake.unlinked(conn)] == [BOT]
+    assert (pr_item(conn)["mode"], pr_item(conn)["extra"]["trusted"]) == ("auto", True)
 
 
 SEAT = "Exedore 1 - Max"
@@ -1571,14 +1571,21 @@ def test_a_writers_unlinked_pr_while_a_seat_works_the_repo_is_listed_for_josui(
     assert intake.unlinked(conn) == []
 
 
-def test_the_apps_own_pr_naming_no_item_is_listed_unlinked(
-    trusting_the_bot: TestClient, conn: sqlite3.Connection
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"seat": None, "state": "queued", "mode": "auto"}],
+    ids=["a-seat-works-the-repo", "no-seat"],
+)
+def test_the_apps_own_pr_naming_no_item_is_queued_auto_not_unlinked(
+    trusting_the_bot: TestClient, conn: sqlite3.Connection, fields: dict[str, Any]
 ) -> None:
-    """A trusted author's PR is its writer's, like a person's: no item reviews it."""
-    work = seated(conn)
+    """Only a person's PR is listed unlinked: the app's bot's own fixes are work for a seat to land."""
+    work = seated(conn, **fields)
     deliver(trusting_the_bot, "pull_request", seat_pr(by=BOT, ref="ashigaru/fix-190"))
-    assert all_items(conn) == [work] and pr_item(conn) == {}
-    assert [row["author"] for row in intake.unlinked(conn)] == [BOT]
+    queued = pr_item(conn)
+    assert sorted(all_items(conn)) == sorted([work, queued["id"]])
+    assert (queued["state"], queued["mode"], queued["extra"]["trusted"]) == ("triage", "auto", True)
+    assert intake.unlinked(conn) == []
 
 
 def test_unlinked_lists_at_most_the_limit_oldest_first(conn: sqlite3.Connection) -> None:

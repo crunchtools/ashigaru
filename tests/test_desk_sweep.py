@@ -129,7 +129,7 @@ def test_a_missed_merge_is_caught_and_settles_the_item(
     assert (store.get_mark(conn, sweep.MARK) or {})["value"] == run["started_at"]
 
 
-def test_the_search_queues_writers_issues_and_only_lists_their_prs_and_everyone_else(
+def test_the_search_queues_writers_issues_and_the_apps_prs_and_only_lists_everyone_else(
     conn: sqlite3.Connection, db: Path
 ) -> None:
     hits = [
@@ -139,10 +139,10 @@ def test_the_search_queues_writers_issues_and_only_lists_their_prs_and_everyone_
         Found(subject(4, author="ashigaru-crunchtools-com[bot]"), "NONE", ""),
     ]
     run = sweeping(db, FakeForge(hits=hits), frozenset({"ashigaru-crunchtools-com[bot]"}))
-    assert run["new"] == 1
+    assert run["new"] == WRITERS
     rows = {row["subject_key"]: row for row in store.list_items(conn)}
-    assert set(rows) == {"crunchtools/x#1"}, "a trusted author's PR that names no item is not queued"
-    assert [row["subject_key"] for row in intake.unlinked(conn)] == ["crunchtools/x#4"]
+    assert set(rows) == {"crunchtools/x#1", "crunchtools/x#4"}, "the app's bot's PR is work to land"
+    assert intake.unlinked(conn) == []
     member = rows["crunchtools/x#1"]
     assert (member["mode"], member["lane"], member["extra"]["trusted"]) == ("auto", "vertex", True)
     assert [found["author"] for found in run["outsiders"]] == ["outsider"]
@@ -508,14 +508,11 @@ def image_authors() -> frozenset[str]:
     return frozenset(rest.split()[0].split(","))
 
 
-def test_the_apps_release_pr_is_listed_unlinked_by_the_images_own_authors(
-    conn: sqlite3.Connection, db: Path
-) -> None:
+def test_the_apps_release_pr_is_queued_by_the_images_own_authors(conn: sqlite3.Connection, db: Path) -> None:
     release = subject(7, author="ashigaru-crunchtools-com[bot]")
     run = sweeping(db, FakeForge(hits=[Found(release, "NONE", "")]), image_authors())
-    assert run["new"] == 0 and run["outsiders"] == []
-    assert store.list_items(conn) == []
-    assert [row["subject_key"] for row in intake.unlinked(conn)] == ["crunchtools/x#7"]
+    assert run["new"] == 1 and run["outsiders"] == []
+    assert [row["subject_key"] for row in store.list_items(conn)] == ["crunchtools/x#7"]
     assert sweep.outsiders(conn) == []
 
 

@@ -111,8 +111,9 @@ def test_3_the_apps_release_pr_opened_without_an_id_then_titled(
     work = item(conn, seat=None, state="queued")
     send = Deliveries(desk)
     send.pr(50, by=BOT, title="chore: release 1.26.0", ref="ashigaru/release-1.26.0")
-    assert store.item_by_subject(conn, f"{HOME}#50") is None, "the release PR is no item's review"
-    assert [row["subject_key"] for row in intake.unlinked(conn)] == [f"{HOME}#50"]
+    assert store.item_by_subject(conn, f"{HOME}#50") is not None, (
+        "the release PR was its own item, as on the day"
+    )
     send.pr(
         50,
         "edited",

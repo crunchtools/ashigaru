@@ -44,10 +44,11 @@ has. Linking runs on every delivery, not just the
 first: a subject with an item of its own that a later edit makes name another (`relink`) is linked
 there, and its own item, if intake made it and nobody has touched it since, is folded in: closed
 abandoned, its note naming the item, in one event with what the delivery refreshed. A subject already
-linked elsewhere stays where it is. A PR that names nothing, by a writer or a trusted author, is not
-queued either: the session that wrote it owns it, and an item to review it would be a second seat on
+linked elsewhere stays where it is. A writer's PR that names nothing is not queued
+either: the session that wrote it owns it, and an item to review it would be a second seat on
 it (Scott's rule: CI is the merge gate). It is recorded unlinked, and Josui links it (`unlinked`
-lists them, until an item names one). An issue still queues. The same rules serve a webhook and
+lists them, until an item names one). An issue still queues, and so does a trusted bot's PR (the
+app's own fixes and releases), which is work for a seat to land. The same rules serve a webhook and
 the sweep's search. A delivery older than the last one seen by the forge's `updated_at` leaves the
 source's title, labels, state and ref as they were.
 """
@@ -80,7 +81,7 @@ UNLINKED = """
     ORDER BY s.unlinked_at, s.subject_key
     LIMIT :limit
 """
-"""Open PRs by a writer or trusted author that no item names: NEEDS YOU's to link."""
+"""Open PRs a writer opened that no item names: NEEDS YOU's to link."""
 TOUCHED = """
     SELECT 1 FROM events WHERE item_id = :id AND actor NOT IN (:intake, 'desk') LIMIT 1
 """
@@ -267,15 +268,16 @@ def relink(
 
 
 def unlinked(conn: sqlite3.Connection, limit: int = -1) -> list[dict[str, Any]]:
-    """The open PRs by a writer or trusted author that no item names, oldest first, at most `limit`
+    """The open PRs a writer opened that no item names, oldest first, at most `limit`
     (-1: all)."""
     return [dict(row) for row in conn.execute(UNLINKED, {"limit": limit})]
 
 
 def _unlinked(item: IntakeItem) -> bool:
-    """An open PR by a writer or trusted author that names no item: its writer owns it, so no item
-    reviews it."""
-    return item.kind == Kind.STORY and item.author_writes and not item.closed
+    """An open PR by a person who writes that names no item: its writer owns it, so no item reviews
+    it. A trusted bot's (the app's own fixes and releases) is work for a seat to land, and queues."""
+    person = not (item.author or "").endswith("[bot]")
+    return item.kind == Kind.STORY and item.author_writes and person and not item.closed
 
 
 def _mark_unlinked(conn: sqlite3.Connection, item: IntakeItem) -> None:
