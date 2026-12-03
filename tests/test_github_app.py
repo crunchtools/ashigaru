@@ -93,13 +93,18 @@ class FakeGitHub:
             assert method == "POST" and request.data is not None
             assert isinstance(request.data, bytes)
             granted = json.loads(request.data)["permissions"]
-            assert granted in (github_app.READ, github_app.MERGE)
+            assert granted in (github_app.READ, github_app.MERGE, github_app.DISPATCH)
             self.granted.append(granted)
             self.minted += 1
             return self.answer({"token": f"ghs_{self.minted}", "expires_at": stamp(self.clock.now + HOUR)})
         if url.endswith("/merge"):
             assert method == "PUT" and isinstance(request.data, bytes)
             return self.answer({"merged": json.loads(request.data)["merge_method"] == "squash"})
+        if url == f"{github.API}/repos/{REPO}":
+            return self.answer({"default_branch": "main"})
+        if url.endswith("/dispatches"):
+            assert method == "POST"
+            return io.BytesIO(b"")  # GitHub's 204 has no body
         return self.answer({"permission": "write"})
 
     @staticmethod
@@ -305,3 +310,17 @@ def test_a_plain_token_never_merges(fake: FakeGitHub) -> None:
     with pytest.raises(ValueError, match="merge token"):
         github.FORGE.merge(REPO, 7, "a" * 40, "ghp_plain")
     assert fake.calls == []
+
+
+def test_each_dispatch_mints_its_own_token_for_actions_write_alone(
+    fake: FakeGitHub, key: rsa.RSAPrivateKey
+) -> None:
+    token = source(key, fake.clock)
+    assert github.FORGE.can_dispatch(token)
+    assert not github.FORGE.can_dispatch("ghp_plain")
+    github.FORGE.dispatch(REPO, {"version": "1.2.3"}, token)
+    github.FORGE.dispatch(REPO, {"version": "1.2.4"}, token)
+    assert github_app.DISPATCH == {"actions": "write"}
+    assert fake.granted == [github_app.READ, github_app.DISPATCH, github_app.DISPATCH]
+    posts = [call for call in fake.calls if call[1].endswith("/dispatches")]
+    assert [call[2] for call in posts] == ["ghs_2", "ghs_3"]  # never the read token, never reused

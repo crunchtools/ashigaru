@@ -3893,12 +3893,24 @@
         "description": "A release lease: one in flight per repo, from its start until its PR merges or closes, or an\nadmin ends it.",
         "properties": {
           "children": {
-            "description": "The children it ships: the parent's done children in its repo.",
+            "description": "What it ships: the parent's done children in its repo, or, for a release the Desk cut, every item merged there since the last release.",
             "items": {
               "type": "string"
             },
             "title": "Children",
             "type": "array"
+          },
+          "deploy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deploy ticket the Desk filed for that commit (`RT#N`).",
+            "title": "Deploy"
           },
           "ended_at": {
             "anyOf": [
@@ -3955,6 +3967,18 @@
           "item": {
             "title": "Item",
             "type": "string"
+          },
+          "merged_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The commit its release PR merged as, once the Desk read it.",
+            "title": "Merged Commit"
           },
           "pr": {
             "anyOf": [

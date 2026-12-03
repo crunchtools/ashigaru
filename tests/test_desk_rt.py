@@ -28,7 +28,7 @@ from fastapi.testclient import TestClient
 from ashigaru.desk import __main__ as desk_main
 from ashigaru.desk import dispatch, outcomes, store, sweep, writeback
 from ashigaru.desk.api import create_app
-from ashigaru.desk.forges import FORGES, Writer, bound, github, rt
+from ashigaru.desk.forges import FORGES, Filing, Writer, bound, github, rt
 from ashigaru.desk.model import Kind, Mode, State
 
 SECRET = b"rt secret"
@@ -37,7 +37,7 @@ QUEUE = "Professional"
 SCOTT, JOSUI, STRANGER = "scott@example.com", "josui@example.com", "someone@example.net"
 WRITERS = (SCOTT, JOSUI)
 EARLY, LATE = "2026-11-29T01:00:00Z", "2026-11-29T03:00:00Z"
-OK, UNAUTHORIZED, NOT_FOUND = 200, 401, 404
+OK, CREATED, UNAUTHORIZED, NOT_FOUND = 200, 201, 401, 404
 PAGES = 2
 
 
@@ -47,6 +47,7 @@ class FakeRT:
 
     tickets: dict[int, dict[str, Any]] = dataclasses.field(default_factory=dict)
     puts: list[tuple[int, dict[str, Any]]] = dataclasses.field(default_factory=list)
+    posts: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     queries: list[dict[str, list[str]]] = dataclasses.field(default_factory=list)
     clock: str = LATE
     url: str = ""
@@ -112,6 +113,15 @@ class Handler(BaseHTTPRequestHandler):
             self._answer(OK, self.fake.search(query))
         elif (number := self._ticket()) is not None:
             self._answer(OK, self.fake.tickets[number])
+
+    def do_POST(self) -> None:
+        if self.headers.get("Authorization") != f"token {TOKEN}":
+            self._answer(UNAUTHORIZED, {"message": "Unauthorized"})
+        elif self.path == "/REST/2.0/ticket":
+            self.fake.posts.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self._answer(CREATED, {"id": 9001, "_url": f"{self.fake.url}/REST/2.0/ticket/9001"})
+        else:
+            self._answer(NOT_FOUND, {"message": "Not Found"})
 
     def do_PUT(self) -> None:
         if (number := self._ticket()) is not None:
@@ -260,6 +270,25 @@ def test_every_write_goes_through_put() -> None:
     source = inspect.getsource(rt)
     assert source.count('method="PUT"') == 1
     assert "def _put" in source and inspect.getsource(rt.RT._put).count('method="PUT"') == 1
+
+
+def test_a_ticket_is_filed_in_the_queue_it_names(adapter: rt.RT, fake_rt: FakeRT) -> None:
+    assert isinstance(adapter, Filing)
+    assert adapter.file_ticket("Deploy", "deploy mcp-pcloud", "service: mcp-pcloud", TOKEN) == "RT#9001"
+    assert fake_rt.posts == [
+        {
+            "Queue": "Deploy",
+            "Subject": "deploy mcp-pcloud",
+            "Content": "service: mcp-pcloud",
+            "ContentType": "text/plain",
+        }
+    ]
+    assert adapter.queue == QUEUE  # intake is still bound to its own queue
+
+
+def test_a_filing_rt_refuses_is_an_error(adapter: rt.RT) -> None:
+    with pytest.raises(OSError):
+        adapter.file_ticket("Deploy", "s", "c", "wrong-token")
 
 
 # The webhook

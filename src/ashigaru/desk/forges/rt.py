@@ -10,9 +10,9 @@ the body in X-RT-Signature-256 (`sha256=<hex>`):
      "last_updated": "<UTC, ISO 8601, Z>"}
 
 A ticket is an outcome keyed `RT#N`. The adapter is bound to one queue (ASHIGARU_FORGE_ORG_RT) and
-takes nothing from any other, nor anything when it has none, nor a ticket RT's own scheduler opened
-(SCHEDULER: root, RT_System). Its author is the creator's address;
-RT has no write permission the Desk could ask about, so trust is ASHIGARU_FORGE_AUTHORS_RT alone
+takes nothing from any other (filing, below, names its queue explicitly), nor anything when it has
+none, nor a ticket RT's own scheduler opened (SCHEDULER: root, RT_System). Its author is the creator's
+address; RT has no write permission the Desk could ask about, so trust is ASHIGARU_FORGE_AUTHORS_RT alone
 (Scott's and Josui's addresses): anyone else's ticket (RT takes outside mail) is held for Scott, as
 an outsider's GitHub issue is. Resolved, rejected and deleted are closed; anything else is open.
 The ticket's text is never sent or read: the subject line is all intake keeps.
@@ -22,8 +22,10 @@ The sweep reads the queue back through REST2 (base ASHIGARU_FORGE_URL_RT + /REST
 each open item's ticket by id.
 
 RT is ours, so the Desk writes to it (forges.Writer), the one exception to "the Desk only reads a
-forge", and only through `_put`: it appends " (aN)" to a trusted ticket's subject, and resolves a
-ticket whose item the Desk closed done.
+forge", and in three ways: through `_put` it appends " (aN)" to a trusted ticket's subject, and
+resolves a ticket whose item the Desk closed done; and `file_ticket` (forges.Filing) files a deploy
+ticket in the Deploy queue for a release that merged (cuts.py), which needs an RT token with
+CreateTicket on that queue.
 """
 
 import dataclasses
@@ -260,6 +262,19 @@ class RT:
         """The only call that changes RT: PUT /ticket/:id with `fields` (Subject, Status)."""
         self._request(f"/ticket/{int(number)}", token, method="PUT", body=dict(fields))
         LOG.info("RT#%s: set %s", number, ", ".join(sorted(fields)))
+
+    def file_ticket(self, queue: str, subject: str, content: str, token: Token) -> str:
+        """POST /ticket: a new ticket in `queue` (named here, not the bound intake queue), as `RT#N`.
+        RT answers 201 with the new id."""
+        body = {"Queue": queue, "Subject": subject, "Content": content, "ContentType": "text/plain"}
+        found = self._request("/ticket", token, method="POST", body=body)
+        number = found.get("id") if isinstance(found, Mapping) else None
+        if isinstance(number, str) and number.isdigit():
+            number = int(number)
+        if not isinstance(number, int) or isinstance(number, bool):
+            raise ValueError("RT answered with no ticket id")
+        LOG.info("RT#%s: filed in %s", number, queue)
+        return f"RT#{number}"
 
     def _own(self, key: str) -> int:
         found = self.locate(key)

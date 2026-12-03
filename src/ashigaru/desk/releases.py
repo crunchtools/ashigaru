@@ -15,10 +15,9 @@ intake links the bot's own to the lease's item instead of queuing it, and record
 settling a subject (subjects.settle) ends each lease whose `pr` it is, or whose repo it is in, whose
 title carries the version and `(aN)`, and which is the item's (linked to it) or a trusted author's,
 changed at the source since the lease began (`settle`). An admin ends one by hand (`end`), as merged
-when the release merged and the Desk missed it. The workflow_dispatch itself stays outside the Desk
-while CI is off: `take` accepts the dispatch as `Dispatch`, run once the lease is held and ending it
-when the dispatch fails, and the API passes none yet. Wiring the Desk's own dispatch there is the next
-step, after which Prime and seats lose direct dispatch.
+when the release merged and the Desk missed it. `take` runs a `Dispatch` once the lease is held,
+ending it when the dispatch fails: the Desk's own cut (cuts.py) dispatches through it; a lease taken
+through the API dispatches nothing, and its release is run by hand.
 
 The invariant. A release PR merges the CHANGELOG heading `## [1.2.3]`, and sdlc's `write` job tags
 the merge `v1.2.3`. When the tag never comes (the job refused with an `::error::` nobody read), the
@@ -136,7 +135,7 @@ CLAIMED = "SELECT 1 FROM releases WHERE pr = ? LIMIT 1"
 
 Dispatch = Callable[[dict[str, Any]], None]
 """Runs the release's workflow_dispatch for a lease just taken, raising OSError or ValueError when the
-forge refuses it. None today: CI is off, and the dispatch stays outside the Desk."""
+forge refuses it: the Desk's own cut passes one (cuts.py); `ashigaru release` passes none."""
 
 
 def carries(title: str | None, version: str) -> bool:
@@ -225,12 +224,17 @@ def take(
     lease: dict[str, str],
     actor: str,
     dispatch: Dispatch | None = None,
+    ships: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Take the lease `{repo, version, item}` in its own transaction (`start`), then, given a `dispatch`,
-    run it outside the transaction: a dispatch that fails ends the lease (`dispatch-failed`) and
-    raises. The seam where the Desk's own workflow_dispatch goes."""
+    """Take the lease `{repo, version, item}` in its own transaction (`start`), recording `ships` as what
+    it ships when given (a batch the Desk cuts), then, given a `dispatch`, run it outside the
+    transaction: a dispatch that fails ends the lease (`dispatch-failed`) and raises. cuts.py
+    dispatches through it."""
     with store.transaction(conn):
         taken = start(conn, lease["repo"], lease["version"], lease["item"], actor)
+        if ships is not None:
+            conn.execute("UPDATE releases SET children = ? WHERE id = ?", (json.dumps(ships), taken["id"]))
+            taken = {**taken, "children": ships}
     if dispatch is None:
         return taken
     try:
@@ -292,15 +296,6 @@ def _stamp(when: datetime) -> str:
     return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _kept(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
-    mark = store.get_mark(conn, UNTAGGED)
-    try:
-        found = json.loads(mark["value"]) if mark else {}
-    except ValueError:
-        return {}
-    return found if isinstance(found, dict) else {}
-
-
 def due(conn: sqlite3.Connection, started: datetime, every: timedelta = CHECK_EVERY) -> bool:
     """True when no check ran in the last `every`."""
     mark = store.get_mark(conn, CHECKED)
@@ -316,7 +311,7 @@ def check(conn: sqlite3.Connection, read: Read, started: datetime, errors: list[
     ]
     with ThreadPoolExecutor(FETCHERS) as pool:
         reads = {repo: pool.submit(read, repo) for repo in repos}
-    kept, stamp = _kept(conn), _stamp(started)
+    kept, stamp = store.json_mark(conn, UNTAGGED), _stamp(started)
     found: dict[str, dict[str, str]] = {}
     tagged: dict[str, frozenset[str]] = {}
     for repo, answer in reads.items():
@@ -407,7 +402,7 @@ def stranded(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict
     """Each version untagged for GRACE, the oldest first, as `{repo, version, since}`."""
     return [
         {"repo": repo, "version": version, "since": first}
-        for repo, version, first in _past_grace(_kept(conn), now or datetime.now(UTC))
+        for repo, version, first in _past_grace(store.json_mark(conn, UNTAGGED), now or datetime.now(UTC))
     ]
 
 

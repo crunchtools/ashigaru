@@ -417,6 +417,13 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE items ADD COLUMN question_by TEXT;
     ALTER TABLE items ADD COLUMN question_at TEXT;
     """,
+    # Additive: a release the Desk cut itself (cuts.py): how it last judged the release PR's head, the
+    # commit the PR merged as, and the deploy ticket it filed for that commit.
+    """
+    ALTER TABLE releases ADD COLUMN judged TEXT;
+    ALTER TABLE releases ADD COLUMN merged_commit TEXT;
+    ALTER TABLE releases ADD COLUMN deploy TEXT;
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {
@@ -1339,6 +1346,16 @@ def item_by_subject(conn: sqlite3.Connection, subject_key: str) -> dict[str, Any
 def get_mark(conn: sqlite3.Connection, name: str) -> dict[str, Any] | None:
     row = conn.execute("SELECT * FROM marks WHERE name = ?", (name,)).fetchone()
     return dict(row) if row else None
+
+
+def json_mark(conn: sqlite3.Connection, name: str) -> dict[str, Any]:
+    """The mark's value read as a JSON object; {} when it is unset, not JSON, or not an object."""
+    mark = get_mark(conn, name)
+    try:
+        found = json.loads(mark["value"]) if mark else {}
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
 
 
 def set_mark(conn: sqlite3.Connection, name: str, value: str, actor: str) -> None:

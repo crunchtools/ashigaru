@@ -18,6 +18,9 @@ A model that reads issue text can be talked into things. The design assumes that
 | Sweep | no | Ashigaru app token, `issues: write`, `pull-requests: read` and `contents: read` | none |
 | Cut releases: find and record | no | Ashigaru app token, `issues: write`, `pull-requests: read` and `contents: read` | none |
 | Cut releases: open and publish | no | a second Ashigaru app token, `contents: write` and `pull-requests: write`, minted only when a release is due and only for the repositories that have one | none |
+| The Desk's release cut: dispatch `ci.yml` | no | an Ashigaru app token minted for that dispatch alone, `actions: write` | none |
+| The Desk's release cut: merge the release PR | no | an Ashigaru app token minted for that merge alone, `contents: write` | none |
+| The Desk's release cut: file the deploy ticket | no | the Desk's RT token, CreateTicket on the `Deploy` queue | none |
 | Post the review | no | Ashigaru app token, `pull-requests: write` only | none |
 
 Agent jobs check out with `persist-credentials: false`. What leaves an agent job is structured output validated against a schema and a patch file; the writing job applies the patch on a fresh runner. The app has no Workflows permission, and after applying a patch the publish scripts refuse it if git staged a change to CI or gate configuration (the list is in [code.md](code.md)): an agent never edits what judges its own work. That covers the constitution sources too: `.specify/memory/constitution.md`, and the root `AGENTS.md`, `CLAUDE.md` and `.gemini/styleguide.md` that Gatehouse reads from the base branch to build its reviewers' prompt. Two knobs stay open by design: `[tool.ruff]` per-file-ignores and coverage's `fail_under` live in ordinary project config that a real fix legitimately changes, so a change to them is left to the pull request's review rather than refused.

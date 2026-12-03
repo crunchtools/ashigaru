@@ -31,7 +31,8 @@ from its own mark:
    outcome whose stories are all closed (outcomes.close_finished);
 5. for a forge the Desk writes back to (forges.Writer), writes each trusted
    item's id into its subject and closes at the source each subject whose item
-   the Desk closed done (writeback.py).
+   the Desk closed done (writeback.py); merges what automerge.py may; and cuts,
+   merges and hands over the releases cuts.py may.
 
 Step 5 is the deliberate exception: otherwise it never writes to a forge, and
 only to one whose subjects are the owner's own. It never re-judges an item it already has:
@@ -63,7 +64,7 @@ from typing import Any, Protocol
 
 from starlette.concurrency import run_in_threadpool
 
-from . import automerge, intake, outcomes, releases, store, subjects, writeback
+from . import automerge, cuts, intake, outcomes, releases, store, subjects, writeback
 from .forges import DEFAULT, Found, IntakeItem, Search, Token
 from .model import BOTS, Kind, Lane, Mode, State
 
@@ -526,13 +527,14 @@ def _forget(conn: sqlite3.Connection, counts: Counts, started: datetime) -> None
 
 
 def _write_back(conn: sqlite3.Connection, settings: Settings, counts: Counts) -> None:
-    """Step 5, for a forge the Desk writes back to (writeback.py) or merges on (automerge.py); a failed
-    write is a run error."""
+    """Step 5, for a forge the Desk writes back to (writeback.py), merges on (automerge.py) or releases
+    on (cuts.py); a failed write is a run error."""
     forge: Any = settings.forge
     for _, failed in (
         writeback.name(conn, forge, settings.token),
         writeback.finish(conn, forge, settings.token),
         automerge.run(conn, forge, settings.token),
+        cuts.run(conn, forge, settings.token),
     ):
         counts.errors += failed
 

@@ -608,8 +608,14 @@ class Release(BaseModel):
     ended_why: str | None = Field(None, description="merged, closed, or the admin's word for it.")
     pr: str | None = Field(None, description="The release PR whose merge or close ended it.")
     children: list[str] = Field(
-        default_factory=list, description="The children it ships: the parent's done children in its repo."
+        default_factory=list,
+        description="What it ships: the parent's done children in its repo, or, for a release the Desk "
+        "cut, every item merged there since the last release.",
     )
+    merged_commit: str | None = Field(
+        None, description="The commit its release PR merged as, once the Desk read it."
+    )
+    deploy: str | None = Field(None, description="The deploy ticket the Desk filed for that commit (`RT#N`).")
 
     @computed_field(
         description="`Includes: aX, aY`, the plain text the dispatcher passes into the release PR's body; "

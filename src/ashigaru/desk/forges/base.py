@@ -248,6 +248,8 @@ class Pull:
     """What Gatehouse's own triage check reported on the head; None when it has not."""
     changes_requested: frozenset[str] = frozenset()
     """Reviewers whose latest review requests changes."""
+    head_ref: str | None = None
+    """The branch it merges from, where the forge says: a release PR's is `ashigaru/release-<version>`."""
 
 
 @runtime_checkable
@@ -267,6 +269,48 @@ class Merging(Forge, Protocol):
         """Squash-merge the PR only while its head is still `sha`, with a merge token minted for this
         merge alone. False when the forge refuses it as not mergeable or as moved; True when it
         merged."""
+        ...
+
+
+Tree = tuple[Callable[[str], str | None], tuple[str, ...]]
+"""A default branch as cuts.py reads it: a file's text by repo-relative path (None when there is none),
+and every file path the branch holds."""
+
+
+@runtime_checkable
+class Cutting(Merging, Protocol):
+    """A forge the Desk cuts releases on (cuts.py). Each raises OSError or ValueError when the forge
+    cannot say or will not take it."""
+
+    def released_at(self, repo: str, token: Token) -> str | None:
+        """When the repo's latest release was published (UTC, ISO 8601 with a Z), None when it has none."""
+        ...
+
+    def tree(self, repo: str, token: Token) -> Tree:
+        """The repo's default branch, read lazily: what the release preflight reads."""
+        ...
+
+    def can_dispatch(self, token: Token) -> bool:
+        """The Desk's credential can mint a dispatch token of its own (an App), not a plain token."""
+        ...
+
+    def dispatch(self, repo: str, inputs: Mapping[str, str], token: Token) -> None:
+        """Run the repo's release workflow on its default branch with `inputs`, with a token minted for
+        this dispatch alone."""
+        ...
+
+    def merged_commit(self, repo: str, number: int, token: Token) -> str | None:
+        """The commit the PR merged as, 40 hex characters, lower case; None while it has not merged."""
+        ...
+
+
+@runtime_checkable
+class Filing(Protocol):
+    """A forge the Desk files a ticket on (cuts.py: the deploy ticket a merged release hands over)."""
+
+    def file_ticket(self, queue: str, subject: str, content: str, token: Token) -> str:
+        """Create a ticket in `queue` and return its key (`RT#N`). Raises OSError or ValueError when
+        the forge would not take it."""
         ...
 
 

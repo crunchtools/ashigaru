@@ -53,6 +53,10 @@ MERGE = {"contents": "write"}
 """What the merge token holds, and all: PUT .../pulls/{n}/merge needs Contents: write (automerge.py).
 Minted apart from READ, afresh for each merge and never kept, so an App without it fails merges
 alone."""
+DISPATCH = {"actions": "write"}
+"""What the dispatch token holds, and all: POST .../actions/workflows/{file}/dispatches needs Actions:
+write (cuts.py). Minted apart from READ, afresh for each dispatch and never kept, so an App without it
+fails dispatches alone."""
 
 
 def _call(method: str, url: str, bearer: str, body: Mapping[str, Any] | None = None) -> Any:
@@ -95,6 +99,11 @@ class InstallationToken:
     def merge_token(self) -> str:
         """A token minted now for MERGE alone, for one merge: never kept, so each merge mints its own."""
         token, _ = self._mint(MERGE)
+        return token
+
+    def dispatch_token(self) -> str:
+        """A token minted now for DISPATCH alone, for one dispatch: never kept, so each mints its own."""
+        token, _ = self._mint(DISPATCH)
         return token
 
     def __repr__(self) -> str:
