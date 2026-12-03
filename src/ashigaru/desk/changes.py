@@ -8,7 +8,7 @@ import json
 import sqlite3
 from typing import Any
 
-from . import dispatch, store
+from . import dispatch, machines, store
 from . import outcomes as served
 
 SEEN = "seen:"
@@ -57,6 +57,7 @@ def read(conn: sqlite3.Connection, identity: str, since: str | None = None) -> d
     touched = _touched(rows)
     items = [store.decode(row) for row in conn.execute(ITEMS, {"ids": json.dumps(list(touched))})]
     served.attach(conn, items)
+    machines.mark(conn, items)
     now = store.now()
     found = [
         {

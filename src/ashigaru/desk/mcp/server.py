@@ -142,9 +142,10 @@ def desk_work(
     the queue, and the forge catch-up since the sweep mark. With `advance`, admin only, the sweep
     mark then moves forward to the catch-up's `until`; `since` cannot go with it."""
     with desk() as (conn, who):
+        required = get_http_request().scope["state"][WAITERS].required
         if advance:
-            return api.advance(conn, api.admin(who), all, since)
-        return api.work(conn, who, all, since)
+            return api.advance(conn, api.admin(who), required, all, since)
+        return api.work(conn, who, required, all, since)
 
 
 @mcp.tool

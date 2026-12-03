@@ -413,7 +413,8 @@ def seat_board(board: dict[str, Any]) -> str:
 
 
 def work(round_: dict[str, Any]) -> str:
-    """The check table, the seats and their tally, the queue, then what the forge brought in."""
+    """What waits on a machine, the check table, the seats and their tally, the queue, then what the
+    forge brought in."""
     if round_.get("board"):
         return seat_board(round_)
     caught = round_["catch_up"]
@@ -424,6 +425,7 @@ def work(round_: dict[str, Any]) -> str:
         window += " (sweep mark moved)"
     cut = "\n(the first 1000; ashigaru list pages the rest)" if round_.get("truncated") else ""
     parts = [
+        *([f"WAITING ON A MACHINE\n{table(round_['machine'], ROW)}"] if round_.get("machine") else []),
         table(round_["items"], ROW) + cut,
         *([lead] if (lead := stranded(round_.get("stranded_prs"))) else []),
         table(round_["seats"], AGENTS),

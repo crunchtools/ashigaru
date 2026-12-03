@@ -129,7 +129,7 @@ LEASE_ENDS = """
 """
 """The leases in flight a closed or merged PR may end, changed at the source since the lease began: the
 lease's own release PR (`claim`), or a PR in its repo titled with `(aN)` for its item, the item's own
-(linked to it) or a trusted author's, whose title carries the version too (`_carries`)."""
+(linked to it) or a trusted author's, whose title carries the version too (`carries`)."""
 CLAIM = "UPDATE releases SET pr = :pr WHERE id = :id AND ended_at IS NULL AND pr IS NULL"
 CLAIMED = "SELECT 1 FROM releases WHERE pr = ? LIMIT 1"
 
@@ -138,7 +138,7 @@ Dispatch = Callable[[dict[str, Any]], None]
 forge refuses it. None today: CI is off, and the dispatch stays outside the Desk."""
 
 
-def _carries(title: str | None, version: str) -> bool:
+def carries(title: str | None, version: str) -> bool:
     """The title names the version, `1.2.3` or `v1.2.3`, as a word of its own: not 1.2.30 or 11.2.3."""
     return re.search(rf"(?<![\w.-])v?{re.escape(version)}(?![\w-]|\.\d)", title or "") is not None
 
@@ -260,7 +260,7 @@ def lease_due(conn: sqlite3.Connection) -> bool:
 def _ends(row: sqlite3.Row) -> bool:
     """The LEASE_ENDS row ends its lease: the lease's own release PR, or one whose title carries the
     version."""
-    return bool(row["claimed"]) or _carries(row["title"], row["version"])
+    return bool(row["claimed"]) or carries(row["title"], row["version"])
 
 
 def claim(conn: sqlite3.Connection, lease_id: int, pr: str) -> None:

@@ -23,7 +23,8 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
-from . import releases, store
+from . import machines, releases, store
+from .ci import Required
 from .model import CLOSED, Kind, Mode, State, Verdict, subject_key
 
 UNASSIGNED = (State.TRIAGE, State.QUEUED)
@@ -71,6 +72,15 @@ RED = f"""
        AND sum(c.verdict IN ('{Verdict.FAILURE}', '{Verdict.CANCELLED}')) > 0
 """
 """The PRs among :prs whose head's CI ended failed, as ci.status_of says: nothing pending, one failed."""
+FAILED = f"""
+    SELECT s.subject_key FROM subjects s
+    JOIN ci_checks c ON c.repo = lower(s.repo) AND c.sha = lower(s.head_sha) AND c.received_at >= :since
+    WHERE s.subject_key IN (SELECT value FROM json_each(:prs))
+      AND c.verdict IN ('{Verdict.FAILURE}', '{Verdict.CANCELLED}')
+    GROUP BY s.subject_key
+"""
+"""The PRs among :prs with a check failed on their head, pending ones or not: a hung check beside a
+failed one leaves the PR red, since the seat has the failure to fix whatever the runner does."""
 
 
 SPLIT_SOURCE = "split"
@@ -206,17 +216,20 @@ def _clock(stamp: str) -> str:
 
 
 def step(row: dict[str, Any], now: str, red: frozenset[str] = frozenset()) -> str | None:
-    """NEXT: the one next step. A blocker, else a landed PR to wrap, else an overdue check, else a PR
-    in `red` (its CI failed), else the item's own next, else its result."""
+    """NEXT: the one next step. A blocker, else a landed PR to wrap, else a PR in `red` (its CI failed),
+    else its `machine` flag (machines.py), else an overdue check, else the item's own next, else its
+    result."""
     if row["state"] == State.BLOCKED:
         return f"blocked: {row['blocked_reason']}" if row.get("blocked_reason") else "blocked"
     if row.get("landed_at") and row["state"] not in CLOSED:
         return "landed: wrap it"
+    if row.get("pr") in red:
+        return f"{row['pr']} CI red"
+    if row.get("machine"):
+        return str(row["machine"])
     after = row.get("check_after")
     if after and after < now and row["state"] in (State.ASSIGNED, State.WORKING):
         return f"overdue since {_clock(after)}"
-    if row.get("pr") in red:
-        return f"{row['pr']} CI red"
     return row.get("next") or row.get("result")
 
 
@@ -227,7 +240,9 @@ def needs_you(row: dict[str, Any]) -> bool:
     return blocked or held
 
 
-def arrange(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def arrange(
+    conn: sqlite3.Connection, rows: list[dict[str, Any]], required: Required | None = None
+) -> list[dict[str, Any]]:
     """The rows with their outcome, NEXT and needs-you flag, grouped by outcome: groups holding
     needs-you work first, then by their newest row; work serving no outcome last. Within a group,
     needs-you rows, then blocked, then newest, as the check table came."""
@@ -236,6 +251,9 @@ def arrange(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> list[dict[s
     prs = json.dumps(sorted({row["pr"] for row in rows if row.get("pr")}))
     since = (now - store.CI_TTL).strftime("%Y-%m-%dT%H:%M:%SZ")
     red = frozenset(row[0] for row in conn.execute(RED, {"prs": prs, "since": since}))
+    machines.mark(conn, rows, now, required)
+    if hung := sorted({row["pr"] for row in rows if row["machine"] and row.get("pr")}):
+        red |= frozenset(row[0] for row in conn.execute(FAILED, {"prs": json.dumps(hung), "since": since}))
     for row in rows:
         row["step"] = step(row, now.strftime("%Y-%m-%dT%H:%M:%SZ"), red)
         row["needs_you"] = needs_you(row)
