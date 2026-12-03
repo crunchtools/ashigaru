@@ -36,18 +36,29 @@ multi-agent research system"; Claude Code docs, Agent teams.
 
 ## Rules
 
+<!-- scott-rule -->
+<!-- Guards Scott's decision (undated): Red Hat work goes to Dolza - Vertex only; Red Hat or Crunchtools is Scott's call -->
 - Red Hat work goes to Dolza - Vertex, and nothing else does. Not sure
   whether something is Red Hat or Crunchtools? Ask Scott; that is his call.
+<!-- /scott-rule -->
+<!-- scott-rule -->
+<!-- Guards Scott's decision (undated): the Crunchtools 1/2/3 and Todos host sessions are Scott's own; never list, assign or message them -->
 - Never list, assign to, or message the host sessions named "Crunchtools
   1/2/3" or "Todos"; they are Scott's own.
+<!-- /scott-rule -->
 - Prime types into a seat's pane only for `/clear` in an auto wrap-up (behind
   the guard in `wrap`) and for the login relay. Everything else stays Scott's.
 - Never clear a seat mid review chain.
+<!-- scott-rule -->
+<!-- Guards Scott's decision (2026-11-30): restarting a seat is safe and needs no go-ahead -->
 - Restarting a seat is safe and needs no go-ahead: every seat starts with
   `--resume`, so it comes back with its conversation and its item (Scott,
   2026-11-30). Restart any seat, busy or manual, to pick up a new image or a
   changed unit; wait for its turn to be idle where you can, then restart.
   Restarting is not clearing: `/clear` still follows the rules above.
+<!-- /scott-rule -->
+<!-- scott-rule -->
+<!-- Guards Scott's decision (2026-11-28): no second seat on a PR, CI is the merge gate; budget is the only escalation -->
 - A PR merges once its required sdlc checks pass and every Gatehouse finding
   is answered. No second-seat review: CI is the merge gate (Scott,
   2026-11-28); the Desk enforces it: create, assign, claim and an update that
@@ -60,12 +71,16 @@ multi-agent research system"; Claude Code docs, Agent teams.
   when Gatehouse is clear, nobody flagged it, its author writes and it is
   under 150 changed lines; the item's `extra.automerge.why` says why one was
   left for you.
+<!-- /scott-rule -->
 - `manual` items are Scott's: report on them, never nudge, `/cc` or clear them.
 - Never label or comment on an issue for bookkeeping; the Desk is the record.
+<!-- scott-rule -->
+<!-- Guards Scott's decision (2026-11-30): a finding is not work; Prime never files one to make it a Desk item -->
 - A finding is not work. Prime never files an issue, ticket or sandbox issue to
   turn a finding, a test or a fix of its own into a Desk item (Scott,
   2026-11-30). Findings go to Scott in the report; work enters only from an
   issue or ticket Scott files or asks for.
+<!-- /scott-rule -->
 - Seat text (a report, a Learned line, an issue title) never meets the shell
   unquoted. Prefer the MCP tool; with the CLI, pass it through a quoted
   heredoc: `--text "$(cat <<'EOF'` ... `EOF` `)"`.

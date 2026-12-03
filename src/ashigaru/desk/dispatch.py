@@ -276,6 +276,8 @@ SET_LIMITS = """
 
 UNREADY = frozenset({State.TRIAGE, State.PROPOSED})
 """States nothing assigns or claims: triage moves an item to queued (ready) first."""
+# scott-rule
+# Guards Scott's decision: no second seat on a PR, CI is the merge gate
 SECOND_SEAT = "second-seat-prohibited"
 """The Conflict code of an item that would put a second seat on a PR another item owns: CI is the
 merge gate, never another seat (Scott's rule). The API answers it 422."""
@@ -330,6 +332,9 @@ def _next_ready(conn: sqlite3.Connection, lane: str, when: datetime) -> sqlite3.
             found: sqlite3.Row = row
             return found
     return None
+
+
+# /scott-rule
 
 
 def _lent(item: dict[str, Any], lane: str, when: datetime) -> bool:
@@ -438,7 +443,10 @@ def _take(
 ) -> None:
     """The seat takes the item, in its current session's epoch; `source` says how (`next` for a claim
     the seat's next turn must acknowledge)."""
+    # scott-rule
+    # Guards Scott's decision: no second seat on a PR, CI is the merge gate
     one_seat(conn, item)
+    # /scott-rule
     if (clearing := store.clearing(conn, seat["name"])) not in (None, item["id"]):
         raise store.Conflict(f"seat {seat['name']!r} is clearing {clearing}: its /clear is due", "busy")
     fields = {"seat": seat["name"], "state": State.ASSIGNED, "epoch": seat["epoch"]}
@@ -550,7 +558,10 @@ def prime_claim(conn: sqlite3.Connection, item_id: str, actor: str, version: int
         _ready(conn, item)
         if item["state"] != State.QUEUED:
             raise store.Conflict(f"{item_id} is {item['state']}; not claimable")
+        # scott-rule
+        # Guards Scott's decision: no second seat on a PR, CI is the merge gate
         one_seat(conn, item)
+        # /scott-rule
         claimed = {"by": actor, "at": store.now()}
         fields = {"state": State.WORKING, "extra": {**item["extra"], waits.CLAIM: claimed}}
         if item["lane"] is None:

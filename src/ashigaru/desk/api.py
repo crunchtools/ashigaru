@@ -167,12 +167,15 @@ async def _problem(request: Request, error: Exception) -> JSONResponse:
     return JSONResponse(body, status_code=status_code)
 
 
+# scott-rule
+# Guards Scott's decision: no second seat on a PR, CI is the merge gate; refused 422
 CONFLICT_STATUS = {
     "version": status.HTTP_412_PRECONDITION_FAILED,
     dispatch.SECOND_SEAT: status.HTTP_422_UNPROCESSABLE_ENTITY,
 }
 """The status of a Conflict whose code is not 409's: the version the caller named moved (412), or the
 item would be a second seat on another item's PR, which no retry or version makes right (422)."""
+# /scott-rule
 
 
 def _conflict(error: store.Conflict) -> ProblemError:
@@ -330,8 +333,11 @@ PR_FIELDS = ("pr", "ref", "subject_key")
 def _placed(conn: sqlite3.Connection, item: dict[str, Any], fields: dict[str, Any]) -> None:
     """Check a patch that seats the item or names a PR (dispatch.one_seat), and give a move to another
     seat that seat's current session (`epoch`). Raises Conflict."""
+    # scott-rule
+    # Guards Scott's decision: no second seat on a PR, CI is the merge gate
     if fields.get("seat") or any(fields.get(field) for field in PR_FIELDS):
         dispatch.one_seat(conn, {**item, **fields})
+    # /scott-rule
     if fields.get("seat") and fields["seat"] != item["seat"]:
         taker = store.get_seat(conn, fields["seat"])
         if taker is None:
@@ -461,10 +467,13 @@ def create_item(conn: Conn, who: Admin, body: ItemCreate) -> Item:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "a subject_key comes from intake")
     fields.pop("assign", None)
     with store.transaction(conn):
+        # scott-rule
+        # Guards Scott's decision: no second seat on a PR, CI is the merge gate
         try:
             dispatch.one_seat(conn, fields)
         except store.Conflict as error:
             raise _conflict(error) from error
+        # /scott-rule
         fields = with_outcome(conn, {**fields, "state": State.TRIAGE}, who.name)
         item_id = store.insert_item(conn, fields, who.name, "create")
     return Item.model_validate(store.get_item(conn, item_id))
