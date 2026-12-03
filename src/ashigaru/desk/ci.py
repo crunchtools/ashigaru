@@ -28,6 +28,8 @@ from .model import MAX_WAIT, Check, CIResult, CIStatus, Verdict
 
 RECHECK = 15.0
 FAILED = frozenset({Verdict.FAILURE, Verdict.CANCELLED})
+NOT_GREEN = FAILED | {Verdict.PENDING}
+"""Verdicts that keep a commit's result from success (`status_of`)."""
 
 Key = tuple[str, str]
 Required = Callable[[str, str, str | None], tuple[str, dict[str, Verdict]]]
