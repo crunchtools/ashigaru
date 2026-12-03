@@ -282,10 +282,13 @@ merge gate, never another seat (Scott's rule). The API answers it 422."""
 OWNER = """
     SELECT id, pr FROM items
     WHERE pr IN (SELECT value FROM json_each(:prs)) AND id IS NOT :id
-      AND (pr IS NOT :own OR :created IS NULL OR created_at < :created OR created_at = :created AND id < :id)
+      AND (pr IS NOT :item_pr OR :item_created_at IS NULL OR created_at < :item_created_at
+           OR created_at = :item_created_at AND id < :id)
     ORDER BY created_at, id LIMIT 1
 """
-"""The other item whose `pr` is one of `prs`, and owns it: of two items with the same `pr`, the first."""
+"""The other item whose `pr` is one of `prs`, and owns it. One with the item's own `pr` owns it only
+when it came first (by created_at, then id), so of two items with the same `pr` the first holds it,
+and an item not yet created holds none."""
 
 
 def owner(conn: sqlite3.Connection, item: dict[str, Any]) -> sqlite3.Row | None:
@@ -300,8 +303,8 @@ def owner(conn: sqlite3.Connection, item: dict[str, Any]) -> sqlite3.Row | None:
         {
             "prs": json.dumps(prs),
             "id": item.get("id"),
-            "own": item.get("pr"),
-            "created": item.get("created_at"),
+            "item_pr": item.get("pr"),
+            "item_created_at": item.get("created_at"),
         },
     ).fetchone()
     return found
