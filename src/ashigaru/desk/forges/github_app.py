@@ -84,6 +84,9 @@ class InstallationToken:
         clock: Callable[[], float] = time.time,
         permissions: Mapping[str, str] = READ,
     ):
+        """The installation's token source for `org`, as App `app_id` signing with `key_pem`. `clock` is
+        the time it mints and renews by; `permissions` is what each token it mints asks for and holds:
+        READ by default, MERGE for the merge token (`writer`)."""
         if not app_id.strip():
             raise ValueError("an App ID or Client ID is needed")
         if not ACCOUNT.match(org):
