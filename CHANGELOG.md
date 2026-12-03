@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.2.1] - 2026-12-03
+
 ### Fixed
 
 - The Desk reads again with a GitHub App that does not hold Actions (a2294). 7.2.0 asked for Actions: read on the Desk's read token, so GitHub refused to mint it (422) and every sweep read failed. The read token holds no Actions now; a release cut that checks whether a failed dispatch went through mints its own token for Actions: read alone, so an App without it fails that cut alone.
