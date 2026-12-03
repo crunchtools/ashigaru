@@ -421,23 +421,19 @@ def prime_claim(conn: sqlite3.Connection, item_id: str, actor: str, version: int
     seat keeps its one open item (items_one_per_seat) for Scott's manual hold, so a claimed item names
     no seat and Prime may hold any number at once; no seat claims it, the Desk never nudges or requeues
     it, and the stop rule, which reads seats, leaves it alone. Prime takes a queued item, or, since
-    Prime triages, one in triage as it stands, unless it waits there on Scott (held, or a size he
-    approves). Refused: Scott's manual work, a closed or wrapping item, one a seat holds, one waiting
-    on `after` items not done.
-    Prime lets go by assigning it to a seat, requeuing it, or closing it."""
+    Prime triages, one in triage as it stands. Refused: anything that waits on Scott (waits.derive: a
+    question, a maintainer's hold, triage's hold or a size he approves), Scott's manual work, a closed
+    or wrapping item, one a seat holds, one waiting on `after` items not done. Prime lets go by
+    assigning it to a seat, requeuing it, or closing it."""
     with store.transaction(conn):
         item = _read(conn, item_id, version)
         if item["mode"] != Mode.AUTO:
             raise store.Conflict(f"{item_id} is manual: Scott's to hand out")
         if item["seat"] is not None:
             raise store.Conflict(f"{item_id} is {item['state']} with seat {item['seat']}", "taken")
-        if (
-            item["state"] == State.TRIAGE
-            and (waits.derive(item, {}) or {}).get("waiting_on") == waits.Owner.SCOTT
-        ):
-            raise store.Conflict(
-                f"{item_id} waits at triage on Scott: held, or a size for him to approve", "held"
-            )
+        wait = waits.derive(item, {}) or {}
+        if wait.get("waiting_on") == waits.Owner.SCOTT:
+            raise store.Conflict(f"{item_id} waits on Scott ({wait['waiting_why']}): his to move", "held")
         if item["state"] == State.TRIAGE:
             item = {**item, "state": State.QUEUED}
         _ready(conn, item)

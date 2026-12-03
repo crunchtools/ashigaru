@@ -9,9 +9,9 @@ that fits:
 2. blocked: its `blocked_on`, else Scott's for manual work and Prime's for auto;
 3. a release it leased in flight: the machine's, since the lease started; else a machine the
    machine watch (a2210's `machines.mark`) put on the row as `machine`, its text the why;
-4. triage: Scott's when triage holds it for him or waits on his approval of a size (Prime's for a
+4. a subject held for a maintainer (`trusted` false, no seat) or proposed: Scott's, in triage too;
+5. triage: Scott's when triage holds it for him or waits on his approval of a size (Prime's for a
    writer's own PR, `dispatch.writers_pr`), else Prime's, who triages;
-5. a subject held for a maintainer (`trusted` false, no seat) or proposed: Scott's;
 6. past its envelope: Scott's at the XL checkpoint, else Prime's;
 7. claimed by Prime (`claim`): Prime's, since the claim;
 8. held by a seat: Scott's when it is his work and the seat sits idle on what it said to him, else
@@ -59,13 +59,15 @@ FLYING = """
     WHERE ended_at IS NULL AND item IN (SELECT value FROM json_each(:ids))
 """
 PENDING = f"""
-    SELECT s.subject_key, max(c.received_at) FROM subjects s
+    SELECT s.subject_key, min(CASE WHEN c.verdict = '{Verdict.PENDING}' THEN c.received_at END)
+    FROM subjects s
     JOIN ci_checks c ON c.repo = lower(s.repo) AND c.sha = lower(s.head_sha)
     WHERE s.subject_key IN (SELECT value FROM json_each(:prs)) AND s.state = 'open'
     GROUP BY s.subject_key
     HAVING sum(c.verdict = '{Verdict.PENDING}') > 0
 """
-"""The open PRs among :prs whose head has a check still running, as ci.status_of says pending."""
+"""The open PRs among :prs whose head has a check still running, as ci.status_of says pending, and
+since when: the oldest pending check's arrival, since a finished one's upsert moves its own."""
 UNDONE = """
     SELECT id, state FROM items
     WHERE id IN (SELECT value FROM json_each(:ids)) AND state != 'done'
@@ -199,8 +201,8 @@ RULES = (
     _blocked,
     _releasing,
     _watched,
-    _triage,
     _unapproved,
+    _triage,
     _envelope,
     _claimed,
     _held,

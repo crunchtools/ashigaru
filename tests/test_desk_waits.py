@@ -70,6 +70,7 @@ RULES = [
     ),
     ("proposed", row(state="proposed"), {}, "scott", SINCE),
     ("held-for-maintainer", row(extra={"trusted": False}), {}, "scott", SINCE),
+    ("held-for-maintainer-in-triage", row(state="triage", extra={"trusted": False}), {}, "scott", SINCE),
     ("over-envelope", row(state="working", seat=MINE, extra={"stop": {"level": 1}}), {}, "prime", SINCE),
     (
         "xl-checkpoint",
@@ -176,8 +177,11 @@ def test_a_review_whose_pr_checks_run_waits_on_the_machine_then_on_prime(
         (store.now(),),
     )
     check = "INSERT INTO ci_checks VALUES ('o/r', 'abc', 'k', 'ci', ?, 'r', NULL, 'test', ?, ?)"
-    conn.execute(check, ("pending", store.now(), store.now()))
+    conn.execute(check, ("pending", SINCE, SINCE))
+    later = "INSERT INTO ci_checks VALUES ('o/r', 'abc', 'k2', 'lint', 'success', 'r', NULL, 'test', ?, ?)"
+    conn.execute(later, (LATER, LATER))
     assert waiting(conn, work) == ("machine", "checks running on o/r#7")
+    assert annotated(conn, work)["waiting_since"] == SINCE
     conn.execute("UPDATE ci_checks SET verdict = 'success'")
     assert waiting(conn, work) == ("prime", "in review, Prime lands it")
 
@@ -271,6 +275,26 @@ def test_check_carries_the_wait_and_a_closed_item_none(
         None,
         None,
     )
+
+
+SCOTTS = [
+    {"state": "triage", "extra": '{"trusted": false}', "question": None},
+    {"state": "queued", "extra": '{"trusted": false}', "question": None},
+    {"state": "triage", "extra": "{}", "question": "which?"},
+]
+
+
+@pytest.mark.parametrize("held", SCOTTS)
+def test_prime_does_not_claim_what_waits_on_scott(
+    client: TestClient, conn: sqlite3.Connection, keys: Keys, held: dict[str, Any]
+) -> None:
+    work = make(client, state=held["state"])
+    conn.execute(
+        "UPDATE items SET extra = ?, question = ? WHERE id = ?", (held["extra"], held["question"], work)
+    )
+    found = client.post(f"/v1/items/{work}/claim", headers=keys[JOSUI])
+    assert found.status_code == CONFLICT and "waits on Scott" in found.json()["detail"]
+    assert (store.get_item(conn, work) or {}).get("state") == held["state"]
 
 
 @pytest.mark.parametrize("fields", [{"mode": "manual"}, {"state": "blocked"}, {"state": "done"}])
