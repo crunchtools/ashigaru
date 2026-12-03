@@ -66,7 +66,7 @@ Writes to an item take `If-Match: <version>`, where `version` is the item's last
 event's seq. When the item has moved since, the write is 412 `version` and
 changes nothing. Without the header the write applies as before.
 
-## Routes (all under `/v1` but `/healthz` and `/webhook/`)
+## Routes (all under `/v1` but `/healthz`, `/webhook/` and `/api/rule-approvals/`)
 
 | Route | Does |
 |---|---|
@@ -228,6 +228,27 @@ the queue and the seat becomes his, with a new `manual` item. A `/clear` (`task:
 item; a wrap or close of it does too; either frees the seat. The hold follows
 the held item's mode: `auto` hands it to Josui, `manual` back to Scott.
 
+## Rule approvals
+
+sdlc's `scott-rules` check, run in the PR's repo, asks Scott to approve a change to his rules, bound to the
+PR's head commit. `GET /api/rule-approvals/{owner}/{repo}/{pr}?sha=<40 hex, lowercase>` answers
+`{"approved": bool, "asked": bool, "declined": bool}` for that head: `asked` is whether he was asked,
+`approved` and `declined` his answer. `POST` to the same path with `{"sha": ..., "summary": 1-4000 chars}`
+asks him and answers the same shape. It is idempotent per head, so a second ask changes nothing, and an
+unanswered ask for an older head of the PR is superseded, so his answer to it approves nothing.
+
+The job sends its GitHub Actions OIDC token (audience
+`ashigaru`, issuer `https://token.actions.githubusercontent.com`), checked against GitHub's JWKS; its
+`repository` claim must equal `{owner}/{repo}`, case-insensitively, and its `repository_owner` must be the
+org in `ASHIGARU_FORGE_ORG_GITHUB`. A token for another repo is 403, a bad or absent one 401, and an OIDC token
+to a Desk with no org set 503. A Desk key of any role may `GET`; `POST` with one is 403.
+
+Nothing here approves. The phone pass texts him once per head, with the repo, PR, short sha and summary,
+as `r<n>`; only his own "yes" or "no" there moves it (bare when it is his only ask, or "yes r7"). After his
+answer the Desk reruns the PR's `scott-rules` check with a token minted for Actions: write alone, so the
+App must hold Actions: write; a refused rerun is kept on the approval and logged, not retried. The public
+vhost must forward `/api/rule-approvals/`.
+
 ## Seats
 
 A seat holds at most one open item (a unique index), and its row's `status`,
@@ -355,7 +376,7 @@ limited to selected repos gets 403 on those). The Desk mints it as sdlc does (an
 `POST /app/installations/{id}/access_tokens`), asking for read alone: metadata (collaborator
 permissions, rulesets, tags), contents, issues, pull requests, checks and commit statuses, all of
 which the App must hold or GitHub refuses to mint. Auto-merge mints a token of its own for each merge,
-Contents: write alone. The collaborator permission API needs only
+Contents: write alone, and a rule approval's check rerun one of Actions: write alone (see Rule approvals). The collaborator permission API needs only
 metadata, so no organization permission is involved. A token is reused until five minutes before
 it expires, and a failed renewal keeps the old one while it lasts. GitHub never calls an app's bot a writer, so
 the accounts in `ASHIGARU_FORGE_AUTHORS_GITHUB` (the image sets
@@ -705,7 +726,7 @@ Settings are flags on `ashigaru-desk serve`, else these environment variables:
 | `ASHIGARU_FORGE_APP_ID_GITHUB` | the Ashigaru App's Client ID (or numeric App ID); with the key file and `ASHIGARU_FORGE_ORG_GITHUB`, every GitHub read goes as the App's installation token and the token above is unused | none: the token above |
 | `ASHIGARU_FORGE_APP_KEY_GITHUB_FILE` | a file holding that App's private key (PEM); one that is not an RSA key stops `serve` | none |
 | `ASHIGARU_FORGE_AUTHORS_GITHUB` | comma-separated accounts, such as the app's bot, whose own issues and PRs are trusted as a writer's, so a lane label on one makes it auto-claimable; each forge has its own `ASHIGARU_FORGE_AUTHORS_<FORGE>` | none; the image sets `ashigaru-crunchtools-com[bot]` |
-| `ASHIGARU_FORGE_ORG_GITHUB` | the GitHub org the sweep searches; the sweep runs only with this and the token | none: no sweep |
+| `ASHIGARU_FORGE_ORG_GITHUB` | the GitHub org the sweep searches; the sweep runs only with this and the token. It also gates rule-approval OIDC tokens (see Rule approvals) | none: no sweep, and rule approvals answer 503 to an OIDC token |
 | `ASHIGARU_WEBHOOK_SECRET_RT` | the RT scrip's signing secret (the same bytes as the scrip's secret file) | none: RT's deliveries are refused |
 | `ASHIGARU_WEBHOOK_SECRET_RT_FILE` | a file of RT's secrets, one per line | none |
 | `ASHIGARU_FORGE_URL_RT` | RT's web root as the Desk reaches it, such as `http://10.89.20.2` when the public host sits behind an access gate: REST2 at `/REST/2.0`, and ticket links unless the next is set | none: no RT reads or writes |

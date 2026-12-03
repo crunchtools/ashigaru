@@ -24,7 +24,8 @@ REBUILD_MARKER = "<!-- ashigaru:rebuilt -->"
 """A fresh rebuild after a conflict: rounds before it fixed code the branch no longer holds."""
 ANSWER_MARKER = "<!-- ashigaru:answered:{kind}:{id} -->"
 BRANCH_ISSUE = re.compile(r"^ashigaru/issue-(\d+)")
-IGNORED_CHECKS = ("Gatehouse triage",)
+IGNORED_CHECKS = ("sdlc / gate (pull_request_target)", "sdlc / gate (pull_request_review_comment)")
+"""sdlc's gate, Gatehouse's verdict: red while findings are unanswered, which the round answers."""
 FAILED = ("failure", "timed_out")
 JOB_URL = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
 LOG_TAIL_LINES = 150

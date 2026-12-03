@@ -29,7 +29,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from ..model import Kind, Verdict, subject_key
 from .base import (
@@ -472,6 +472,25 @@ class GitHub:
 
         return InstallationToken(app_id, key_pem, org)
 
+    def workflow_token(self, org: str, audience: str) -> Callable[[str], str | None]:
+        """GitHub Actions OIDC tokens, checked against GitHub's JWKS (github_app.WorkflowToken)."""
+        from .github_app import WorkflowToken
+
+        return WorkflowToken(org, audience)
+
+    def rerun_check(self, repo: str, sha: str, name: str, token: Token) -> list[int]:
+        """Rerun the GitHub Actions job behind each check run on `sha` named `name`, alone or as
+        `<workflow> / name` (an Actions check run's id is its job's), with a token the App mints for it
+        alone (github_app.ACTIONS: the App needs Actions: write). The jobs it reran. A plain token, a sha
+        that is not one, or no such check run is a ValueError; GitHub's refusal propagates (HTTPError)."""
+        mint = _minting(token, "actions_token", "only an App's Actions token reruns a check")
+        base = f"{API}/repos/{_valid(repo, token)}"
+        jobs = _actions_jobs(base, sha, name, token)
+        held = mint()
+        for job in jobs:
+            _write("POST", f"{base}/actions/jobs/{job}/rerun", held, {})
+        return jobs
+
     def may_write(self, repo: str, account: str, token: Token) -> bool:
         """The collaborator permission API: write, maintain or admin. A bot, an outsider (404), a
         failed call or a name that is not a plain account or repo is no; a failure is logged with
@@ -631,18 +650,10 @@ class GitHub:
         """PUT .../merge, squash, pinned to `sha`, with a token the App mints for this merge alone
         (github_app.MERGE: the App needs Contents: write). A plain token is a ValueError: it never
         merges. 405 and 409 are a refusal (False); any other error propagates."""
-        mint = getattr(token, "merge_token", None)
-        if not callable(mint):
-            raise ValueError("only an App's merge token merges")
-        request = urllib.request.Request(
-            f"{API}/repos/{_valid(repo, token)}/pulls/{int(number)}/merge",
-            data=json.dumps({"sha": sha, "merge_method": MERGE_METHOD}).encode(),
-            headers={**_headers(mint()), "Content-Type": "application/json"},
-            method="PUT",
-        )
+        mint = _minting(token, "merge_token", "only an App's merge token merges")
+        url = f"{API}/repos/{_valid(repo, token)}/pulls/{int(number)}/merge"
         try:
-            with urllib.request.urlopen(request, timeout=SWEEP_TIMEOUT) as response:
-                found = json.load(response)
+            found = _write("PUT", url, mint(), {"sha": sha, "merge_method": MERGE_METHOD})
         except urllib.error.HTTPError as error:
             if error.code in MERGE_REFUSED:
                 return False
@@ -802,6 +813,47 @@ class GitHub:
         if not isinstance(count, int) or isinstance(count, bool):
             raise ValueError("the runs have no total_count")
         return count > 0
+
+
+def _minting(token: Token, kind: str, refused: str) -> Callable[[], str]:
+    """The App's minter of a token for one write (`merge_token`, `actions_token`); ValueError, saying
+    `refused`, for a plain token, which never writes."""
+    mint = getattr(token, kind, None)
+    if not callable(mint):
+        raise ValueError(refused)
+    return cast(Callable[[], str], mint)
+
+
+def _write(method: str, url: str, held: str, body: Mapping[str, Any]) -> Any:
+    """One write with a minted token, its JSON answer parsed (None for an empty one). Errors propagate."""
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={**_headers(held), "Content-Type": "application/json"},
+        method=method,
+    )
+    with urllib.request.urlopen(request, timeout=SWEEP_TIMEOUT) as response:
+        answered = response.read()
+    return json.loads(answered) if answered.strip() else None
+
+
+def _actions_jobs(base: str, sha: str, name: str, token: Token) -> list[int]:
+    """The GitHub Actions jobs behind the check runs on `sha` named `name`, alone or as
+    `<workflow> / name`: an Actions check run's id is its job's. ValueError for a sha that is not one,
+    or no such check run."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("a full commit sha is needed")
+    runs = _pages(f"{base}/commits/{sha}/check-runs?per_page={PAGE}", "check_runs", token)
+    jobs = [
+        int(run["id"])
+        for run in runs
+        if isinstance(run.get("id"), int)
+        and payload_get(run, "app", "slug") == "github-actions"
+        and str(run.get("name", "")).rpartition(" / ")[2] == name
+    ]
+    if not jobs:
+        raise ValueError(f"no {name} check run on {sha}")
+    return jobs
 
 
 def _files(pull: str, count: int, token: Token) -> tuple[int, tuple[str, ...]]:

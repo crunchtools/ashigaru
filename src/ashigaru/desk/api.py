@@ -1230,9 +1230,12 @@ def create_app(
     one when the forge has a token and an org); with none, nothing is swept. A `reconcile.Reconciler`
     set as `app.state.reconciler` runs the same way (serve always sets one), and a `phone.Phone` as
     `app.state.phone` (serve sets one when the ASHIGARU_MATRIX_* settings are all there).
+    `app.state.rule_oidc` checks the CI jobs' OIDC tokens that ask Scott about a rule change
+    (rules.Workflow; serve sets the default forge's for its org); with none, only a Desk key reads them.
     """
     from . import (
         mcp,  # imported here: its tools call this module's routes
+        rules,
         ui,
         webhooks,
     )
@@ -1284,6 +1287,7 @@ def create_app(
     app.state.sweeper = None
     app.state.reconciler = None
     app.state.phone = None
+    app.state.rule_oidc = None
     app.state.db_path = str(db_path)
     app.state.webhook_secrets = webhooks.secrets(webhook_secrets or {})
     app.state.forge_tokens = dict(forge_tokens or {})
@@ -1293,6 +1297,7 @@ def create_app(
     app.add_exception_handler(ProblemError, _problem)
     app.include_router(router)
     app.include_router(webhooks.router)
+    app.include_router(rules.router)
     app.include_router(mcp_routes.router)
     ui.mount(app)
     app.state.mcp = mcp_route is not None

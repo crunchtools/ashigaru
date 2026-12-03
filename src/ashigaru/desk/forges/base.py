@@ -344,6 +344,18 @@ class AppForge(Forge, Protocol):
         expiry. Raises ValueError for an org it cannot name or a key it cannot sign with."""
         ...
 
+    def workflow_token(self, org: str, audience: str) -> Callable[[str], str | None]:
+        """A check of the OIDC tokens the forge's CI jobs carry: called with one, the repo it was issued
+        to (`owner/name`, lowercase), or None for one the forge did not sign, not for `audience`,
+        expired, or from a repo outside `org`. OSError when the forge's signing keys cannot be read."""
+        ...
+
+    def rerun_check(self, repo: str, sha: str, name: str, token: Token) -> list[int]:
+        """Rerun the CI job behind each check named `name` on `sha`, with a token the App mints for that
+        alone; the jobs it reran. ValueError for a token that is not an App's or no such check; the
+        forge's refusal propagates as OSError."""
+        ...
+
 
 def payload_get(payload: Any, *path: str) -> Any:
     """payload[path[0]][path[1]]..., or None where any step is missing or not a mapping."""

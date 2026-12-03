@@ -138,7 +138,8 @@ def test_nothing_to_answer_means_no_round():
 def test_failed_checks_exclude_triage_and_this_run():
     runs = [
         check("CI / test", conclusion="failure"),
-        check("Gatehouse triage / Gatehouse triage", conclusion="failure"),
+        check("sdlc / gate (pull_request_target)", conclusion="failure"),
+        check("sdlc / gate (pull_request_review_comment)", conclusion="failure"),
         check("Fix / Fix agent", conclusion="failure", run_id="555"),
         check("Lint", conclusion="success"),
     ]

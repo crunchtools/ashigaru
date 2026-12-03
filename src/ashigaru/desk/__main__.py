@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from datetime import timedelta
 from http import HTTPStatus
 
-from . import auth, importer, phone, reconcile, store, sweep
+from . import auth, importer, phone, reconcile, rules, store, sweep
 from .forges import APPS, DEFAULT, FORGES, HOSTED, Forge, Token, account, app_token, bound
 from .model import Role
 
@@ -76,7 +76,8 @@ for _forge in FORGES:
         )
     else:
         SETTINGS[f"ASHIGARU_FORGE_ORG_{_forge.upper()}"] = (
-            f"the {_forge} org the sweep searches (serve); with the token, the Desk reads it back on a timer"
+            f"the {_forge} org the sweep searches (serve); with the token, the Desk reads it back on a timer;"
+            " for the default forge, also the org whose CI jobs may ask Scott about a rule change"
         )
     SETTINGS[f"ASHIGARU_WEBHOOK_SECRET_{_forge.upper()}"] = f"the {_forge} webhook secret (serve)"
     SETTINGS[f"ASHIGARU_WEBHOOK_SECRET_{_forge.upper()}_FILE"] = (
@@ -201,10 +202,11 @@ def reconciler(db: str) -> reconcile.Reconciler:
     )
 
 
-def phoner(db: str) -> phone.Phone | None:
+def phoner(db: str, tokens: Mapping[str, Token] | None = None) -> phone.Phone | None:
     """The phone pass, when ASHIGARU_MATRIX_HOMESERVER, _ROOM, _TOKEN_FILE and _SCOTT are all set; None,
     and Prime relays Scott's answer by hand, when any is not. A token file that cannot be read stops
-    serve, rather than every pass failing."""
+    serve, rather than every pass failing. With the default forge's App in `tokens`, it reruns the
+    scott-rules check of each rule change Scott answers."""
     found = {
         name: setting(f"ASHIGARU_MATRIX_{name.upper()}").strip()
         for name in ("homeserver", "room", "token_file", "scott")
@@ -218,7 +220,14 @@ def phoner(db: str) -> phone.Phone | None:
     settings = phone.Settings(
         homeserver=found["homeserver"], room=found["room"], token=token, scott=found["scott"]
     )
-    return phone.Phone(db, settings, phone.Matrix(settings))
+    minted = (tokens or {}).get(DEFAULT, "")
+    again = None
+    if DEFAULT in APPS and callable(getattr(minted, "actions_token", None)):
+
+        def again(repo: str, sha: str) -> None:
+            APPS[DEFAULT].rerun_check(repo, sha, rules.CHECK, minted)
+
+    return phone.Phone(db, settings, phone.Matrix(settings), again)
 
 
 def _open(path: str) -> sqlite3.Connection:
@@ -244,7 +253,11 @@ def serve(args: argparse.Namespace) -> int:
     app.state.forges = adapters
     app.state.sweeper = sweeper(args.db, tokens, adapters)
     app.state.reconciler = reconciler(args.db)
-    app.state.phone = phoner(args.db)
+    app.state.phone = phoner(args.db, tokens)
+    org = setting(f"ASHIGARU_FORGE_ORG_{DEFAULT.upper()}").strip()
+    app.state.rule_oidc = (
+        APPS[DEFAULT].workflow_token(org, rules.AUDIENCE) if org and DEFAULT in APPS else None
+    )
     # The app applies the proxy headers itself, and only from trusted_proxies; uvicorn's own
     # handling would trust 127.0.0.1 by default.
     uvicorn.run(app, host=args.host, port=args.port, proxy_headers=False, server_header=False)

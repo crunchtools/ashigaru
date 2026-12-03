@@ -12,7 +12,7 @@ sdlc's `ai` job runs a round on a `pull_request_target` event, after Gatehouse h
 
 **Fix agent** (`ai`: read-only token):
 
-1. `scripts/findings.py` waits up to 15 minutes for checks that are still running, then collects inline findings by the reviewer that nobody else has replied to, and failed checks with the tail of their logs. `Gatehouse triage` is not counted as a failure: it is red because findings are unanswered.
+1. `scripts/findings.py` waits up to 15 minutes for checks that are still running, then collects inline findings by the reviewer that nobody else has replied to, and failed checks with the tail of their logs. sdlc's `gate` check (`sdlc / gate (pull_request_target)`, and its re-run on a reply) is not counted as a failure: it carries Gatehouse's verdict, red because findings are unanswered.
 2. Nothing to answer ends the run. If the round limit is spent, the run goes straight to the hand-off.
 3. The agent edits the branch and returns one disposition per finding: `fixed`, or `not_a_bug` with a reason.
 
