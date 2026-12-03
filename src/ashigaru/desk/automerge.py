@@ -65,6 +65,7 @@ check the Desk holds, not yet judged on that head, or judged before its latest c
 
 
 def enabled(conn: sqlite3.Connection) -> bool:
+    """The switch: True only while the `automerge` mark's value is exactly `on`."""
     mark = store.get_mark(conn, MARK)
     return mark is not None and mark["value"] == "on"
 
