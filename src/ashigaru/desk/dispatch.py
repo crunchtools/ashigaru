@@ -12,7 +12,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import catalogue, ci, health, intake, store, subjects, sweep, waits, writeback
+from . import catalogue, health, intake, store, subjects, sweep, waits, writeback
 from . import outcomes as served
 from .model import (
     ACK_AFTER,
@@ -22,7 +22,6 @@ from .model import (
     SEAT_ROW_FIELDS,
     Billing,
     BlockedOn,
-    CIStatus,
     Health,
     Lane,
     Mode,
@@ -156,17 +155,16 @@ which is a seat's report or Scott's note, Ask Prime or button on the web UI; and
 did that Prime acts on (`desk_side`): an item intake or the web UI created in triage, a PR that landed
 while its item was held, the stop rule halting an item back to triage."""
 GREENED = f"""
-    SELECT i.id, i.pr, s.head_sha FROM (SELECT id, pr FROM items WHERE {store.OPEN} AND pr LIKE '%#%') i
+    SELECT i.id, i.pr FROM (SELECT id, pr FROM items WHERE {store.OPEN} AND pr LIKE '%#%') i
     JOIN subjects s ON s.subject_key = i.pr
-    WHERE s.head_sha IS NOT NULL AND EXISTS (
-        SELECT 1 FROM ci_checks c
-        WHERE c.repo = lower(substr(i.pr, 1, instr(i.pr, '#') - 1)) AND c.sha = lower(s.head_sha)
-          AND c.received_at > :since
-    )
+    JOIN ci_checks c ON c.repo = lower(substr(i.pr, 1, instr(i.pr, '#') - 1)) AND c.sha = lower(s.head_sha)
+    GROUP BY i.id, i.pr
+    HAVING max(c.received_at) > :since AND sum(c.verdict IN ('pending', 'failure', 'cancelled')) = 0
     ORDER BY i.id
 """
-"""Open items whose PR head had a check land since the last wake: Prime is woken for those it turned
-green (ci.result), so a PR waiting on CI is merged when CI says so, not at the next round."""
+"""Open items whose PR head had a check land since the last wake and now passes every check the Desk
+holds for it (as ci.status_of reads them): a PR waiting on CI is merged when CI says so, not at the
+next round."""
 LEASES_ENDED = """
     SELECT item, repo, version, ended_why FROM releases WHERE ended_at > :since ORDER BY ended_at, id
 """
@@ -703,7 +701,7 @@ def prime_wake(conn: sqlite3.Connection, at: datetime | None = None) -> str | No
     since = mark["updated_at"]
     rows = conn.execute(WOKEN_BY, {"since": int(mark["value"])}).fetchall()
     ended = conn.execute(TURNS_ENDED, {"since": since}).fetchall()
-    green = [row for row in conn.execute(GREENED, {"since": since}) if _green(conn, row)]
+    green = conn.execute(GREENED, {"since": since}).fetchall()
     leases = conn.execute(LEASES_ENDED, {"since": since}).fetchall()
     stale: list[dict[str, Any]] = []
     if rows:
@@ -746,11 +744,6 @@ def prime_wake(conn: sqlite3.Connection, at: datetime | None = None) -> str | No
         else f"no word in {ROUND_EVERY.seconds // 3600}h and auto work is open."
     )
     return f"{head}\n\n{PRIME_ROUND}"
-
-
-def _green(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
-    """A GREENED row's PR head passes every check the Desk holds for it."""
-    return ci.result(conn, row["pr"].split("#", 1)[0], row["head_sha"]).status == CIStatus.SUCCESS
 
 
 def _stale(conn: sqlite3.Connection, when: datetime) -> list[dict[str, Any]]:
