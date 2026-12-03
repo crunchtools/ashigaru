@@ -290,6 +290,27 @@ def test_a_seat_heard_from_again_and_stalled_again_is_nudged_again(
     assert (dispatch.nudge(conn, MINE) or {}).get("nudge") == again
 
 
+def test_a_seat_whose_pr_checks_are_running_is_not_nudged(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = hold(client, conn)
+    quiet(conn, work, minutes=45)
+    sha, pr = "ab" * 20, "crunchtools/ashigaru#7"
+    conn.execute("UPDATE items SET pr = ? WHERE id = ?", (pr, work))
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, source, seen_at)"
+        " VALUES (?, 'crunchtools/ashigaru', 'story', 'open', ?, 'test', 'x')",
+        (pr, sha),
+    )
+    check = {"repo": "crunchtools/ashigaru", "sha": sha, "key": "ci", "name": "ci", "run": "1"}
+    with store.transaction(conn):
+        store.write_check(
+            conn,
+            {**check, "verdict": "pending", "url": None, "source": "github", "updated_at": ago(minutes=40)},
+        )
+    assert dispatch.nudge(conn, MINE) is None, "the wait is CI's"
+
+
 def test_the_nudge_does_not_count_as_hearing_from_the_seat(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:

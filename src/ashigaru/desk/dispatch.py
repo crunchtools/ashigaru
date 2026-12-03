@@ -146,12 +146,14 @@ WAKE = "wake"
 ROUND_EVERY = timedelta(hours=1)
 """How long Prime's `next` lets pass without a wake before it starts a round anyway, while work is open."""
 CREATED, LANDED, HALTED = "created in triage", "PR landed", "halted past its envelope"
+TWICE = "past twice its envelope"
 WOKEN_BY = f"""
     SELECT seq, item_id, actor, source, patch,
            CASE WHEN source IN ('create', 'webhook') AND json_extract(patch, '$.created_at') IS NOT NULL
                      AND json_extract(patch, '$.state') = 'triage' THEN '{CREATED}'
                 WHEN json_extract(patch, '$.landed_at') IS NOT NULL THEN '{LANDED}'
                 WHEN source = 'stop' AND json_extract(patch, '$.state') = 'triage' THEN '{HALTED}'
+                WHEN source = 'stop' AND json_extract(patch, '$.extra.stop.woken') THEN '{TWICE}'
            END AS desk_side
     FROM events
     WHERE seq > :since AND item_id IS NOT NULL AND actor != 'Josui Prime'
@@ -161,7 +163,8 @@ WOKEN_BY = f"""
 """What wakes Prime, by event: an item write through the API by anyone but Prime and the Desk itself,
 which is a seat's report or Scott's note, Ask Prime or button on the web UI; and what the Desk itself
 did that Prime acts on (`desk_side`): an item intake or the web UI created in triage, a PR that landed
-while its item was held, the stop rule halting an item back to triage."""
+while its item was held, the stop rule marking an item past twice its envelope or halting an XL back to
+triage."""
 NOT_GREEN = ", ".join(f"'{verdict}'" for verdict in sorted(ci.NOT_GREEN))
 GREENED = f"""
     SELECT i.id, i.pr FROM (SELECT id, pr FROM items WHERE {store.OPEN} AND pr LIKE '%#%') i
@@ -1049,16 +1052,17 @@ def end_session(conn: sqlite3.Connection, name: str, actor: str, why: str) -> li
 
 
 def halt(conn: sqlite3.Connection, item_id: str, actor: str) -> bool:
-    """The stop rule's last step for an item past twice its envelope (triage.stop_rule): it goes back
-    to triage, held for Scott, and its seat's session ends, the caller holding the transaction. A seat
-    that was mid-turn got to finish it first (its `grace`), so this runs when that turn ends. Nothing
-    for an item no longer held and under way: it went to review or was blocked in its grace turn.
-    Returns whether it halted the item."""
+    """The stop rule's last step for an XL past three times its envelope (triage.stop_rule): it goes
+    back to triage, held for Scott, and its seat's session ends, the caller holding the transaction. A
+    seat that was mid-turn got to finish it first (its `grace`), so this runs when that turn ends.
+    Nothing for an item no longer held and under way (it went to review or was blocked in its grace
+    turn), or one whose PR head has checks running: it goes back on the stop rule's first pass after
+    they end. Returns whether it halted the item."""
     item = store.get_item(conn, item_id)
     stop = (item or {}).get("extra", {}).get("stop") or {}
     if item is None or not stop.get("reason") or not item["seat"]:
         return False
-    if item["state"] not in (State.ASSIGNED, State.WORKING):
+    if item["state"] not in (State.ASSIGNED, State.WORKING) or health.checking(conn, item):
         return False
     why = stop["reason"]
     end_session(conn, item["seat"], actor, why)
@@ -1416,16 +1420,13 @@ def _triaged(item: dict[str, Any]) -> tuple[str, str] | None:
                 f"XL past twice its envelope, {hours} h against {bound} h: approve a new envelope by"
                 " raising its size, or requeue it; at three times it goes back to triage",
             )
-        if stop.get("grace"):
-            return (
-                "over-envelope",
-                f"{hours} h against a {bound} h envelope: back to triage, held for Scott, when its seat's"
-                " turn ends",
-            )
-        return (
-            "over-envelope",
-            f"{hours} h against a {bound} h envelope: report BLOCKED, or return it to triage",
-        )
+        if stop.get("woken"):
+            then = "twice over: let it run on, resize it, or return it to triage"
+        elif stop.get("grace"):
+            then = "back to triage, held for Scott, when its seat's turn ends"
+        else:
+            then = "report BLOCKED, or return it to triage"
+        return "over-envelope", f"{hours} h against a {bound} h envelope: {then}"
     return None
 
 

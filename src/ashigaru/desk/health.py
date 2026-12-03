@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import ci, subjects
-from .model import CIStatus, Health, Mode, State
+from .model import CIResult, CIStatus, Health, Mode, State
 
 STALLED_AFTER = timedelta(minutes=15)
 """How long a seat may go without a word on its work before the light goes amber: briefs ask for a
@@ -86,14 +86,17 @@ def light(
     return {"health": next((lit for applies, lit in lights if applies()), Health.STUCK), "heard_at": at}
 
 
-def checking(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
-    """The item's PR has checks running on the head the Desk last saw."""
+def head_result(conn: sqlite3.Connection, item: dict[str, Any]) -> CIResult | None:
+    """The checks the Desk holds on the item's PR head, or None without a PR or a head."""
     pr = item.get("pr") or ""
     head = (subjects.get(conn, pr) or {}).get("head_sha") if "#" in pr else None
-    if not head:
-        return False
-    found = ci.result(conn, pr.split("#", 1)[0], head)
-    return bool(found.checks) and found.status == CIStatus.PENDING
+    return ci.result(conn, pr.split("#", 1)[0], head) if head else None
+
+
+def checking(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
+    """The item's PR has checks running on the head the Desk last saw."""
+    found = head_result(conn, item)
+    return found is not None and bool(found.checks) and found.status == CIStatus.PENDING
 
 
 def now_line(conn: sqlite3.Connection, item: dict[str, Any], seat: dict[str, Any] | None) -> dict[str, Any]:

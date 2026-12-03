@@ -21,15 +21,17 @@ verdict (`ruling`), Prime's through `ashigaru triage`, or the Desk's own for the
 What sizes mean is the catalogue (catalogue.py). The stop rule (`stop_rule`) reads its envelopes on
 every reconcile:
 an auto item a seat holds past 100% of its size's envelope, in the hours its seat held it (never while it
-waits on Scott's answer or on Prime's review: catalogue.held_hours), is flagged for Scott
-(`over-envelope`); past
-200% it goes back to triage, held for Scott, so it cannot burn again, and its seat's session ends. A
-seat mid-turn finishes that turn first (`grace`), so it can push its branch and report where the work
-is: the item goes back when the turn ends (dispatch.halt, from the Stop hook, or the next pass that
-finds the seat idle), and at the latest GRACE after the grace began or GRACE_BURN points past its
-mark, whatever the turn is doing. An XL has no envelope of its own: its points at the catalogue's rate
-are its envelope. Past 200% it is flagged for Scott (`checkpoint`) and keeps running; past 300% it is
-held like any other, with the same grace, unless Scott approved a new envelope (a larger size) first.
+waits on Scott's answer, on Prime's review, or on its PR's checks: catalogue.held_hours), is flagged for
+Prime (`over-envelope`); past 200% it stays with its seat and wakes Prime, who decides whether it runs
+on, is resized or comes back (`woken`). An XL has no envelope of its own: its points at the catalogue's
+rate are its envelope. Past 200% it is flagged for Scott (`checkpoint`) and keeps running; past 300% it
+goes back to triage, held for Scott, so it cannot burn again, and its seat's session ends, unless Scott
+approved a new envelope (a larger size) first. A seat mid-turn finishes that turn first (`grace`), so it
+can push its branch and report where the work is: the item goes back when the turn ends (dispatch.halt,
+from the Stop hook, or the next pass that finds the seat idle), and at the latest GRACE after the grace
+began or GRACE_BURN points past its mark, whatever the turn is doing. Nothing goes back while its PR
+head has checks running (health.checking): the wait is CI's, and the stop rule records it
+(catalogue.CI_WAIT) so the seat's clock does not run through it.
 """
 
 import json
@@ -37,10 +39,11 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import catalogue, dispatch, store, waits
+from . import catalogue, dispatch, health, store, waits
 from .model import (
     BOTS,
     CLOSED,
+    CIStatus,
     Envelope,
     Lane,
     Mode,
@@ -49,6 +52,7 @@ from .model import (
     Touch,
     TriageRequest,
     Turn,
+    Verdict,
     size_label,
 )
 
@@ -76,10 +80,10 @@ FLOOR_REPOS = {
 }
 """Repos whose every change touches the machinery itself, and what it touches."""
 FLAGGED, STOPPED = 100, 200
-"""The stop rule's two marks, in percent of the envelope: flag the item; take it back to triage (for an
-XL, its checkpoint for Scott)."""
+"""The stop rule's two marks, in percent of the envelope: flag the item; wake Prime (for an XL, its
+checkpoint for Scott)."""
 XL_STOPPED = STOPPED + FLAGGED
-"""Where an XL goes back to triage: one more envelope past its checkpoint."""
+"""Where an XL goes back to triage: one more envelope past its checkpoint. Nothing else goes back."""
 GRACE = timedelta(minutes=30)
 """The longest a seat past its stop mark may go on with the turn it is in."""
 GRACE_BURN = 50
@@ -294,6 +298,29 @@ def _level(burned: float, xl: bool) -> int | None:
     return next((mark for mark in (stop, STOPPED, FLAGGED) if percent >= mark), None)
 
 
+def _ci_wait(conn: sqlite3.Connection, row: dict[str, Any], extra: dict[str, Any], now: datetime) -> bool:
+    """Record in `extra` (catalogue.CI_WAIT) a CI spell starting or ending on the item's PR head, from
+    the checks' own times where it has them, and say whether one is running. Spells before its seat
+    took it are dropped. The caller writes `extra` back."""
+    found = health.head_result(conn, row)
+    checks = found.checks if found is not None else []
+    running = found is not None and bool(checks) and found.status == CIStatus.PENDING
+    spells = [
+        spell for spell in extra.get(catalogue.CI_WAIT) or [] if (spell[1] or "~") >= row["assigned_at"]
+    ]
+    is_open = bool(spells) and spells[-1][1] is None
+    at = dispatch.stamp(now)
+    if running and not is_open:
+        began = min((check.updated_at for check in checks if check.verdict == Verdict.PENDING), default=at)
+        spells.append([max(began, spells[-1][1] if spells else "", row["assigned_at"]), None])
+    elif not running and is_open:
+        ended = max((check.updated_at for check in checks), default=at)
+        spells[-1][1] = min(max(ended, spells[-1][0]), at)
+    if spells or catalogue.CI_WAIT in extra:
+        extra[catalogue.CI_WAIT] = spells
+    return running
+
+
 def _overdue(marked: dict[str, Any], mid_turn: bool, burned: float, now: datetime) -> bool:
     """A grace turn is over: the seat is idle, or GRACE has run, or it burned GRACE_BURN more."""
     began = marked.get("grace_at")
@@ -306,6 +333,21 @@ def _checkpoint(size: int, level: int) -> bool:
     return level == STOPPED and size_label(size) == "XL"
 
 
+def _record_ci(conn: sqlite3.Connection, rows: list[dict[str, Any]], now: datetime) -> set[str]:
+    """Write back each row's CI spells (`_ci_wait`) where they changed, rows included, and return the
+    items whose checks are running."""
+    running = set()
+    for row in rows:
+        extra = json.loads(row["extra"])
+        before = json.dumps(extra.get(catalogue.CI_WAIT))
+        if _ci_wait(conn, row, extra, now):
+            running.add(row["id"])
+        if json.dumps(extra.get(catalogue.CI_WAIT)) != before:
+            store.update_item(conn, row["id"], {"extra": extra}, ACTOR, "stop")
+            row["extra"] = json.dumps(extra)
+    return running
+
+
 def _mark(row: dict[str, Any], level: int, graced: bool, now: datetime) -> tuple[dict[str, Any], str, str]:
     """The stop mark an item newly at `level` gets, its note, and which of stop_rule's lists it joins.
     `graced`: its seat is mid-turn and short of GRACE_BURN past the mark, so it may finish the turn."""
@@ -313,6 +355,9 @@ def _mark(row: dict[str, Any], level: int, graced: bool, now: datetime) -> tuple
     mark: dict[str, Any] = {"level": level}
     if level == FLAGGED:
         return mark, "past its envelope: report BLOCKED, or return it to triage", "over"
+    if level == STOPPED and label != "XL":
+        note = f"past {level}% of its {label} envelope: Prime decides whether it runs on"
+        return {**mark, "woken": True}, note, "woken"
     if _checkpoint(row["size"], level):
         note = (
             "past 200% of its XL envelope: flagged for Scott; at 300% it goes back to triage unless"
@@ -332,15 +377,18 @@ def _mark(row: dict[str, Any], level: int, graced: bool, now: datetime) -> tuple
 
 
 def stop_rule(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, list[str]]:
-    """Flag each auto item a seat holds past its envelope (`over`), and an XL past twice it for Scott,
-    still running (`held`). Past its stop mark (twice its envelope, an XL's three times) it goes back
-    to triage held for Scott, ending its seat's session (`stopped`): once the turn it is in ends
-    (`grace`), or GRACE or GRACE_BURN later, whichever comes first. A mark whose item fell back under
-    its envelope (Scott raised its size) is cleared. The caller holds the transaction."""
+    """Flag each auto item a seat holds past its envelope (`over`), wake Prime for one past twice it
+    (`woken`), and flag an XL past twice it for Scott, still running (`held`). Past three times an XL
+    goes back to triage held for Scott, ending its seat's session (`stopped`): once the turn it is in
+    ends (`grace`), or GRACE or GRACE_BURN later, whichever comes first, and never while its PR head
+    has checks running. A mark whose item fell back under its envelope (Scott raised its size) is
+    cleared. First it records each CI spell (`_ci_wait`), which the burn leaves out. The caller holds
+    the transaction."""
     now = now or datetime.now(UTC)
     sizes, rates = catalogue.envelopes(conn), catalogue.rate(conn)
-    done: dict[str, list[str]] = {"over": [], "grace": [], "stopped": [], "held": []}
+    done: dict[str, list[str]] = {"over": [], "woken": [], "grace": [], "stopped": [], "held": []}
     rows = [dict(found) for found in conn.execute(HELD).fetchall()]
+    running = _record_ci(conn, rows, now)
     worked = catalogue.held_hours(conn, rows, now)
     for row in rows:
         burned, measured = _burn(row, sizes, rates, worked.get(row["id"]))
@@ -364,7 +412,11 @@ def stop_rule(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str
         mark, note, kind = _mark(row, level, graced, now)
         mark.update({"since": row["started"], **measured})
         store.update_item(conn, row["id"], {"extra": {**extra, "stop": mark}, "note": note}, ACTOR, "stop")
-        if kind == "stopped":
+        if kind == "stopped" and row["id"] in running:
+            kind = "grace"  # CI's wait: it goes back once the checks end, by the overdue path
+            mark.update({"grace": True, "grace_at": dispatch.stamp(now)})
+            store.update_item(conn, row["id"], {"extra": {**extra, "stop": mark}}, ACTOR, "stop")
+        elif kind == "stopped":
             dispatch.halt(conn, row["id"], ACTOR)
         done[kind].append(row["id"])
     return done

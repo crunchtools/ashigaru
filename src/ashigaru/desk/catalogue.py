@@ -1,9 +1,10 @@
 """The catalogue: what a size means, in hours and cost, and how much of its size an item has burned.
 
 Josui's references (catalogue.toml) are past items he sized by hand on Cohn's scale, with the hours each
-took from assigned to review. Every sized item done since joins them, the hours and seat cost of the
-items that fixed it (`fixes`) added to its own, so a defect that escaped counts against the work that
-shipped it. Read live, so it recalibrates as actuals accrue:
+took from assigned to review. Every sized item done since through a PR joins them (one that reached
+review with no PR, a question answered or a host checked, says nothing about what a change takes),
+the hours and seat cost of the items that fixed it (`fixes`) added to its own, so a defect that
+escaped counts against the work that shipped it. Read live, so it recalibrates as actuals accrue:
 
 - an envelope per size: the median hours, and once USD_SAMPLES sized actuals have a cost, the median
   cost. Triage sizes against them, and the stop rule enforces them (triage.stop_rule);
@@ -16,7 +17,7 @@ import json
 import sqlite3
 import statistics
 import tomllib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from typing import Any
 
@@ -30,10 +31,13 @@ HELD = frozenset({"assigned", "working"})
 """The states a seat is still working an item in."""
 USD_SAMPLES = 5
 """Sized actuals with a cost a size (or the rate) needs before it has a cost too."""
+CI_WAIT = "ci_wait"
+"""The item's `extra` key for the spells its PR head had checks running: [start, end or null] pairs,
+which the stop rule records (triage.stop_rule) and its seat's clock does not run through."""
 
 
 ACTUALS = """
-    SELECT i.id, i.size, i.repo, i.fixes, coalesce(i.cost_usd, 0) AS usd, i.extra,
+    SELECT i.id, i.size, i.repo, i.fixes, i.pr, coalesce(i.cost_usd, 0) AS usd, i.extra,
         (SELECT max(e.at) FROM events e
          WHERE e.item_id = i.id AND json_extract(e.patch, '$.state') = 'assigned') AS assigned,
         (SELECT min(e.at) FROM events e
@@ -70,7 +74,9 @@ def catalogue(conn: sqlite3.Connection) -> Catalogue:
     refs = references()
     envelopes = []
     for label, points in BUCKETS:
-        sized = [row for row in rows if row["size"] in points and row["assigned"] and row["reviewed"]]
+        sized = [
+            row for row in rows if row["size"] in points and row["pr"] and row["assigned"] and row["reviewed"]
+        ]
         spans = [ref.hours for ref in refs if ref.points in points]
         spans += [took[row["id"]][0] + burden.get(row["id"], (0.0, 0.0))[0] for row in sized]
         costs = [row["usd"] + burden.get(row["id"], (0.0, 0.0))[1] for row in sized if row["usd"] > 0]
@@ -132,7 +138,7 @@ RATE_ACTUALS = """
         (SELECT min(e.at) FROM events e
          WHERE e.item_id = i.id AND json_extract(e.patch, '$.state') = 'review') AS reviewed
     FROM items i
-    WHERE i.state = 'done' AND i.size > 0
+    WHERE i.state = 'done' AND i.size > 0 AND i.pr IS NOT NULL
 """
 
 
@@ -174,12 +180,12 @@ def _burning(state: str | None, blocked_on: str | None, seated: bool) -> bool:
 
 def held_hours(conn: sqlite3.Connection, items: list[dict[str, Any]], now: datetime) -> dict[str, float]:
     """The hours a seat has held each item since it took it: its spells in `assigned` or `working`, or
-    blocked on anyone but Scott, summed. A spell ends when the item moves on (to review, closed, or
-    blocked on Scott) or no seat holds it, and one still open runs to now, so time waiting on Prime's
-    merge or release, on Scott's answer, or on no seat at all is not the seat's, and a fix-up after
-    review, or a wait on CI, is."""
+    blocked on anyone but Scott, summed, less the time its PR head had checks running (`ci_spells`).
+    A spell ends when the item moves on (to review, closed, or blocked on Scott) or no seat holds it,
+    and one still open runs to now, so time waiting on Prime's merge or release, on Scott's answer, on
+    CI, or on no seat at all is not the seat's, and a fix-up after review is."""
     taken = {item["id"]: item["assigned_at"] for item in items if item.get("id") and item.get("assigned_at")}
-    hours = dict.fromkeys(taken, 0.0)
+    spells: dict[str, list[tuple[datetime, datetime]]] = {item: [] for item in taken}
     since: dict[str, datetime | None] = dict.fromkeys(taken)
     state: dict[str, tuple[str | None, str | None, bool]] = dict.fromkeys(taken, (None, None, True))
     for row in conn.execute(HELD_SPELLS, {"taken": json.dumps(taken)}).fetchall():
@@ -193,12 +199,38 @@ def held_hours(conn: sqlite3.Connection, items: list[dict[str, Any]], now: datet
         if _burning(*state[item]):
             since[item] = start or at
         elif start is not None:
-            hours[item] += (at - start).total_seconds() / 3600
+            spells[item].append((start, at))
             since[item] = None
-    for item, start in since.items():
-        if start is not None:
-            hours[item] += (now - start).total_seconds() / 3600
-    return hours
+    waits = {item["id"]: ci_spells(item, now) for item in items if item.get("id") in taken}
+    return {
+        item: sum(
+            (
+                (end - start) - _overlap(start, end, waits.get(item, []))
+                for start, end in found + _open(since[item], now)
+            ),
+            timedelta(),
+        ).total_seconds()
+        / 3600
+        for item, found in spells.items()
+    }
+
+
+def _open(since: datetime | None, now: datetime) -> list[tuple[datetime, datetime]]:
+    """A spell still open, run to now."""
+    return [(since, now)] if since is not None else []
+
+
+def ci_spells(item: dict[str, Any], now: datetime) -> list[tuple[datetime, datetime]]:
+    """When the item's PR head had checks running, as the stop rule saw it (`CI_WAIT`); one still open
+    runs to now."""
+    extra = item.get("extra") or {}
+    if isinstance(extra, str):
+        extra = json.loads(extra)
+    return [(parse(start), parse(end) if end else now) for start, end in extra.get(CI_WAIT) or []]
+
+
+def _overlap(start: datetime, end: datetime, waits: list[tuple[datetime, datetime]]) -> timedelta:
+    return sum((max(min(end, upto) - max(start, began), timedelta()) for began, upto in waits), timedelta())
 
 
 def burned(
