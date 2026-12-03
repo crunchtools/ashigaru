@@ -21,7 +21,7 @@ class Fake:
     """Answers each URL from `routes` (an int is an HTTP error code); records every request."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, routes: dict[str, Any]) -> None:
-        self.routes, self.requests = routes, []
+        self.routes, self.requests = routes, list[urllib.request.Request]()
         monkeypatch.setattr(github.urllib.request, "urlopen", self)
 
     def __call__(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
@@ -135,7 +135,7 @@ def test_a_dispatch_runs_the_workflow_on_the_default_branch_with_the_dispatch_to
     )
     token = Minting()
     assert github.FORGE.can_dispatch(token) and not github.FORGE.can_dispatch("plain")
-    assert github.FORGE.dispatch(REPO, {"version": "1.2.3"}, token) is None
+    github.FORGE.dispatch(REPO, {"version": "1.2.3"}, token)
     (post,) = fake.seen(f"/actions/workflows/{github.WORKFLOW}/dispatches")
     assert post.get_method() == "POST"
     assert isinstance(post.data, bytes)

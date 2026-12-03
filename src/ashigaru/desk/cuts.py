@@ -370,13 +370,11 @@ def run(conn: sqlite3.Connection, forge: Forge, token: Token) -> tuple[list[str]
     (what it did: versions cut, PRs merged, tickets filed; what failed). Nothing while the mark is off."""
     if not enabled(conn):
         return [], []
-    done: list[str] = []
-    errors: list[str] = []
-    for applies, step in ((isinstance(forge, Cutting), release), (isinstance(forge, Filing), hand_over)):
-        if applies:
-            did, failed = step(conn, forge, token)
-            done += did
-            errors += failed
+    passes = [release(conn, forge, token)] if isinstance(forge, Cutting) else []
+    if isinstance(forge, Filing):
+        passes.append(hand_over(conn, forge, token))
+    done = [each for did, _ in passes for each in did]
+    errors = [each for _, failed in passes for each in failed]
     for error in errors:
         LOG.warning("release cuts: %s", error)
     return done, errors

@@ -675,7 +675,7 @@ class GitHub:
                 if entry.get("type") == "blob" and isinstance(path := entry.get("path"), str)
             )
         )
-        known, read = frozenset(paths), {}
+        known, read = frozenset(paths), dict[str, str | None]()
 
         def text(path: str) -> str | None:
             if path not in known:

@@ -89,8 +89,12 @@ class Tracker(RT):
     def __init__(self) -> None:
         super().__init__()
         self.filed: list[tuple[str, str, str]] = []
+        self.down = 0
 
     def file_ticket(self, queue: str, subject: str, content: str, token: Any) -> str:
+        if self.down:
+            self.down -= 1
+            raise OSError("503 RT is down")
         self.filed.append((queue, subject, content))
         return f"RT#{900 + len(self.filed)}"
 
@@ -305,3 +309,20 @@ def test_the_version_is_the_one_the_changelog_calls_for(now: str, body: str, ver
 def test_package_inits_match_from_the_root() -> None:
     paths = ["src/pkg/__init__.py", "pkg/__init__.py", "src/pkg/sub/__init__.py", "tests/x.py"]
     assert cuts.inits(paths) == ["pkg/__init__.py", "src/pkg/__init__.py"]
+
+
+def test_a_failed_filing_is_filed_again_once(client: TestClient, conn: sqlite3.Connection) -> None:
+    work(client, conn, 11)
+    store.set_mark(conn, cuts.SERVICES, json.dumps({REPO: "widgets-web"}), "Josui Prime")
+    switch(conn)
+    forge, tracker = Forge(), Tracker()
+    cuts.run(conn, forge, "token")
+    deliver(conn, release_pr())
+    green(conn)
+    cuts.run(conn, forge, "token")
+    tracker.down = 1
+    done, errors = cuts.run(conn, tracker, "token")
+    assert (done, errors) == ([], [f"deploy ticket for {REPO} 1.3.0: OSError"])
+    assert lease(conn)["deploy"] is None, "the claim is let go"
+    assert cuts.run(conn, tracker, "token") == (["RT#901"], [])
+    assert cuts.run(conn, tracker, "token") == ([], []) and len(tracker.filed) == 1
