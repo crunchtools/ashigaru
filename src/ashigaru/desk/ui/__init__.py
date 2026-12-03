@@ -981,7 +981,7 @@ def _busy_pill(seat: Mapping[str, Any], work: Mapping[str, Any]) -> dict[str, st
     if state == State.REVIEW:
         return {"text": "finished", "tone": ""}
     if seat["turn"] != "active":
-        return {"text": "paused", "tone": "warn"}
+        return {"text": "waiting", "tone": "warn"}
     return {"text": "working", "tone": "ok"}
 
 

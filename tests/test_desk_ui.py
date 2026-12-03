@@ -182,6 +182,26 @@ def test_the_seats_page_groups_by_host(ui: TestClient, seeded: dict[str, str]) -
     assert "manual" in page and "Manual session" in page
 
 
+def test_a_seat_between_turns_is_waiting_and_a_long_task_stays_in_its_card(
+    ui: TestClient, conn: sqlite3.Connection
+) -> None:
+    """A seat holding working auto work between turns reads "waiting", not "paused"; a task with no
+    break in it (a test name) wraps inside its card instead of spilling into the next seat."""
+    word = "test_an_openssh_key_of_another_type_matches_by_its_private_half[ecdsa]"
+    up_seat(conn, "Exedore 3 - Max", lane="exedore-max", turn="idle")
+    put(conn, task=word, seat="Exedore 3 - Max", state="working", mode="auto", repo="crunchtools/trentina")
+    page = body(ui, "/ui/seats")
+    card = re.search(r'<span class="who">Exedore 3 · Max</span>(.*?)<div class="meta">', page, re.S)
+    assert card, page
+    assert '<span class="pill warn">waiting</span>' in card.group(1) and word[:40] in card.group(1)
+    assert ">paused<" not in page
+    css = ui.get("/ui/static/desk.css").text
+    rules = dict(re.findall(r"^(\.seats?[^{]*?)\s*\{([^}]*)\}", css, re.M))
+    assert "overflow-wrap: anywhere" in rules[".seat .task"]
+    assert "min-width: 0" in rules[".seat"] and "minmax(0, 1fr)" in rules[".seat"]
+    assert "flex: none" in rules[".seat .nm .pill"]
+
+
 @pytest.mark.parametrize("page", ["board", "seats", "item"])
 def test_a_fragment_is_the_live_part_alone(ui: TestClient, seeded: dict[str, str], page: str) -> None:
     found = body(ui, f"/ui/fragment/{page}" + (f"?id={seeded['working']}" if page == "item" else ""))
