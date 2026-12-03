@@ -1,6 +1,8 @@
 """The release preflight's rules over a tree on disk (ashigaru.cli.preflight)."""
 
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -92,6 +94,20 @@ def test_the_version_the_default_branch_states_is_released_already(repo: Path) -
     assert refused(repo, "1.2.3") == [
         "pyproject.toml states 1.2.3 already: it is released, or name the next version"
     ]
+
+
+@pytest.mark.parametrize(("hand_made", "reasons"), [
+    (True, []), (False, ["pyproject.toml states 1.2.3 already: it is released, or name the next version"]),
+])  # fmt: skip
+def test_check_judges_the_version_by_the_branch_tree_chose(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, hand_made: bool, reasons: list[str]
+) -> None:
+    @contextmanager
+    def chosen(_repo: str, _version: str) -> Iterator[tuple[Path, bool]]:
+        yield repo, hand_made
+
+    monkeypatch.setattr(preflight, "tree", chosen)
+    assert preflight.check("crunchtools/x", "1.2.3") == reasons
 
 
 @pytest.mark.parametrize(
