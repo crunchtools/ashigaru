@@ -395,7 +395,7 @@ def test_checks_past_the_page_read_are_counted_so_a_failure_there_is_not_hidden(
 
 
 def test_an_auto_merge_release_whose_head_failed_is_handed_over_naming_the_check():
-    failed = check("Gatehouse triage", "FAILURE") | {"startedAt": "2026-10-27T02:07:00Z"}
+    failed = check("sdlc / check (pull_request)", "FAILURE") | {"startedAt": "2026-10-27T02:07:00Z"}
     passed = check("test (3.12)", "SUCCESS")
     auto = {"autoMergeRequest": {"mergeMethod": "SQUASH"}}
     pulls = [
@@ -409,14 +409,14 @@ def test_an_auto_merge_release_whose_head_failed_is_handed_over_naming_the_check
     (item,) = blocked_releases("o/r", pulls)
     assert item["number"] == 1
     assert item["note"] == (
-        "Blocked: [`Gatehouse triage`](https://github.com/o/r/actions/runs/1/job/2) failing; "
+        "Blocked: [`sdlc / check (pull_request)`](https://github.com/o/r/actions/runs/1/job/2) failing; "
         "holds further releases of this repo."
     )
 
 
 def test_a_check_that_failed_and_then_passed_on_a_later_run_is_not_failing():
-    old = check("Gatehouse triage", "FAILURE") | {"startedAt": "2026-10-27T02:07:00Z"}
-    new = check("Gatehouse triage", "SUCCESS") | {"startedAt": "2026-10-31T16:00:00Z"}
+    old = check("sdlc / check (pull_request)", "FAILURE") | {"startedAt": "2026-10-27T02:07:00Z"}
+    new = check("sdlc / check (pull_request)", "SUCCESS") | {"startedAt": "2026-10-31T16:00:00Z"}
     pull_ = release_pull(1, statusCheckRollup=[new, old], autoMergeRequest={"mergeMethod": "SQUASH"})
     assert blocked_releases("o/r", [pull_]) == []
     assert inbox.failing([old, new]) == []
