@@ -640,8 +640,9 @@ the container name), files one RT ticket in the `Deploy` queue whose body is
 searching the queue for that subject so a filing whose answer was lost is not
 filed twice; the deploy
 robot deploys it. Each dispatch mints its own token, Actions: write alone, so
-the GitHub App must hold **Actions: write** (and Actions: read, which the read
-token now holds to see the release workflow's runs); the merge needs Contents: write as
+the GitHub App must hold **Actions: write**; a cut checking whether a failed
+dispatch went through mints its own Actions: read token for the release
+workflow's runs, never the read token, so an App without Actions still reads; the merge needs Contents: write as
 auto-merge's does; the ticket is REST2's `POST /REST/2.0/ticket` with the RT
 token, which needs **CreateTicket** on the `Deploy` queue. A webhook delivery
 or an item closing `done` wakes it; each sweep run is the retry.

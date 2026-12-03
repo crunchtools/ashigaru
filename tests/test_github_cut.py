@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from ashigaru.desk.forges import Cutting, github, github_app
+from ashigaru.desk.forges import Cutting, github
 
 NEWEST_OWN = 11
 REPO, SHA = "example-org/widgets", "ab" * 20
@@ -307,7 +307,3 @@ def test_a_dispatch_since_with_no_count_is_a_value_error(monkeypatch: pytest.Mon
     Fake(monkeypatch, {url: found})
     with pytest.raises(ValueError):
         github.FORGE.dispatched_since(REPO, "2026-11-29T00:00:00Z", "t")
-
-
-def test_the_read_token_reads_actions() -> None:
-    assert github_app.READ["actions"] == "read"

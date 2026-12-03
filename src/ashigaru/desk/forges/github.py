@@ -801,14 +801,13 @@ class GitHub:
         return None
 
     def dispatched_since(self, repo: str, since: str, token: Token) -> bool:
-        """A workflow_dispatch run of WORKFLOW was created at or after `since` (UTC, `...Z`). Read-only
-        (the App's READ holds Actions: read)."""
+        """A workflow_dispatch run of WORKFLOW was created at or after `since` (UTC, `...Z`). Read-only,
+        with a token the App mints for this read alone (github_app.RUNS: READ holds no Actions); a plain
+        token reads with itself."""
         query = urllib.parse.urlencode({"event": "workflow_dispatch", "created": f">={since}", "per_page": 1})
-        found = _get(
-            f"{API}/repos/{_valid(repo, token)}/actions/workflows/{WORKFLOW}/runs?{query}",
-            token,
-            SWEEP_TIMEOUT,
-        )
+        url = f"{API}/repos/{_valid(repo, token)}/actions/workflows/{WORKFLOW}/runs?{query}"
+        mint = getattr(token, "runs_token", None)
+        found = _get(url, mint() if callable(mint) else token, SWEEP_TIMEOUT)
         count = found.get("total_count") if isinstance(found, Mapping) else None
         if not isinstance(count, int) or isinstance(count, bool):
             raise ValueError("the runs have no total_count")

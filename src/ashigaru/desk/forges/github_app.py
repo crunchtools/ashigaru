@@ -45,12 +45,11 @@ READ = {
     "pull_requests": "read",
     "checks": "read",
     "statuses": "read",
-    "actions": "read",
 }
 """What the Desk reads with, and all the token holds. Metadata: collaborator permissions, rulesets,
 tags; contents: branches, CHANGELOG.md, PRs; issues and pull_requests: subjects and search; checks
-and statuses: a commit's required checks; actions: the release workflow's runs (cuts.py). The App must
-hold each, or GitHub refuses to mint (422)."""
+and statuses: a commit's required checks. The App must hold each, or GitHub refuses to mint (422), so
+nothing only a release cut needs belongs here (RUNS)."""
 MERGE = {"contents": "write"}
 """What the merge token holds, and all: PUT .../pulls/{n}/merge needs Contents: write (automerge.py).
 Minted apart from READ, afresh for each merge and never kept, so an App without it fails merges
@@ -59,6 +58,10 @@ DISPATCH = {"actions": "write"}
 """What the dispatch token holds, and all: POST .../actions/workflows/{file}/dispatches needs Actions:
 write (cuts.py). Minted apart from READ, afresh for each dispatch and never kept, so an App without it
 fails dispatches alone."""
+RUNS = {"actions": "read"}
+"""What the runs token holds, and all: GET .../actions/workflows/{file}/runs needs Actions: read, to see
+whether a dispatch that seemed to fail went through (cuts.py). Minted apart from READ, per read and
+never kept, so an App without Actions fails that cut alone and every other read still works."""
 ACTIONS = {"actions": "write"}
 """What the rerun token holds, and all: POST .../actions/jobs/{id}/rerun needs Actions: write, to rerun
 the scott-rules check once Scott answers (rules.py). Minted like MERGE, per rerun, so an App without it
@@ -110,6 +113,11 @@ class InstallationToken:
     def dispatch_token(self) -> str:
         """A token minted now for DISPATCH alone, for one dispatch: never kept, so each mints its own."""
         token, _ = self._mint(DISPATCH)
+        return token
+
+    def runs_token(self) -> str:
+        """A token minted now for RUNS alone, for one read of a workflow's runs: never kept."""
+        token, _ = self._mint(RUNS)
         return token
 
     def actions_token(self) -> str:

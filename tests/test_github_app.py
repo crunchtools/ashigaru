@@ -93,7 +93,7 @@ class FakeGitHub:
             assert method == "POST" and request.data is not None
             assert isinstance(request.data, bytes)
             granted = json.loads(request.data)["permissions"]
-            assert granted in (github_app.READ, github_app.MERGE, github_app.DISPATCH)
+            assert granted in (github_app.READ, github_app.MERGE, github_app.DISPATCH, github_app.RUNS)
             self.granted.append(granted)
             self.minted += 1
             return self.answer({"token": f"ghs_{self.minted}", "expires_at": stamp(self.clock.now + HOUR)})
@@ -105,7 +105,8 @@ class FakeGitHub:
         if url.endswith("/dispatches"):
             assert method == "POST"
             return io.BytesIO(b"")  # GitHub's 204 has no body
-        return self.answer({"permission": "write"})
+        # A collaborator permission, or a workflow's runs (one since the dispatch).
+        return self.answer({"permission": "write", "total_count": 1})
 
     @staticmethod
     def answer(body: Any) -> io.BytesIO:
@@ -324,3 +325,20 @@ def test_each_dispatch_mints_its_own_token_for_actions_write_alone(
     assert fake.granted == [github_app.READ, github_app.DISPATCH, github_app.DISPATCH]
     posts = [call for call in fake.calls if call[1].endswith("/dispatches")]
     assert [call[2] for call in posts] == ["ghs_2", "ghs_3"]  # never the read token, never reused
+
+
+def test_the_read_token_holds_no_actions() -> None:
+    # An App without Actions must still mint READ: 7.2.0 asked for it and GitHub answered 422.
+    assert "actions" not in github_app.READ
+    assert github_app.RUNS == {"actions": "read"}
+
+
+def test_a_cut_reads_the_release_runs_with_its_own_runs_token(
+    fake: FakeGitHub, key: rsa.RSAPrivateKey
+) -> None:
+    token = source(key, fake.clock)
+    assert github.FORGE.dispatched_since(REPO, "2026-11-29T00:00:00Z", token)
+    assert github.FORGE.dispatched_since(REPO, "2026-11-29T00:00:00Z", token)
+    assert fake.granted == [github_app.RUNS, github_app.RUNS]
+    runs = [call for call in fake.calls if "/runs?" in call[1]]
+    assert [call[2] for call in runs] == ["ghs_1", "ghs_2"]  # never reused
