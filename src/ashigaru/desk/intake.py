@@ -34,10 +34,12 @@ its merge ends the lease as released and the item closes. A later delivery of it
 A subject an item already owns (the link table, `item_subjects`, else a `pr` a 6.1 Desk wrote) is never
 queued again. A subject whose author the Desk trusts (a writer, or a trusted author such as the app's
 bot) belongs to the first open item it names (`link`), in any repo, whether or not that item has a PR
-already: by a body line `Ashigaru-Item: aN`, else its head branch `fix/aN-...` (any one type prefix, or
-none, and `/` or `-`), else `(aN)` in its title or body. The link is written, and a PR becomes the
-item's `pr` when it has none; either way the item's history gains an event naming the subject (`pr`,
-else `linked`). A stranger's subject links nothing. Linking runs on every delivery, not just the
+already, else to the first closed one it names (a follow-up to finished work): by a body line
+`Ashigaru-Item: aN`, else its head branch `fix/aN-...` (any one type prefix, or none, and `/` or `-`),
+else `(aN)` in its title or body. The link is written, and a PR becomes an open item's `pr` when it has
+none (a closed item's never: it is linked, not reopened); either way the item's history gains an event
+naming the subject (`pr`, else `linked`). A stranger's subject links nothing, nor does an id no item
+has. Linking runs on every delivery, not just the
 first: a subject with an item of its own that a later edit makes name another (`relink`) is linked
 there, and its own item, if intake made it and nobody has touched it since, is folded in: closed
 abandoned, its note naming the item, in one event with what the delivery refreshed. A subject already
@@ -166,35 +168,30 @@ def repo_of(found: dict[str, Any]) -> str:
 
 
 def elsewhere(conn: sqlite3.Connection, item: IntakeItem) -> set[str]:
-    """The repos, other than the subject's, of the open items it names: whose write access the
-    author needs before a link there counts (`crosses`)."""
+    """The repos, other than the subject's, of the items it names, open or closed: whose write access
+    the author needs before a link there counts (`crosses`)."""
     found = (store.get_item(conn, name) for name in names_in(item))
-    repos = {repo_of(row) for row in found if row and row["state"] not in CLOSED}
+    repos = {repo_of(row) for row in found if row}
     return repos - {"", (item.repo or "").lower()}
 
 
 def named(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
-    """The first item `names_in` that is open, when the Desk trusts the subject's author (a writer, or a
-    trusted author: `author_writes`, else `links`), and in the subject's repo or one the author may
-    write to as well (`crosses`); with a PR or without. A stranger's subject names nothing."""
+    """The first item `names_in` that is open, else the first that is closed, when the Desk trusts the
+    subject's author (a writer, or a trusted author: `author_writes`, else `links`), and in the
+    subject's repo or one the author may write to as well (`crosses`); with a PR or without. A
+    stranger's subject names nothing."""
     if not (item.author_writes or item.links):
         return None
     mine = {"", (item.repo or "").lower(), *item.crosses}
-    for name in names_in(item):
-        found = store.get_item(conn, name)
-        if (
-            found
-            and found["state"] not in CLOSED
-            and found["wrap"] != Wrap.CLEARED
-            and repo_of(found) in mine
-        ):
-            return name
-    return None
+    found = [row for name in names_in(item) if (row := store.get_item(conn, name)) and repo_of(row) in mine]
+    open_ = (row["id"] for row in found if row["state"] not in CLOSED and row["wrap"] != Wrap.CLEARED)
+    closed = (row["id"] for row in found if row["state"] in CLOSED)
+    return next(open_, None) or next(closed, None)
 
 
 def link(conn: sqlite3.Connection, item: IntakeItem) -> str | None:
     """The id of the item the subject belongs to: the one that owns it already (`by_pr`), else the
-    open item a trusted author's subject names (`named`)."""
+    item a trusted author's subject names (`named`)."""
     return by_pr(conn, item.subject_key) or named(conn, item)
 
 
@@ -220,13 +217,14 @@ def _ship(conn: sqlite3.Connection, lease: dict[str, Any], item: IntakeItem) -> 
 
 
 def _attach(conn: sqlite3.Connection, item_id: str, item: IntakeItem) -> None:
-    """Link the subject to the item, a new link in the item's history; a PR becomes the item's `pr` when
-    it has none, whose event names it. A lease's release PR (releases.claimed) is linked already and is
-    never an item's `pr`: its later deliveries change nothing."""
+    """Link the subject to the item, a new link in the item's history; a PR becomes an open item's `pr`
+    when it has none, whose event names it (a closed item is linked, never reopened). A lease's release
+    PR (releases.claimed) is linked already and is never an item's `pr`: its later deliveries change
+    nothing."""
     if releases.claimed(conn, item.subject_key):
         return
     found = store.get_item(conn, item_id) or {}
-    if item.kind == Kind.STORY and not found.get("pr"):
+    if item.kind == Kind.STORY and not found.get("pr") and found.get("state") not in CLOSED:
         store.update_item(conn, item_id, {"pr": item.subject_key}, ACTOR, SOURCE)
     elif store.link_subject(conn, item.subject_key, item_id, ACTOR):
         store.record_link(conn, item_id, item.subject_key, ACTOR, SOURCE)
@@ -250,8 +248,8 @@ def may_fold(conn: sqlite3.Connection, existing: dict[str, Any] | None, item: In
 def relink(
     conn: sqlite3.Connection, existing: dict[str, Any], item: IntakeItem, patch: dict[str, Any] | None = None
 ) -> str:
-    """The id the subject belongs to after a delivery for a subject with an item of its own: the open
-    item a trusted author's subject now names (`named`), when its own item is `untouched`, which is
+    """The id the subject belongs to after a delivery for a subject with an item of its own: the item a
+    trusted author's subject now names (`named`), when its own item is `untouched`, which is
     folded into it (closed abandoned); else its own. A subject another item owns already stays there,
     and a touched item is Josui's to fold. The delivery's `patch` to its own item is written with the
     fold, one event, else alone when it changes something."""
