@@ -1158,6 +1158,48 @@ def test_a_manual_item_past_twice_its_estimate_is_not_threatened_with_triage(
     assert auto and "returns it to triage" in auto["detail"]
 
 
+TRIAGED = {"triage": {"size": "M"}}
+
+
+@pytest.mark.parametrize(
+    ("fields", "title"),
+    [
+        ({"extra": TRIAGED}, "Rotate the deploy key"),
+        ({"filed_by": "Josui Prime"}, "Rotate the deploy key"),
+        ({}, "Manual session"),
+        ({"extra": TRIAGED, "lane": "vertex"}, "Manual session"),
+    ],
+)
+def test_a_handed_over_manual_card_keeps_its_task_and_has_no_meter(
+    conn: sqlite3.Connection, fields: dict[str, Any], title: str
+) -> None:
+    """Prime's item handed to Scott on his seat reads its task, as an auto card does; his own typed
+    prompt and Red Hat work stay private. No manual card carries a burn meter: he has no envelope."""
+    row = {
+        "id": "a1", "task": "Rotate the deploy key", "state": "working", "mode": "manual",
+        "seat": HOLDER, "size": 5, "burn": 22.0, **fields,
+    }  # fmt: skip
+    card = ui_module._card(row, owned={HOLDER}, sealed=False, roster={}, conn=conn)
+    assert card["title"] == title
+    assert card["meter"] is None and card["pill"]["text"] == "manual"
+    if fields.get("lane"):
+        return
+    auto = ui_module._card({**row, "mode": "auto"}, owned=set(), sealed=False, roster={}, conn=conn)
+    assert auto["meter"] and auto["title"] == "Rotate the deploy key"
+
+
+def test_the_board_titles_a_handed_over_manual_card_with_its_task(
+    ui: TestClient, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    put(
+        conn, task="Rotate the deploy key", seat=HOLDER, state="working", mode="manual", size=5, extra=TRIAGED
+    )
+    page = body(ui, "/ui")
+    assert "Rotate the deploy key" in page and "Manual session" not in page
+    assert 'class="meter' not in page
+
+
 @pytest.mark.parametrize(
     ("fields", "who"),
     [

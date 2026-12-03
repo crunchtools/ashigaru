@@ -397,7 +397,7 @@ def _waiter(item: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
     found = item.get("state") is not None
     hidden = found and private(item, owned)
     shown = _clip(_title(item), TITLE_WIDTH) if item.get("task") else ""
-    task = _private_title(item, owned) if hidden else shown
+    task = _private_title(item, owned) if found and untitled(item, owned) else shown
     return {
         "id": item["id"],
         "href": f"/ui/items/{item['id']}" if found else _forge_url(item["id"], "pull") or "/ui",
@@ -443,17 +443,16 @@ def _card(
     conn: sqlite3.Connection,
 ) -> dict[str, Any]:
     """A station's card: the task (or Your session), the seat, one pill (blocked, past its estimate,
-    waiting on triage or another item, else its size), the light, the Now line and the burn meter."""
-    meter = None if sealed else _meter(row)
+    waiting on triage or another item, else its size), the light, the Now line and the burn meter, which
+    manual work never shows: Scott's own sessions have no envelope."""
+    manual = row.get("mode") == Mode.MANUAL or row.get("seat") in owned
+    meter = None if sealed or manual else _meter(row)
     state, triage = row["state"], (row.get("extra") or {}).get("triage", {})
     sized = {"text": f"{size_label(row['size'])} · {row['size']}", "tone": ""} if row.get("size") else None
     pills = (
         (sealed, None),
         (state == State.BLOCKED, {"text": f"blocked {_age(row.get('since'))}".strip(), "tone": "bad"}),
-        (
-            (row.get("mode") == Mode.MANUAL or row.get("seat") in owned) and not held(row),
-            {"text": "manual", "tone": "ai"},
-        ),
+        (manual and not held(row), {"text": "manual", "tone": "ai"}),
         (bool(meter and meter["ratio"] > 1), {"text": "past its estimate", "tone": "warn"}),
         (state == State.TRIAGE and bool(triage.get("awaiting")), {"text": "needs you", "tone": "warn"}),
         (
@@ -464,7 +463,7 @@ def _card(
     pill = next((shown for applies, shown in pills if applies), sized)
     return {
         "id": row["id"],
-        "title": _private_title(row, owned) if private(row, owned) else _clip(_title(row), TITLE_WIDTH),
+        "title": _private_title(row, owned) if untitled(row, owned) else _clip(_title(row), TITLE_WIDTH),
         "href": f"/ui/items/{row['id']}",
         "seat": f"Blocked on {waits_on(row)}"
         if state == State.BLOCKED
@@ -528,6 +527,12 @@ def private(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
     is not his session. Work Prime filed or triaged and handed him shows its text."""
     mine = row.get("seat") in owned or inferred(row)
     return row.get("lane") == Lane.VERTEX or (mine and not held(row))
+
+
+def untitled(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
+    """Private work whose card hides its task: Red Hat work, or Scott's own typed prompt. An item Prime
+    filed or triaged and handed to him keeps its task as the title, his seat or not."""
+    return private(row, owned) and (row.get("lane") == Lane.VERTEX or inferred(row) or not row.get("task"))
 
 
 def inferred(row: Mapping[str, Any]) -> bool:
