@@ -54,28 +54,41 @@ class PreflightError(Exception):
     """The repo could not be read, so nothing was checked."""
 
 
+class Unparsable(ValueError):
+    """A file the version is read from does not parse; the message names it and why."""
+
+
 def _toml(read: Read, path: str) -> dict[str, Any]:
     try:
         return tomllib.loads(read(path) or "")
-    except tomllib.TOMLDecodeError:
-        return {}
+    except tomllib.TOMLDecodeError as error:
+        raise Unparsable(f"{path} does not parse ({error}): fix it, then release") from error
+
+
+def _hatch(doc: dict[str, Any], read: Read) -> tuple[str, str] | None:
+    """The hatch version file a dynamic version names, and the X.Y.Z it holds, or None."""
+    tool = doc.get("tool")
+    hatch = tool.get("hatch") if isinstance(tool, dict) else None
+    table = hatch.get("version") if isinstance(hatch, dict) else None
+    path = table.get("path") if isinstance(table, dict) else None
+    held = (read(path) or "").strip() if isinstance(path, str) else ""
+    return (str(path), held) if SEMVER.fullmatch(held) else None
 
 
 def stated(read: Read) -> tuple[str, str] | None:
-    """(where, version): the file the tree states its version in and what it says, or None."""
+    """(where, version): the file the tree states its version in and what it says, or None; Unparsable
+    when pyproject.toml or package.json does not parse."""
     doc = _toml(read, "pyproject.toml")
     project = doc.get("project")
     if isinstance(project, dict):
         if isinstance(project.get("version"), str):
             return "pyproject.toml", project["version"]
-        hatch = doc.get("tool", {}).get("hatch", {}).get("version", {})
-        path = hatch.get("path") if isinstance(hatch, dict) else None
-        held = (read(path) or "").strip() if isinstance(path, str) else ""
-        return (path, held) if "version" in project.get("dynamic", []) and SEMVER.fullmatch(held) else None
+        dynamic = project.get("dynamic")
+        return _hatch(doc, read) if isinstance(dynamic, list) and "version" in dynamic else None
     try:
         found = json.loads(read("package.json") or "null")
-    except ValueError:
-        return None
+    except ValueError as error:
+        raise Unparsable(f"package.json does not parse ({error}): fix it, then release") from error
     version = found.get("version") if isinstance(found, dict) else None
     return ("package.json", version) if isinstance(version, str) else None
 
@@ -100,7 +113,8 @@ def copies(read: Read, inits: list[str]) -> dict[str, set[str]]:
     except ValueError:
         server = None
     if isinstance(server, dict) and isinstance(server.get("version"), str):
-        packages = server.get("packages") if isinstance(server.get("packages"), list) else []
+        listed = server.get("packages")
+        packages = listed if isinstance(listed, list) else []
         found[SERVER_JSON] = {server["version"]} | {
             p["version"] for p in packages if isinstance(p, dict) and isinstance(p.get("version"), str)
         }
@@ -165,7 +179,10 @@ def refusals(read: Read, version: str, inits: list[str]) -> list[str]:
     sentence each naming the fix; [] when there is none. `inits` are the tree's PACKAGE_INITS."""
     if not SEMVER.fullmatch(version):
         return [f"{version} is not X.Y.Z"]
-    tree = stated(read)
+    try:
+        tree, listed = stated(read), version_files(read)
+    except Unparsable as error:
+        return [str(error)]
     if tree is None:
         return ["the tree states no version (pyproject.toml [project].version, a hatch file or package.json)"]
     where, now = tree
@@ -173,7 +190,6 @@ def refusals(read: Read, version: str, inits: list[str]) -> list[str]:
         return [f"{where} states {now!r}, not X.Y.Z"]
     if _triple(version) < _triple(now):
         return [f"{version} is older than {now}, which {where} states"]
-    listed = version_files(read)
     return [*_changelog(read(CHANGELOG), version, now), *_listed(read, listed, now),
             *_copies(read, inits, listed, where, now)]  # fmt: skip
 

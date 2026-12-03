@@ -141,3 +141,10 @@ def test_the_tree_is_the_hand_made_branch_when_there_is_one(tmp_path: Path) -> N
         assert not (root / "marker").exists()
     with pytest.raises(preflight.PreflightError), preflight.tree(url, "1.3.0", url=url + "-gone"):
         pass
+
+
+@pytest.mark.parametrize(("path", "text"), [("pyproject.toml", "[project\n"), ("package.json", "{not json")])
+def test_a_file_that_does_not_parse_is_named(tmp_path: Path, path: str, text: str) -> None:
+    write(tmp_path, {path: text, "CHANGELOG.md": LOG})
+    [reason] = refused(tmp_path)
+    assert reason.startswith(f"{path} does not parse (") and reason.endswith("fix it, then release")
