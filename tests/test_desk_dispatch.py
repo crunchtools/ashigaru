@@ -862,3 +862,77 @@ def test_a_wrap_brief_for_a_client_that_has_gone_is_handed_back(
     back = store.get_item(conn, work)
     assert back is not None and (back["wrap"], back["seat"]) == (None, MINE)
     assert next_item(client, keys, MINE).json()["brief"].startswith(f"[{work}] landed")
+
+
+def clear_due(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> str:
+    """A seat whose landed item's CC-DONE asked its /clear CLEAR_GRACE ago, and a second item queued."""
+    seat(conn, MINE)
+    switch(client, keys, "on")
+    work = item(client, keys, lane="exedore-max")
+    assert next_item(client, keys, MINE).json()["item"]["id"] == work
+    client.post(f"/v1/items/{work}/report", headers=keys[MINE], json={"verb": "WORKING", "text": "on it"})
+    landed(conn, work)
+    assert next_item(client, keys, MINE).json()["brief"].startswith(f"[{work}] landed")
+    client.post(f"/v1/items/{work}/report", headers=keys[MINE], json={"verb": "CC-DONE"})
+    asked_clear(conn, work, dispatch.CLEAR_GRACE)
+    item(client, keys, lane="exedore-max")
+    return work
+
+
+def test_a_person_typing_during_the_grace_calls_the_clear_off(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """CLEAR_GRACE is for a person watching to step in: a typed prompt takes the clear back to Prime."""
+    work = clear_due(client, keys, conn)
+    typed = {"turn": "active", "task": "hold on, one more thing"}
+    assert client.patch(f"/v1/seats/{MINE}", headers=keys[MINE], json=typed).status_code == OK
+    client.patch(f"/v1/seats/{MINE}", headers=keys[MINE], json={"turn": "idle"})
+    found = store.get_item(conn, work)
+    assert (
+        found is not None and found["wrap"] == "wrapping" and dispatch.CLEAR_REQUESTED not in found["extra"]
+    )
+    assert "a person typed" in found["note"]
+    assert dispatch.self_wrap(conn, MINE) is None
+
+
+def test_a_turn_nobody_typed_leaves_the_clear_due(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    work = clear_due(client, keys, conn)
+    client.patch(f"/v1/seats/{MINE}", headers=keys[MINE], json={"turn": "active"})
+    client.patch(f"/v1/seats/{MINE}", headers=keys[MINE], json={"turn": "idle"})
+    found = dispatch.self_wrap(conn, MINE)
+    assert found is not None and (found["id"], found["clear"]) == (work, True)
+
+
+def test_an_item_closed_during_the_grace_still_clears_its_seat_first(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """Closed done meanwhile, the item leaves `seats.item`, but the seat still remembers it: it takes no
+    new work (claim, assign, the Desk's own assign) until its /clear, which closes the wrap."""
+    work = clear_due(client, keys, conn)
+    assert client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json={"state": "done"}).status_code == OK
+    assert next_item(client, keys, MINE).json()["clear"] is True
+    queued = item(client, keys, lane="exedore-max")
+    assigned = client.post(f"/v1/items/{queued}/assign", headers=keys[JOSUI], json={"seat": MINE})
+    assert assigned.status_code == CONFLICT and "clearing" in assigned.json()["detail"]
+    picked = client.post(f"/v1/items/{queued}/assign", headers=keys[JOSUI], json={"lane": "exedore-max"})
+    assert picked.status_code == CONFLICT
+    body = {"session_id": "s2", "source": "clear"}
+    epoch = client.post(f"/v1/seats/{MINE}/session", headers=keys[MINE], json=body).json()["epoch"]
+    closed = store.get_item(conn, work)
+    assert closed is not None and (closed["state"], closed["wrap"]) == ("done", "cleared")
+    own = {**keys[MINE], "X-Ashigaru-Epoch": str(epoch)}
+    assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=own).json()["item"]["id"] != work
+
+
+def test_a_restart_leaves_scotts_item_open_whatever_its_wrap(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """Scott took the item over during the grace; the seat restarting does not close it done."""
+    work = clear_due(client, keys, conn)
+    assert client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json={"mode": "manual"}).status_code == OK
+    body = {"session_id": "s2", "source": "startup"}
+    client.post(f"/v1/seats/{MINE}/session", headers=keys[MINE], json=body)
+    found = store.get_item(conn, work)
+    assert found is not None and found["state"] != "done" and found["wrap"] != "cleared"
