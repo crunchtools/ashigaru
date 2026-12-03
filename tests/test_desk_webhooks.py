@@ -1689,3 +1689,14 @@ def test_a_later_delivery_still_moves_the_sources_title_and_state(
     deliver(trusting, "issues", later | {"action": "assigned"}, "d-3")
     extra = (store.item_by_subject(conn, f"{REPO}#190") or {})["extra"]
     assert (extra["title"], extra["source_updated_at"]) == ("Renamed", "2026-11-19T10:05:00Z")
+
+
+def test_a_gatehouse_ai_items_pr_is_linked_and_files_no_second_seat(
+    trusting: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = seated(conn, extra={"triage": {"review": "gatehouse+ai", "size": 5}}, lane="exedore-max")
+    before = store.count_open(conn)
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
+    deliver(trusting, "pull_request", seat_pr(body=f"Ashigaru-Item: {work}"))
+    assert (store.get_item(conn, work) or {})["pr"] == PR_KEY
+    assert store.count_open(conn) == before

@@ -758,6 +758,19 @@ def test_next_passes_over_a_second_seat_for_the_next_ready_item(
     assert (store.get_item(conn, second) or {})["state"] == "queued"
 
 
+def test_of_two_items_with_the_same_pr_the_first_owns_it(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    first, second = owned(conn), owned(conn)
+    same = "2020-01-01T00:00:00Z"
+    conn.execute("UPDATE items SET created_at = ?", (same,))
+    assert refused(client.post(f"/v1/items/{second}/assign", headers=keys[JOSUI], json={"seat": MINE}))
+    assert (
+        client.post(f"/v1/items/{first}/assign", headers=keys[JOSUI], json={"seat": MINE}).status_code == OK
+    )
+
+
 def test_the_item_that_owns_the_pr_is_assigned_claimed_and_handed_out_again(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:

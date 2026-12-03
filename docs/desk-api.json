@@ -7354,7 +7354,7 @@
         ]
       },
       "post": {
-        "description": "Josui or Scott records work that has no issue, PR or ticket behind it, a finding above all, so\nnothing has to be filed to reach the Desk. It lands in `triage` whatever the body says, unassigned\nand seatless: triage sizes and queues it, and `assign` hands it out. A subject_key is intake's.",
+        "description": "Josui or Scott records work that has no issue, PR or ticket behind it, a finding above all, so\nnothing has to be filed to reach the Desk. It lands in `triage` whatever the body says, unassigned\nand seatless: triage sizes and queues it, and `assign` hands it out. A subject_key is intake's. 422\n`second-seat-prohibited` for one whose `ref` or `pr` is another item's PR (dispatch.one_seat).",
         "operationId": "create_item_v1_items_post",
         "requestBody": {
           "content": {
@@ -7658,7 +7658,7 @@
     },
     "/v1/items/{item_id}/assign": {
       "post": {
-        "description": "Admin: give an open item whose `after` items are all done to a seat, in the seat's current\nsession. With no seat named, picks the seat in the lane that has been free longest, is idle and\nup (its lease live) and is not held by Scott; 409 when none is, or the seat named is missing. An\nitem another seat holds is 409 `taken` unless If-Match names the version read; then that seat\nloses it, and if it was under way, its session.",
+        "description": "Admin: give an open item whose `after` items are all done to a seat, in the seat's current\nsession. With no seat named, picks the seat in the lane that has been free longest, is idle and\nup (its lease live) and is not held by Scott; 409 when none is, or the seat named is missing. An\nitem another seat holds is 409 `taken` unless If-Match names the version read; then that seat\nloses it, and if it was under way, its session. 422 `second-seat-prohibited` for an item that works\non another item's PR (dispatch.one_seat).",
         "operationId": "assign_v1_items__item_id__assign_post",
         "parameters": [
           {
@@ -7800,11 +7800,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "A query or body the Desk cannot read, such as a time that is not one."
           }
         },
         "security": [
@@ -7820,7 +7820,7 @@
     },
     "/v1/items/{item_id}/claim": {
       "post": {
-        "description": "desk_claim: the calling seat takes a queued, unowned, auto item in its lane whose `after` items\nare done. Atomic: of two seats claiming one item, one gets 409. The seat must be free, unheld and\nin a lane; an item with no lane is never claimed, only assigned. Josui Prime claims an auto item to\nwork it itself (dispatch.prime_claim): working on no seat, so Prime's own seat keeps Scott's hold.",
+        "description": "desk_claim: the calling seat takes a queued, unowned, auto item in its lane whose `after` items\nare done. Atomic: of two seats claiming one item, one gets 409. The seat must be free, unheld and\nin a lane; an item with no lane is never claimed, only assigned. Josui Prime claims an auto item to\nwork it itself (dispatch.prime_claim): working on no seat, so Prime's own seat keeps Scott's hold. 422\n`second-seat-prohibited` for an item that works on another item's PR (dispatch.one_seat).",
         "operationId": "claim_v1_items__item_id__claim_post",
         "parameters": [
           {
@@ -7952,11 +7952,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "A query or body the Desk cannot read, such as a time that is not one."
           }
         },
         "security": [
@@ -9975,7 +9975,7 @@
     },
     "/v1/seats/{name}/next": {
       "post": {
-        "description": "The seat's `next` hook: claim the oldest queued auto item in the seat's lane whose `after` items\nare done, waiting up to `wait` seconds for one while the seat is idle. 204 when none came, the\n`autodispatch` mark is not `on`, or the client went away (nothing is claimed for a seat no longer\nlistening, and a claim made as it left is handed back); 409 when the seat cannot take work, its\n`code` saying why: busy or held (for now: ask again later), unseen or no-lane, or stale-session for\na session the Desk has ended. Asking renews the seat's lease. The seat's next turn acknowledges a\nclaim; one not acknowledged in ACK_AFTER goes back to the queue. A busy seat whose auto item has\ngone `stalled` is answered once per stall with that item and a nudge as its `brief`\n(`dispatch.nudge`), which wakes the seat as a brief does; nothing is claimed. An idle seat's own\nwrap comes first (`dispatch.self_wrap`): an auto item that landed is answered with the /cc seat\nbrief and moves to `wrapping`; once its CC-DONE is CLEAR_GRACE old, with `clear` and no brief, for\nthe hook to type /clear, until the new session that closes the item starts.",
+        "description": "The seat's `next` hook: claim the oldest queued auto item in the seat's lane whose `after` items\nare done, waiting up to `wait` seconds for one while the seat is idle. 204 when none came, the\n`autodispatch` mark is not `on`, or the client went away (nothing is claimed for a seat no longer\nlistening, and a claim made as it left is handed back); 409 when the seat cannot take work, its\n`code` saying why: busy or held (for now: ask again later), unseen or no-lane, or stale-session for\na session the Desk has ended. Asking renews the seat's lease. The seat's next turn acknowledges a\nclaim; one not acknowledged in ACK_AFTER goes back to the queue. An item that would be a second\nseat on another item's PR is never claimed (dispatch.one_seat): the next ready one is. A busy seat\nwhose auto item has gone `stalled` is answered once per stall with that item and a nudge as its `brief`\n(`dispatch.nudge`), which wakes the seat as a brief does; nothing is claimed. An idle seat's own\nwrap comes first (`dispatch.self_wrap`): an auto item that landed is answered with the /cc seat\nbrief and moves to `wrapping`; once its CC-DONE is CLEAR_GRACE old, with `clear` and no brief, for\nthe hook to type /clear, until the new session that closes the item starts.",
         "operationId": "next_item_v1_seats__name__next_post",
         "parameters": [
           {
