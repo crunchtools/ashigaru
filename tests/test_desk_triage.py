@@ -64,20 +64,73 @@ def test_triage_writes_the_summary_with_the_verdict(client: TestClient, keys: Ke
     assert queued.json()["summary"] == "Retries stop failing audits."
 
 
-def test_the_machinery_is_at_least_m_and_waits_for_scott(client: TestClient, keys: Keys) -> None:
+def test_the_machinery_is_at_least_m_and_primes_verdict_approves_it(client: TestClient, keys: Keys) -> None:
     desk = in_triage(client, repo=FLOOR_REPO)
-    held = triaged(client, keys, desk, size=2, task=TASK).json()
-    assert (held["state"], held["size"]) == ("triage", 5)
-    assert held["extra"]["triage"] | {"at": None} == {
+    queued = triaged(client, keys, desk, size=2, task=TASK).json()
+    assert (queued["state"], queued["size"]) == ("queued", 5)
+    assert queued["extra"]["triage"] | {"at": None} == {
         "asked": 2, "size": 5, "floor": "desk", "review": "gatehouse+ai", "by": JOSUI, "at": None,
-        "awaiting": "approval",
+        "approved_by": JOSUI,
     }  # fmt: skip
     ci = in_triage(client)
-    assert triaged(client, keys, ci, size=3, task=TASK, touches=["ci"]).json()["size"] == triage.FLOOR
-    assert needs(client, keys) == [("triage-approval", ci), ("triage-approval", desk)]
-    approved = triaged(client, keys, desk, approve=True).json()
+    assert triaged(client, keys, ci, size=3, task=TASK, touches=["ci"]).json()["state"] == "queued"
+    assert needs(client, keys) == [] and primes(client, keys) == []
+
+
+def test_an_m_the_desk_triaged_waits_for_primes_approval_not_scotts(
+    client: TestClient, conn: sqlite3.Connection, keys: Keys
+) -> None:
+    item = in_triage(client, repo=FLOOR_REPO, task=f"Land or close Dependabot {FLOOR_REPO}#9: make CI green")
+    with store.transaction(conn):
+        found = store.get_item(conn, item) or {}
+        store.update_item(conn, item, {"extra": {**found["extra"], "author": "dependabot[bot]"}}, "desk")
+        triage.auto_pass(conn)
+    assert (needs(client, keys), primes(client, keys)) == ([], [("triage-approval", item)])
+    approved = triaged(client, keys, item, approve=True).json()
     assert approved["state"] == "queued" and approved["extra"]["triage"]["approved_by"] == JOSUI
-    assert ("triage-approval", desk) not in needs(client, keys)
+
+
+def test_an_l_waits_for_scott_with_the_text_for_his_phone(client: TestClient, keys: Keys) -> None:
+    item = in_triage(client)
+    held = triaged(
+        client, keys, item, size=8, task=TASK, summary="Audits stop failing on a slow PyPI."
+    ).json()
+    asked = held["extra"]["triage"]
+    assert (held["state"], asked["awaiting"]) == ("triage", "approval") and "approved_by" not in asked
+    assert asked["phone"] == (
+        f"Approve a large job (L, 8 points) in {REPO}? Audits stop failing on a slow PyPI. Reply yes or no."
+        f" ({item})"
+    )
+    assert (needs(client, keys), primes(client, keys)) == ([("triage-approval", item)], [])
+
+
+def test_scotts_yes_on_the_phone_queues_the_l_approved_by_him(client: TestClient, keys: Keys) -> None:
+    item = in_triage(client)
+    triaged(client, keys, item, size=8, task=TASK)
+    queued = triaged(client, keys, item, reply=" Yes. ").json()
+    asked = queued["extra"]["triage"]
+    assert (queued["state"], queued["mode"], queued["size"]) == ("queued", "auto", 8)
+    assert (asked["approved_by"], asked["reply"], asked["relayed_by"]) == (triage.SCOTT, "yes", JOSUI)
+    assert "awaiting" not in asked and needs(client, keys) == []
+
+
+def test_scotts_no_on_the_phone_closes_the_l(client: TestClient, keys: Keys) -> None:
+    item = in_triage(client)
+    triaged(client, keys, item, size=8, task=TASK)
+    closed = triaged(client, keys, item, reply="no").json()
+    asked = closed["extra"]["triage"]
+    assert (closed["state"], closed["result"]) == ("wontdo", "Scott said no")
+    assert (asked["rejected_by"], asked["reply"], asked["relayed_by"]) == (triage.SCOTT, "no", JOSUI)
+    assert "awaiting" not in asked and "phone" in asked
+
+
+def test_a_reply_is_one_word_and_only_to_an_ask(client: TestClient, keys: Keys) -> None:
+    item = in_triage(client)
+    early = triaged(client, keys, item, reply="yes")
+    assert early.status_code == CONFLICT and early.json()["code"] == "not-awaiting"
+    triaged(client, keys, item, size=8, task=TASK)
+    assert triaged(client, keys, item, reply="maybe later").status_code == UNPROCESSABLE_ENTITY
+    assert client.get(f"/v1/items/{item}", headers=keys[JOSUI]).json()["state"] == "triage"
 
 
 @pytest.mark.parametrize(

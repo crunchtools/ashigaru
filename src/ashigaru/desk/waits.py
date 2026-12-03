@@ -10,8 +10,8 @@ that fits:
 3. a release it leased in flight: the machine's, since the lease started; else a machine the
    machine watch (a2210's `machines.mark`) put on the row as `machine`, its text the why;
 4. a subject held for a maintainer (`trusted` false, no seat) or proposed: Scott's, in triage too;
-5. triage: Scott's when triage holds it for him or waits on his approval of a size (Prime's for a
-   writer's own PR, `dispatch.writers_pr`), else Prime's, who triages;
+5. triage: Scott's when triage holds it for him or waits on his approval of an L (Prime's for an M,
+   or a writer's own PR, `dispatch.writers_pr`), else Prime's, who triages;
 6. past its envelope: Scott's at the XL checkpoint, else Prime's;
 7. claimed by Prime (`claim`): Prime's, since the claim;
 8. held by a seat: Scott's when it is his work and the seat sits idle on what it said to him, else
@@ -35,6 +35,8 @@ from typing import Any
 from .model import CLOSED, BlockedOn, Lane, Mode, State, Turn, Verdict, Wrap
 
 PRIME_SEAT = "Josui Prime"
+PHONE = 8
+"""L: the least size whose approval is Scott's, asked on his phone; below it an approval is Prime's."""
 CLAIM = "claimed"
 """`extra.claimed`: `{by, at}`, an item Prime holds itself, working on no seat (dispatch.prime_claim)."""
 
@@ -138,7 +140,14 @@ def _triage(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:
         return Owner.PRIME, "in triage", None
     if item["extra"].get("trusted") is True and "approved_by" not in item["extra"]:
         return Owner.PRIME, "triage sized a writer's PR", None
+    if not scotts_approval(asked):
+        return Owner.PRIME, "approve triage's size", None
     return Owner.SCOTT, "approve triage's size", None
+
+
+def scotts_approval(asked: dict[str, Any]) -> bool:
+    """A triage record waiting on an approval that is Scott's: an L or larger. An M is Prime's."""
+    return (asked.get("size") or 0) >= PHONE
 
 
 def _unapproved(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:

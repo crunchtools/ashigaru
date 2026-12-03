@@ -398,6 +398,7 @@ class Verdict(TypedDict, total=False):
     duplicate_of: str | None
     fixes: str | None
     summary: str | None
+    reply: str | None
 
 
 def triage(
@@ -408,8 +409,9 @@ def triage(
     **verdict: Unpack[Verdict],
 ) -> Any:
     """Bare: the items in triage, oldest first. With `item` (admin): the verdict that moves it out, a
-    duplicate closed, a hold or an unapproved M or L kept for Scott, anything else queued sized in its
-    lane; with `if_version`, only if the item is still at that version. The MCP tool is desk_triage."""
+    duplicate closed, a hold or an unapproved L kept for Scott, anything else queued sized in its lane;
+    `reply`, Scott's yes or no to an L's phone ask, queues it or closes it; with `if_version`, only if
+    the item is still at that version. The MCP tool is desk_triage."""
     said = {key: value for key, value in verdict.items() if value is not None}
     if item is None:
         if said or approve:

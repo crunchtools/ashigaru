@@ -1,7 +1,7 @@
 ---
 name: ashigaru
 description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, claim, file, split, release, triage, catalogue, pushes, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
-argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end [merged]] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--summary S] [--approve] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
+argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end [merged]] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--summary S] [--approve] [--reply yes|no] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
 ---
 
 # /ashigaru
@@ -528,7 +528,8 @@ the ref)"); read the subject, decide, then give the verdict:
 ```sh
 ashigaru triage a2101 --size 3 --lane exedore-max --task "Retry PyPI timeouts in pip-audit" --done-when "PR open, CI green"
 ashigaru triage a2102 --size 5 --touches ci --task "Pin the boot image digest in sdlc's image job"
-ashigaru triage a2102 --approve
+ashigaru triage a2106 --size 8 --task "Move the Desk to Postgres" --summary "..."
+ashigaru triage a2106 --reply yes
 ashigaru triage a2103 --duplicate-of a2101
 ashigaru triage a2104 --size 2 --fixes a2050 --task "Fix the off-by-one a2050 shipped in the sweep window"
 ashigaru triage a2105 --hold "outsider PR that touches the release workflow"
@@ -540,9 +541,14 @@ ashigaru triage a2105 --hold "outsider PR that touches the release workflow"
   images, the Desk or a production host is at least M, whether you say so with
   `--touches` or its repo says so (ashigaru, sdlc, gha-runner, claude,
   claude-supervisor, rhel10-bootc-server).
-- **Routing**: XS and S are queued at once. An M or L waits in triage for
-  Scott (NEEDS YOU `triage-approval`); once he approves the plan, `--approve`
-  queues it. `--hold WHY` is the security verdict (an untrusted author, a
+- **Routing**: XS, S and M are queued at once: your verdict approves an M.
+  An L waits in triage for Scott (NEEDS YOU `triage-approval`), and the
+  verdict's `extra.triage.phone` is the text to send his phone on the Matrix
+  channel, as it stands. Relay his one-word answer with `--reply yes` (queued,
+  approved by Scott) or `--reply no` (closed `wontdo`); any other word is 422,
+  so ask him again. `--approve` still queues an L he approved some other way,
+  and an M the Desk's own pass left waiting on you (PRIME IS HANDLING
+  `triage-approval`). `--hold WHY` is the security verdict (an untrusted author, a
   secret, a supply-chain change): it stays in triage, manual, for Scott
   (`triage-held`).
 - **Task**: write it in the Desk's words. The Desk refuses (422) to queue an
@@ -558,7 +564,7 @@ ashigaru triage a2105 --hold "outsider PR that touches the release workflow"
 
 The Desk triages the obvious case itself on every reconcile (every 5
 minutes): a dependency bot's PR is XS, `gatehouse+ai`, in the lane the sweep
-gave it (M in a floor repo, so it waits for Scott like any M).
+gave it (M in a floor repo, where it waits for your `--approve`).
 
 The stop rule runs on the same timer. Josui's work a seat holds past its
 size's envelope (median hours, floored at half an hour, and cost once enough
