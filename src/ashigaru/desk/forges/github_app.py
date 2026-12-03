@@ -53,6 +53,10 @@ MERGE = {"contents": "write"}
 """What the merge token holds, and all: PUT .../pulls/{n}/merge needs Contents: write (automerge.py).
 Minted apart from READ, afresh for each merge and never kept, so an App without it fails merges
 alone."""
+ACTIONS = {"actions": "write"}
+"""What the rerun token holds, and all: POST .../actions/jobs/{id}/rerun needs Actions: write, to rerun
+the scott-rules check once Scott answers (rules.py). Minted like MERGE, per rerun, so an App without it
+fails reruns alone."""
 
 
 def _call(method: str, url: str, bearer: str, body: Mapping[str, Any] | None = None) -> Any:
@@ -97,6 +101,11 @@ class InstallationToken:
         token, _ = self._mint(MERGE)
         return token
 
+    def actions_token(self) -> str:
+        """A token minted now for ACTIONS alone, for one rerun: never kept."""
+        token, _ = self._mint(ACTIONS)
+        return token
+
     def __repr__(self) -> str:
         return f"InstallationToken(org={self._org!r})"
 
@@ -130,3 +139,43 @@ class InstallationToken:
         if not (isinstance(token, str) and token and isinstance(expires, str)):
             raise ValueError("the installation returned no token or no expiry")
         return token, datetime.fromisoformat(expires).timestamp()
+
+
+ISSUER = "https://token.actions.githubusercontent.com"
+JWKS = f"{ISSUER}/.well-known/jwks"
+
+
+class WorkflowToken:
+    """Called with a GitHub Actions OIDC token, the repository it was issued to (`owner/name`,
+    lowercase), or None for one GitHub did not sign, not for `audience`, expired, or from a repo outside
+    `org`. `keys` finds the key that signed a token; by default GitHub's JWKS, fetched and cached."""
+
+    def __init__(self, org: str, audience: str, keys: Callable[[str], Any] | None = None) -> None:
+        if not ACCOUNT.match(org):
+            raise ValueError("an org login is needed")
+        self._org, self._audience = org.lower(), audience
+        self._jwks = jwt.PyJWKClient(JWKS, cache_keys=True, lifespan=3600, timeout=TIMEOUT)
+        self._keys = keys or self._signer
+
+    def _signer(self, token: str) -> Any:
+        return self._jwks.get_signing_key_from_jwt(token).key
+
+    def __repr__(self) -> str:
+        return f"WorkflowToken(org={self._org!r})"
+
+    def __call__(self, token: str) -> str | None:
+        try:
+            claims = jwt.decode(
+                token,
+                self._keys(token),
+                algorithms=["RS256"],
+                audience=self._audience,
+                issuer=ISSUER,
+                options={"require": ["exp", "iat", "iss", "aud", "repository", "repository_owner"]},
+            )
+        except (jwt.PyJWTError, OSError, ValueError):
+            return None
+        repo, owner = str(claims["repository"]).lower(), str(claims["repository_owner"]).lower()
+        if owner != self._org or repo.partition("/")[0] != owner:
+            return None
+        return repo

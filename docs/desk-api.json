@@ -60,6 +60,56 @@
         "title": "ApiKey",
         "type": "object"
       },
+      "Approval": {
+        "properties": {
+          "approved": {
+            "description": "Scott said yes on his phone to this very head.",
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "asked": {
+            "description": "He has been asked about this head.",
+            "title": "Asked",
+            "type": "boolean"
+          },
+          "declined": {
+            "description": "He said no to this head.",
+            "title": "Declined",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "approved",
+          "asked",
+          "declined"
+        ],
+        "title": "Approval",
+        "type": "object"
+      },
+      "Asked": {
+        "additionalProperties": false,
+        "properties": {
+          "sha": {
+            "description": "The PR's head commit: the approval is bound to it.",
+            "pattern": "^[0-9a-f]{40}$",
+            "title": "Sha",
+            "type": "string"
+          },
+          "summary": {
+            "description": "What the change does, for his phone.",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "summary"
+        ],
+        "title": "Asked",
+        "type": "object"
+      },
       "Assign": {
         "additionalProperties": false,
         "description": "Name a seat, or let the Desk pick the longest-free unheld seat in the lane.",
@@ -5715,6 +5765,180 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/rule-approvals/{owner}/{repo}/{pr}": {
+      "get": {
+        "description": "Whether Scott approved this PR's head on his phone. A Desk key or the repo's own OIDC token.",
+        "operationId": "read_api_rule_approvals__owner___repo___pr__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pr",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Pr",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$",
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._-]{1,100}$",
+              "title": "Repo",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sha",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{40}$",
+              "title": "Sha",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read",
+        "tags": [
+          "rule approvals"
+        ]
+      },
+      "post": {
+        "description": "Ask Scott about this PR's head, once per head; his phone gets it on the next phone pass. The\nrepo's own OIDC token only: a Desk key reads, and nobody approves here.",
+        "operationId": "ask_api_rule_approvals__owner___repo___pr__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pr",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Pr",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$",
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._-]{1,100}$",
+              "title": "Repo",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Asked"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask",
+        "tags": [
+          "rule approvals"
+        ]
+      }
+    },
     "/healthz": {
       "get": {
         "description": "Unauthenticated. 200 when the database answers.",
