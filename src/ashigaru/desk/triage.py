@@ -90,6 +90,11 @@ GRACE_BURN = 50
 """Percent of its envelope past its stop mark at which a grace turn ends, however long it has run."""
 ENVELOPE_FLOOR = 0.5
 """Hours: no envelope is shorter, since a seat's start and one CI run take that much on their own."""
+REAPPROVED = "reapproved"
+"""Where a ruling that queues an item the stop rule marked records what it had spent (`usd`) and how
+much of its envelope it had burned (`burn`): a fresh envelope from there. Its seat's hours restart
+with the next hold anyway (catalogue.held_hours), but its cost is the item's whole life's, so the
+stop rule measures cost from that spend, or the re-approved item would be past its mark at once."""
 PLACEHOLDER = "read it at the ref)"
 """How intake's task ends (intake.task_for): a stand-in until triage writes the real one."""
 
@@ -220,6 +225,8 @@ def ruling(conn: sqlite3.Connection, item: dict[str, Any], asked: TriageRequest,
     summary = {"summary": asked.summary} if asked.summary else {}
     lane = asked.lane or item["lane"]
     extra = {**item["extra"], "triage": record}
+    if routed.get("state") == State.QUEUED and item["extra"].get("stop"):
+        extra[REAPPROVED] = {**_spent(conn, item), "at": record["at"], "by": who}
     return {**premises, "size": size, "lane": lane, **done_when, **summary, **routed, "extra": extra}
 
 
@@ -282,15 +289,27 @@ def _burn(
     hours: float | None,
 ) -> tuple[float, dict[str, Any]]:
     """How much of its envelope the item has burned, as a fraction, and what that is measured on:
-    `hours`, the hours its seat held it (catalogue.held_hours)."""
+    `hours`, the hours its seat held it (catalogue.held_hours), and its cost since a re-approval
+    (REAPPROVED) gave it a fresh envelope."""
     hours_bound, usd_bound = _envelope(row["size"], sizes, rates)
     if hours_bound is None or not row["started"] or hours is None:
         return 0.0, {}
     limit = max(hours_bound, ENVELOPE_FLOOR)
     burned = hours / limit
-    if usd_bound and row["cost_usd"]:
-        burned = max(burned, row["cost_usd"] / usd_bound)
-    return burned, {"hours": round(hours, 2), "envelope_hours": round(limit, 2), "usd": row["cost_usd"]}
+    before = (json.loads(row["extra"]).get(REAPPROVED) or {}).get("usd") or 0.0
+    usd = row["cost_usd"] - before if row["cost_usd"] is not None else None
+    if usd_bound and usd:
+        burned = max(burned, usd / usd_bound)
+    return burned, {"hours": round(hours, 2), "envelope_hours": round(limit, 2), "usd": usd}
+
+
+def _spent(conn: sqlite3.Connection, item: dict[str, Any]) -> dict[str, Any]:
+    """What an item in triage has spent, and how much of its envelope the stop rule saw it burn, for
+    REAPPROVED."""
+    row = {**item, "extra": json.dumps(item["extra"]), "started": item["assigned_at"]}
+    hours = catalogue.held_hours(conn, [row], datetime.now(UTC)).get(item["id"])
+    burned, _ = _burn(row, catalogue.envelopes(conn), catalogue.rate(conn), hours)
+    return {"usd": item["cost_usd"] or 0.0, "burn": round(burned, 2)}
 
 
 def _level(burned: float, xl: bool) -> int | None:

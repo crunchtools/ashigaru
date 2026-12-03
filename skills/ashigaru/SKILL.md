@@ -609,7 +609,9 @@ in): past twice that it keeps running and shows under NEEDS YOU as
 `checkpoint`; past three times it goes back to triage, held for Scott, its
 seat's session ended once the turn it is in ends (30 minutes or 50 more points
 at most) and never while its checks are running, unless Scott approved a new
-envelope first by raising its size (`update aN --size N`).
+envelope first by raising its size (`update aN --size N`). An item triage queues
+again after the stop marked it starts a fresh envelope: its cost counts from
+what it had spent when you or Scott approved it.
 
 ## `catalogue`
 

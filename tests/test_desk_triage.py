@@ -667,6 +667,84 @@ def test_halt_leaves_an_item_whose_checks_are_running_with_its_seat(
     assert (halted["state"], halted["seat"]) == ("triage", None)
 
 
+def priced(conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, usd: float = 10.0) -> None:
+    """Every size's envelope costs `usd`, as if enough actuals had a cost."""
+    found = catalogue.envelopes(conn)
+    priced = {size: bound.model_copy(update={"usd": usd}) for size, bound in found.items()}
+    monkeypatch.setattr(catalogue, "envelopes", lambda _conn: priced)
+
+
+def spent(conn: sqlite3.Connection, item: str, usd: float) -> None:
+    with store.transaction(conn):
+        store.update_item(conn, item, {"cost_usd": usd}, JOSUI)
+
+
+def pulled(conn: sqlite3.Connection, item: str) -> None:
+    """The stop rule sends the item back to triage, held for Scott, as an older Desk did an M or L."""
+    with store.transaction(conn):
+        found = store.get_item(conn, item) or {}
+        why = {"awaiting": "held", "reason": "past 200% of its envelope"}
+        extra = {**found["extra"], "triage": {**found["extra"].get("triage", {}), **why}}
+        store.update_item(conn, item, {"state": "triage", "seat": None, "extra": extra}, "desk", "stop")
+
+
+def retaken(conn: sqlite3.Connection, item: str) -> None:
+    with store.transaction(conn):
+        epoch = (store.get_seat(conn, MINE) or {})["epoch"]
+        store.update_item(conn, item, {"seat": MINE, "state": "assigned", "epoch": epoch}, JOSUI)
+        store.update_item(conn, item, {"state": "working"}, JOSUI)
+
+
+def test_a_reapproval_past_the_stop_grants_a_fresh_envelope(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    priced(conn, monkeypatch)
+    item = held_for(conn, client, 0.1, size=5)
+    spent(conn, item, 27.5)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == {**NOTHING, "woken": [item]}, "275% of an M"
+    pulled(conn, item)
+    approved = triaged(client, keys, item, size=5, task=TASK, approve=True)
+    assert approved.status_code == OK, approved.text
+    fresh = approved.json()["extra"][triage.REAPPROVED]
+    assert (fresh["usd"], fresh["burn"], fresh["by"]) == (27.5, 2.75, JOSUI)
+    retaken(conn, item)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == NOTHING, "not past its mark again at once"
+    assert "stop" not in (store.get_item(conn, item) or {})["extra"]
+    assert primes(client, keys) == []
+    spent(conn, item, 27.5 + 19.0)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == {**NOTHING, "over": [item]}, "190% of the fresh one"
+    spent(conn, item, 27.5 + 20.5)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == {**NOTHING, "woken": [item]}, "a further 200% spent"
+    found = store.get_item(conn, item) or {}
+    assert (found["state"], found["extra"]["stop"]["usd"]) == ("working", pytest.approx(20.5))
+
+
+def test_scott_s_yes_from_his_phone_grants_an_l_a_fresh_envelope(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    priced(conn, monkeypatch)
+    item = held_for(conn, client, 0.1, size=8)
+    spent(conn, item, 27.5)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == {**NOTHING, "woken": [item]}
+    pulled(conn, item)
+    asked = triaged(client, keys, item, size=8, task=TASK).json()["extra"]
+    assert asked["triage"]["awaiting"] == "approval" and triage.REAPPROVED not in asked, "not until he says"
+    said = triaged(client, keys, item, reply="yes")
+    assert said.status_code == OK, said.text
+    assert said.json()["extra"][triage.REAPPROVED]["by"] == triage.SCOTT
+    retaken(conn, item)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == NOTHING
+    spent(conn, item, 27.5 + 20.5)
+    with store.transaction(conn):
+        assert triage.stop_rule(conn) == {**NOTHING, "woken": [item]}
+
+
 def test_the_catalogue_counts_only_work_that_reached_review_through_a_pr(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
