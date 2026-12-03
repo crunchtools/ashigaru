@@ -156,6 +156,38 @@ def test_an_open_release_pr_a_seat_opened_by_hand_answers_the_lease(
     assert list(machines.flags(conn, [by_hand, wrong_version], NOW)) == [wrong_version]
 
 
+def test_a_trusted_authors_unlinked_release_pr_answers_the_lease(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """An open PR carrying the version and (aN) answers the lease when a trusted author's item holds it,
+    though nothing links it to the leased item; an untrusted one's does not."""
+    trusted, untrusted = (create(client)["id"] for _ in range(2))
+    for item, number, vetted in ((trusted, 13, 1), (untrusted, 14, 0)):
+        lease(conn, item, 60)
+        key = f"{REPO}-{item}#{number}"
+        with store.transaction(conn):
+            subjects.record(
+                conn,
+                IntakeItem(
+                    subject_key=key,
+                    title=f"chore: release 1.2.3 ({item})",
+                    ref=f"https://github.com/{REPO}-{item}/pull/{number}",
+                    source="github",
+                    repo=f"{REPO}-{item}",
+                    kind=Kind.STORY,
+                ),
+                "webhook",
+            )
+        holder = create(client)["id"]
+        with store.transaction(conn):
+            conn.execute(
+                "UPDATE items SET subject_key = ?, extra = json_set(extra, '$.trusted', json(?))"
+                " WHERE id = ?",
+                (key, "true" if vetted else "false", holder),
+            )
+    assert list(machines.flags(conn, [trusted, untrusted], NOW)) == [untrusted]
+
+
 def test_only_a_required_check_the_forge_says_is_pending_is_flagged(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
@@ -288,6 +320,17 @@ def test_the_forge_is_read_once_per_commit_and_at_most_lookups_commits(
     found = machines.flags(conn, [*items, review], required=required)
     assert sorted(asked) == ["5" * 40, "6" * 40], "the two oldest, #5 once for both its items"
     assert set(found) == {items[0], items[1], review}
+
+
+def test_the_board_lists_a_stuck_release_under_the_machine(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    stuck = create(client, next="go")["id"]
+    lease(conn, stuck, 60)
+    board = client.get("/v1/status", headers=keys[JOSUI]).json()["waiting"]
+    machine = next(group["items"] for group in board if group["owner"] == "machine")
+    assert [row["id"] for row in machine] == [stuck]
+    assert machine[0]["waiting_why"] == f"release {REPO}-{stuck} 1.2.3 in flight"
 
 
 def test_a_flagged_item_waits_on_the_machine_in_work(
