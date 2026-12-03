@@ -734,7 +734,7 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
             "version": found["version"],
             "actions": offered(conn, found, owned),
             "repo": None if hidden else found["repo"],
-            "title": _private_title(found) if hidden else _title(found),
+            "title": _private_title(found, owned) if untitled(found, owned) else _title(found),
             "about": None if hidden else found.get("summary"),
             "question": None if hidden else _question(found),
             "where": None if hidden else _where(conn, found),
@@ -840,7 +840,8 @@ def _steps(row: Mapping[str, Any]) -> list[dict[str, str]]:
 
 
 def _big_meter(conn: sqlite3.Connection, row: Mapping[str, Any]) -> dict[str, Any] | None:
-    meter = _meter(row)
+    """The Item page's meter; none for manual work, which has no envelope."""
+    meter = None if row.get("mode") == Mode.MANUAL else _meter(row)
     if meter is None:
         return None
     envelope = catalogue.envelopes(conn).get(size_label(row["size"]))
@@ -850,8 +851,6 @@ def _big_meter(conn: sqlite3.Connection, row: Mapping[str, Any]) -> dict[str, An
     ratio = meter["ratio"]
     detail = (
         "Past twice its estimate: the Desk returns it to triage."
-        if ratio >= OVER and row.get("mode") == Mode.AUTO
-        else "Past twice its estimate."
         if ratio >= OVER
         else "Past its estimate."
         if ratio > 1
@@ -952,7 +951,8 @@ def seats(conn: sqlite3.Connection) -> dict[str, Any]:
 def _seat(seat: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     work = tasks.get(seat["item"] or "", {})
     if seat["owner"]:
-        pill, task = {"text": "manual", "tone": "ai"}, PRIVATE
+        shown = work and not untitled(work, {seat["name"]})
+        pill, task = {"text": "manual", "tone": "ai"}, _clip(work["task"], TITLE_WIDTH) if shown else PRIVATE
     elif seat["missing"]:
         pill = {"text": "missing", "tone": "idle"}
         task = f"Last seen {_age(seat['updated_at'])} ago" if seat.get("updated_at") else "Never checked in"

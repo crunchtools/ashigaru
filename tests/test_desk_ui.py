@@ -1148,13 +1148,12 @@ def test_work_prime_handed_scott_shows_its_text_and_his_own_hold_does_not(
     assert "SECRET-TASK-RH" not in mine and "its text stays off this page" in mine
 
 
-def test_a_manual_item_past_twice_its_estimate_is_not_threatened_with_triage(
-    conn: sqlite3.Connection,
-) -> None:
-    """The stop rule only returns auto work to triage, so only auto work's meter says it will."""
+def test_a_manual_item_has_no_meter_on_its_page(conn: sqlite3.Connection) -> None:
+    """Scott's own work has no envelope, so no meter; auto work past twice its estimate says the stop
+    rule returns it to triage."""
     row = {"burn": 22.0, "size": 5, "mode": "manual"}
     manual, auto = ui_module._big_meter(conn, row), ui_module._big_meter(conn, {**row, "mode": "auto"})
-    assert manual and manual["detail"] == "Past twice its estimate."
+    assert manual is None
     assert auto and "returns it to triage" in auto["detail"]
 
 
@@ -1192,12 +1191,13 @@ def test_the_board_titles_a_handed_over_manual_card_with_its_task(
     ui: TestClient, conn: sqlite3.Connection
 ) -> None:
     up_seat(conn, HOLDER, lane=WORKING_LANE)
-    put(
+    handed = put(
         conn, task="Rotate the deploy key", seat=HOLDER, state="working", mode="manual", size=5, extra=TRIAGED
     )
-    page = body(ui, "/ui")
-    assert "Rotate the deploy key" in page and "Manual session" not in page
-    assert 'class="meter' not in page
+    for path in ("/ui", "/ui/seats", f"/ui/items/{handed}"):
+        page = body(ui, path)
+        assert "Rotate the deploy key" in page and "Manual session" not in page, path
+        assert 'class="meter' not in page, path
 
 
 @pytest.mark.parametrize(
