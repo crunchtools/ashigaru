@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 - The Desk reads again with a GitHub App that does not hold Actions (a2294). 7.2.0 asked for Actions: read on the Desk's read token, so GitHub refused to mint it (422) and every sweep read failed. The read token holds no Actions now; a release cut that checks whether a failed dispatch went through mints its own token for Actions: read alone, so an App without it fails that cut alone.
 
+### Changed
+
+- The Desk no longer opens a "Review <PR>" item for a PR a person who writes to the repo opens without naming an item (a2286, Scott 2026-11-28: no second seat on a PR, CI is the merge gate). Intake records it unlinked, whatever the seats are doing, and it is listed as `unlinked` until an item names it (`update aN --pr`). Issues queue as before, the App bot's own PRs (its fixes, and a release PR with no lease in flight) still queue `auto` as work for a seat to land, a stranger's PR is still held for approval, and dependency bots' PRs are unchanged.
+
 ## [7.2.0] - 2026-12-03
 
 ### Added
@@ -32,7 +36,6 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The Desk no longer opens a "Review <PR>" item for a PR a person who writes to the repo opens without naming an item (a2286, Scott 2026-11-28: no second seat on a PR, CI is the merge gate). Intake records it unlinked, whatever the seats are doing, and it is listed as `unlinked` until an item names it (`update aN --pr`). Issues queue as before, the App bot's own PRs (its fixes, and a release PR with no lease in flight) still queue `auto` as work for a seat to land, a stranger's PR is still held for approval, and dependency bots' PRs are unchanged.
 - Scott's rules are fenced as scott-rules (a2269, Scott 2026-12-03): in the playbook, his dated and attributed decisions (Red Hat routing, his own host sessions, restarting a seat, no second seat on a PR with budget the only escalation, a finding is not work), and in code the second-seat guard (`SECOND_SEAT` through `_next_ready`, its call sites in `_take` and `prime_claim`, the 422 mapping and the checks in `_placed` and `create_item`) with the tests that hold the Desk and the playbook to it. Each fence names the decision it guards; the sdlc gate holds any change inside one for Scott's approval. No rule's wording or behaviour changed.
 - The gate job may mint an OIDC token, so sdlc's scott-rules check can ask the Desk whether Scott approved a fenced rule change (a2271).
 - No second seat on a PR (a2263, Scott 2026-11-28). CI is the merge gate: the sdlc checks plus answered Gatehouse findings, never another seat's review, so the Desk no longer files a second-seat review (a2231, never released) and the `gatehouse` and `gatehouse+ai` tiers only name which CI review runs. Instead it refuses any item that would put a second seat on a PR. An item works on a PR when its `ref`, `subject_key` or `pr` names it; if that PR is already the `pr` of another item and not this item's own, create (`POST /v1/items` and the MCP and CLI paths), assign (named seat, lane pick, the Desk's own assign), claim (seat and Prime) and a `PATCH /v1/items/{id}` that sets `seat`, `pr`, `ref` or `subject_key` answer 422 `second-seat-prohibited`, and a seat's `next` skips the item and takes the next ready one. The item that owns the PR is always allowed, so its fix rounds and reassignments go through. Size never buys a second look either: the only escalation is budget, an item whose burn passes its points going back to Prime under the stop rule.
