@@ -675,3 +675,79 @@ def test_a_typed_prompt_on_an_assigned_auto_item_queues_it_and_opens_scotts(
     assert held["item"] != assigned and (held["status"], held["owner"]) == ("busy", "Scott")
     back = store.get_item(conn, assigned) or {}
     assert (back["state"], back["seat"]) == ("queued", None)
+
+
+DOLZA = "Dolza 1 - Max"
+
+
+def review(conn: sqlite3.Connection, author: str = MINE) -> str:
+    """A queued second-seat review of the author seat's work, filed as the Desk files it."""
+    second = {"of": "a1", "pr": "crunchtools/x#1", "author": author}
+    fields = {"task": "review", "lane": "exedore-max", "mode": "auto", "extra": {"second_seat": second}}
+    with store.transaction(conn):
+        return store.insert_item(conn, fields, "desk")
+
+
+def test_next_never_hands_a_review_to_the_seat_that_wrote_the_work(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    seat(conn, OTHER)
+    switch(client, keys, "on")
+    work = review(conn)
+    assert next_item(client, keys, MINE).status_code == NO_CONTENT
+    assert next_item(client, keys, OTHER).json()["item"]["id"] == work
+
+
+def test_the_author_seat_cannot_claim_or_be_assigned_its_own_review(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    seat(conn, OTHER)
+    work = review(conn)
+    claimed = client.post(f"/v1/items/{work}/claim", headers=keys[MINE])
+    assert claimed.status_code == CONFLICT
+    named = client.post(f"/v1/items/{work}/assign", headers=keys[JOSUI], json={"seat": MINE})
+    assert named.status_code == CONFLICT
+    assert (store.get_item(conn, work) or {})["seat"] is None
+    with pytest.raises(store.Conflict) as refused:
+        dispatch.assign_in(conn, work, {"seat": MINE}, JOSUI)
+    assert refused.value.code == "author"
+
+
+def test_an_assign_naming_only_a_lane_skips_the_author_seat(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    seat(conn, OTHER)
+    backdate(conn, MINE, "2020-01-01T00:00:00Z")  # free longest, so it would be picked first
+    work = review(conn)
+    picked = client.post(f"/v1/items/{work}/assign", headers=keys[JOSUI], json={"lane": "exedore-max"})
+    assert picked.status_code == OK and picked.json()["seat"] == OTHER
+
+
+def test_the_desks_own_assign_never_gives_a_review_to_its_author(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    backdate(conn, MINE, "2020-01-01T00:00:00Z")
+    work = review(conn)
+    old = "2020-01-01T00:00:00Z"
+    conn.execute("UPDATE items SET queued_at = ?, created_at = ? WHERE id = ?", (old, old, work))
+    assert dispatch.auto_assign(conn) == []
+    seat(conn, OTHER)
+    backdate(conn, OTHER, "2020-01-02T00:00:00Z")
+    assert dispatch.auto_assign(conn) == [(work, OTHER)]
+
+
+def test_a_review_is_lent_to_the_other_max_lane_at_once_but_an_ordinary_item_is_not(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, DOLZA, lane="dolza-max")
+    store.create_identity(conn, DOLZA, "seat")
+    keys[DOLZA] = {"Authorization": f"Bearer {auth.mint(conn, DOLZA)[1]}"}
+    switch(client, keys, "on")
+    ordinary = item(client, keys, lane="exedore-max")
+    assert client.post(f"/v1/items/{ordinary}/claim", headers=keys[DOLZA]).status_code == CONFLICT
+    work = review(conn)
+    assert next_item(client, keys, DOLZA).json()["item"]["id"] == work

@@ -49,8 +49,9 @@ multi-agent research system"; Claude Code docs, Agent teams.
   changed unit; wait for its turn to be idle where you can, then restart.
   Restarting is not clearing: `/clear` still follows the rules above.
 - A PR merges once its required sdlc checks pass and every Gatehouse finding
-  is answered. No second-seat review: CI is the merge gate (Scott,
-  2026-11-28). Only Prime merges, releases and deploys.
+  is answered. CI is the merge gate (Scott, 2026-11-28); `gatehouse+ai` work
+  also gets the second-seat review the Desk files (see triage). Only Prime
+  merges, releases and deploys.
 - `manual` items are Scott's: report on them, never nudge, `/cc` or clear them.
 - Never label or comment on an issue for bookkeeping; the Desk is the record.
 - A finding is not work. Prime never files an issue, ticket or sandbox issue to
@@ -563,8 +564,10 @@ ashigaru triage a2105 --hold "outsider PR that touches the release workflow"
   (`triage-held`).
 - **Task**: write it in the Desk's words. The Desk refuses (422) to queue an
   item that still has intake's task, since a source's text is never a brief.
-- **Review** is prescribed here, never a second seat: `gatehouse` below M,
-  `gatehouse+ai` from M and for any dependency bot's PR (`--review` overrides).
+- **Review** is prescribed here: `gatehouse` below M, `gatehouse+ai` from M
+  and for any dependency bot's PR (`--review` overrides). For `gatehouse+ai`,
+  the Desk files the second-seat review itself when the seat's PR opens (size
+  1, any free Max seat but the author's); never create one by hand.
 - **`--summary`** is the item's About: two or three sentences, in /clarify's
   plain words, on what it achieves and why it matters. The Item page shows it
   above the facts. Write it here; `update --summary` fills one in later.

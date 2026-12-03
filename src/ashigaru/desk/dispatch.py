@@ -12,7 +12,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import catalogue, ci, health, intake, machines, store, subjects, sweep, waits, writeback
+from . import catalogue, ci, health, intake, machines, reviews, store, subjects, sweep, waits, writeback
 from . import outcomes as served
 from .ci import Required
 from .model import (
@@ -37,10 +37,12 @@ from .model import (
 PICK_SEAT = """
     SELECT name FROM seats
     WHERE lane = :lane AND status = 'free' AND owner IS NULL AND turn = 'idle' AND lease_until >= :now
+      AND name IS NOT :barred
     ORDER BY since, name
     LIMIT 1
 """
-"""The seat an assign picks: free, unheld, idle and up (its lease live), free longest."""
+"""The seat an assign picks: free, unheld, idle and up (its lease live), free longest, and not the
+author of the second-seat review it picks for (`barred`)."""
 
 WAITING_ON = f"""
     SELECT value FROM json_each(:after)
@@ -100,8 +102,11 @@ AUTODISPATCH = "autodispatch"
 NEXT_READY = f"""
     SELECT * FROM items
     WHERE {store.OPEN} AND state = 'queued' AND seat IS NULL AND mode = 'auto'
-      AND (lane = :lane OR lane = :lends AND coalesce(queued_at, created_at) <= :lent_before)
+      AND (lane = :lane OR lane = :lends AND (
+          coalesce(queued_at, created_at) <= :lent_before OR json_extract(extra, '$.second_seat') IS NOT NULL
+      ))
       AND wrap IS NULL
+      AND (:seat IS NULL OR json_extract(extra, '$.second_seat.author') IS NOT :seat)
       AND NOT EXISTS (
           SELECT 1 FROM json_each(items.after)
           WHERE value NOT IN ({store.SETTLED})
@@ -110,7 +115,8 @@ NEXT_READY = f"""
     LIMIT 1
 """
 """What a free seat in the lane claims: the oldest queued auto item, not being wrapped, whose `after`
-items are settled (done or landed), its own lane's before one the other Max lane lends it (`LENDS`).
+items are settled (done or landed), its own lane's before one the other Max lane lends it (`LENDS`,
+a second-seat review at once), never a second-seat review of the seat's own work (reviews.py).
 A wrapping item `_ready` refuses must not head the lane, or no item behind it is claimed."""
 LENDS: dict[str, str] = {Lane.DOLZA_MAX: Lane.EXEDORE_MAX, Lane.EXEDORE_MAX: Lane.DOLZA_MAX}
 """The lane whose queued items a free seat in this one may take once they have waited LEND_AFTER: the
@@ -124,11 +130,11 @@ ASSIGN_AFTER = timedelta(minutes=10)
 FREE_SEAT = """
     SELECT name FROM seats
     WHERE lane = :lane AND status = 'free' AND owner IS NULL AND turn = 'idle' AND lease_until >= :now
-      AND since <= :before
+      AND since <= :before AND name IS NOT :barred
     ORDER BY since, name
     LIMIT 1
 """
-"""PICK_SEAT's seat, free since `before`."""
+"""PICK_SEAT's seat, free since `before`, and not `barred`."""
 HANDED = """
     SELECT e.source FROM events e
     WHERE e.item_id = :item AND json_extract(e.patch, '$.state') = 'assigned'
@@ -267,18 +273,23 @@ UNREADY = frozenset({State.TRIAGE, State.PROPOSED})
 """States nothing assigns or claims: triage moves an item to queued (ready) first."""
 
 
-def _next_ready(conn: sqlite3.Connection, lane: str, when: datetime) -> sqlite3.Row | None:
-    """NEXT_READY for a free seat in the lane at `when`."""
+def _next_ready(
+    conn: sqlite3.Connection, lane: str, when: datetime, seat: str | None = None
+) -> sqlite3.Row | None:
+    """NEXT_READY for a free seat in the lane at `when`: `seat`, when it is named."""
     found: sqlite3.Row | None = conn.execute(
-        NEXT_READY, {"lane": lane, "lends": LENDS.get(lane), "lent_before": stamp(when - LEND_AFTER)}
+        NEXT_READY,
+        {"lane": lane, "lends": LENDS.get(lane), "lent_before": stamp(when - LEND_AFTER), "seat": seat},
     ).fetchone()
     return found
 
 
 def _lent(item: dict[str, Any], lane: str, when: datetime) -> bool:
-    """The other Max lane lends the item to a seat in this one: it has waited LEND_AFTER."""
+    """The other Max lane lends the item to a seat in this one: it has waited LEND_AFTER, or it is a
+    second-seat review."""
     waited = item["queued_at"] or item["created_at"]
-    return LENDS.get(lane) == item["lane"] and waited <= stamp(when - LEND_AFTER)
+    second = "second_seat" in (item["extra"] or {})
+    return LENDS.get(lane) == item["lane"] and (second or waited <= stamp(when - LEND_AFTER))
 
 
 def _ready(conn: sqlite3.Connection, item: dict[str, Any]) -> None:
@@ -381,6 +392,11 @@ def _take(
 ) -> None:
     """The seat takes the item, in its current session's epoch; `source` says how (`next` for a claim
     the seat's next turn must acknowledge)."""
+    if seat["name"] == reviews.author(item):
+        raise store.Conflict(
+            f"{item['id']} is the second-seat review of {seat['name']}'s own work; another seat takes it",
+            "author",
+        )
     fields = {"seat": seat["name"], "state": State.ASSIGNED, "epoch": seat["epoch"]}
     if item["lane"] is None and seat["lane"] is not None:
         fields["lane"] = seat["lane"]
@@ -391,7 +407,8 @@ def _pick(conn: sqlite3.Connection, item_id: str, lane: str | None) -> str:
     """The seat an assign naming none gets: PICK_SEAT's in the lane; Conflict when there is none."""
     if lane is None:
         raise store.Conflict(f"{item_id} has no lane to pick a seat by; name a seat or a lane")
-    picked = conn.execute(PICK_SEAT, {"lane": lane, "now": store.now()}).fetchone()
+    barred = reviews.author(store.get_item(conn, item_id) or {})
+    picked = conn.execute(PICK_SEAT, {"lane": lane, "now": store.now(), "barred": barred}).fetchone()
     if picked is None:
         raise store.Conflict(f"no free seat in lane {lane}")
     return str(picked[0])
@@ -612,7 +629,7 @@ def _waiting_seat(conn: sqlite3.Connection, seat: str, own: Own | None = None) -
         raise store.Conflict(f"seat {seat!r} has no lane; Josui sets it before it can claim", "no-lane")
     if wrapping or row["turn"] != Turn.IDLE or not autodispatch(conn):
         return None
-    return _next_ready(conn, row["lane"], datetime.now(UTC))
+    return _next_ready(conn, row["lane"], datetime.now(UTC), seat)
 
 
 def _idle_on(
@@ -801,10 +818,13 @@ def auto_assign(conn: sqlite3.Connection, at: datetime | None = None) -> list[tu
         found = _next_ready(conn, lane, when)
         if found is None or (found["queued_at"] or found["created_at"]) > before:
             continue
-        picked = conn.execute(FREE_SEAT, {"lane": lane, "now": stamp(when), "before": before}).fetchone()
+        item = store.decode(found)
+        barred = reviews.author(item)
+        picked = conn.execute(
+            FREE_SEAT, {"lane": lane, "now": stamp(when), "before": before, "barred": barred}
+        ).fetchone()
         if picked is None:
             continue
-        item = store.decode(found)
         _ready(conn, item)
         _take(conn, item, _free(store.get_seat(conn, picked[0]), picked[0]), "desk", AUTOASSIGN)
         given.append((item["id"], picked[0]))
