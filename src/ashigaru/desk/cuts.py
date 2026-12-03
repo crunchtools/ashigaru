@@ -21,9 +21,9 @@ off). Each pass, for a forge that cuts (forges.Cutting):
 2. Merge. A lease the Desk took whose claimed release PR (releases.claim) is open, out of draft and
    green on every check the Desk holds is read back and merged, pinned to its head, when it comes
    from `ashigaru/release-<version>` in the repo itself (never a fork's branch of that name), every
-   check its base branch requires has passed, nobody flagged it (FLAGS) and nobody's latest review
-   requests changes. The line cap and the trusted
-   author of automerge.py do not apply: the bot wrote it from the CHANGELOG. Each judgment is kept on
+   check its base branch requires has passed, nobody flagged it (FLAGS), nobody's latest review
+   requests changes, and its author is a bot that may write to the repo (the App's own). The line
+   cap of automerge.py does not apply: the bot wrote it from the CHANGELOG. Each judgment is kept on
    the lease (`judged` {sha, at, why}); a head is judged again once another check lands on it. A
    merge ends the lease `merged` at once; sdlc's `write` job tags it.
 3. Hand over. Once a lease the Desk took has ended merged, the commit its PR merged as is read
@@ -73,6 +73,8 @@ DRAINING = (State.QUEUED, State.TRIAGE, State.ASSIGNED, State.WORKING)
 HANDED = timedelta(days=7)
 """How long after a lease merged the Desk still reads its commit."""
 BRANCH = "ashigaru/release-{version}"
+BOT = "[bot]"
+"""A release PR's author is an App's bot that may write to the repo, as intake's lease_of claims one."""
 FEATURE = re.compile(r"^### (?:Added|Changed|Deprecated)\b", re.MULTILINE)
 BREAKING = re.compile(r"\bBREAKING\b|^### Removed\b", re.MULTILINE)
 NOT_GREEN = ", ".join(f"'{verdict}'" for verdict in sorted(ci.NOT_GREEN))
@@ -284,6 +286,8 @@ def _merge(conn: sqlite3.Connection, forge: Cutting, token: Token, row: sqlite3.
             LOG.warning("required checks of %s unread: %s", row["pr"], writeback.failed(error))
             required = None
         why = refusal(pull, repo, row["sha"], row["version"], required)
+        if why is None and not (pull.author.endswith(BOT) and forge.may_write(repo, pull.author, token)):
+            why = f"its author {pull.author} is not the release bot"
     if why is None and not forge.merge(repo, number, row["sha"], token):
         why = "the forge would not merge it"
     with store.transaction(conn):
@@ -294,14 +298,21 @@ def _merge(conn: sqlite3.Connection, forge: Cutting, token: Token, row: sqlite3.
     return why is None
 
 
-def _commits(conn: sqlite3.Connection, forge: Cutting, token: Token, started: datetime) -> None:
-    """Read the commit each merged lease's PR merged as."""
+def _commits(conn: sqlite3.Connection, forge: Cutting, token: Token, started: datetime) -> list[str]:
+    """Read the commit each merged lease's PR merged as; returns what failed, by PR."""
     since = (started - HANDED).strftime("%Y-%m-%dT%H:%M:%SZ")
+    errors = []
     for row in conn.execute(UNREAD, {"since": since}).fetchall():
         where = forge.locate(row["pr"])
-        if where is not None and (commit := forge.merged_commit(*where, token)):
+        try:
+            commit = forge.merged_commit(*where, token) if where else None
+        except (OSError, ValueError) as error:
+            errors.append(f"merged commit of {row['pr']}: {writeback.failed(error)}")
+            continue
+        if commit:
             with store.transaction(conn):
                 conn.execute(SET_COMMIT, (commit, row["id"]))
+    return errors
 
 
 def services(conn: sqlite3.Connection) -> dict[str, str]:
@@ -359,10 +370,7 @@ def release(conn: sqlite3.Connection, forge: Cutting, token: Token) -> tuple[lis
                 done.append(row["pr"])
         except (OSError, ValueError) as error:
             errors.append(f"merge {row['pr']}: {writeback.failed(error)}")
-    try:
-        _commits(conn, forge, token, started)
-    except (OSError, ValueError) as error:
-        errors.append(f"merged commits: {writeback.failed(error)}")
+    errors += _commits(conn, forge, token, started)
     return done, errors
 
 

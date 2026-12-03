@@ -50,6 +50,7 @@ class Forge(GitHub):
         self.requires: dict[str, Verdict] = {"sdlc ci": Verdict.SUCCESS}
         self.merged: list[tuple[str, int, str]] = []
         self.trees = 0
+        self.writer = True
 
     def released_at(self, repo: str, token: Any) -> str | None:
         return self.since
@@ -74,6 +75,9 @@ class Forge(GitHub):
 
     def required(self, repo: str, sha: str, branch: str | None, token: Any) -> tuple[str, dict[str, Verdict]]:
         return branch or "main", self.requires
+
+    def may_write(self, repo: str, account: str, token: Any) -> bool:
+        return self.writer
 
     def merge(self, repo: str, number: int, sha: str, token: Any) -> bool:
         self.merged.append((repo, number, sha))
@@ -263,6 +267,7 @@ def test_a_refused_dispatch_ends_the_lease(client: TestClient, conn: sqlite3.Con
         ({"head_ref": "ashigaru/release-1.3.1"}, {}, "it is not from ashigaru/release-1.3.0"),
         ({"head_repo": "someone/widgets"}, {}, f"its branch is not in {REPO}: a fork's"),
         ({"head_repo": None}, {}, f"its branch is not in {REPO}: a fork's"),
+        ({"author": "a-writer"}, {}, "its author a-writer is not the release bot"),
         ({"labels": frozenset({"needs-human"})}, {}, "flagged needs-human"),
         ({}, {"sdlc ci": Verdict.FAILURE}, "required checks not green: sdlc ci"),
         ({"changes_requested": frozenset({"a"})}, {}, "changes requested by a"),
