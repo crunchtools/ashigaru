@@ -27,13 +27,6 @@ seat_ssh_from:
   server1: 192.0.2.20
   desk1: 192.0.2.20
 
-# The fence: "address . port" pairs this host's seats may ssh to, a list per
-# class. They encode the server boundary, not billing: desk1 is a desktop, so
-# both lists reach every desktop in seat_desktops; a server's never reach one.
-seat_fence_ssh:
-  max: ["192.0.2.1 . 22", "192.0.2.20 . 22"]
-  vertex: ["192.0.2.1 . 22", "192.0.2.20 . 22", "203.0.113.7 . 22"]
-
 # Optional: host keys every seat of this host trusts, as known_hosts lines,
 # kept in seat_ssh_config_dir/known_hosts. Seats have no DNS, so a name they
 # ssh to by name also needs its kind's add_hosts.

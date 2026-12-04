@@ -23,9 +23,6 @@ seat_pasta_options: [--address, 10.0.2.15, --netmask, "24", --gateway, 10.0.2.2,
 # Seats reach the VM's own sshd from its own address.
 seat_ssh_from:
   vm: "{{ lookup('env', 'ASHIGARU_VM') }}"
-seat_fence_ssh:
-  max: ["{{ lookup('env', 'ASHIGARU_VM') }} . 22"]
-  vertex: ["{{ lookup('env', 'ASHIGARU_VM') }} . 22"]
 # No lane: a test seat must never be handed real work.
 seat_kinds:
   max:

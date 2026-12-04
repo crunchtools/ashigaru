@@ -130,12 +130,7 @@ class GrantTest(unittest.TestCase):
 
 
 class FenceConfigTest(unittest.TestCase):
-    GOOD = (
-        "SEAT_GATEWAY=10.0.0.55\n"
-        "SEAT_SSH_MAX=10.0.0.1 . 22422, 10.0.0.20 . 22\n"
-        "SEAT_SSH_VERTEX=10.0.0.1 . 22422, 10.0.0.20 . 22, 10.0.0.10 . 22\n"
-        "SEAT_PROBE_IMAGE=quay.io/example/claude:latest\n"
-    )
+    GOOD = "SEAT_GATEWAY=10.0.0.55\nSEAT_PROBE_IMAGE=quay.io/example/claude:latest\n"
 
     def ruleset(self, conf: str, cls: str) -> subprocess.CompletedProcess:
         path = Path(tempfile.mkdtemp()) / "seat-fence.conf"
@@ -144,11 +139,39 @@ class FenceConfigTest(unittest.TestCase):
         argv = ["bash", str(FILES / "seat-fence-load"), cls, "--print"]
         return subprocess.run(argv, env=env, capture_output=True, text=True)
 
-    def test_each_billing_gets_its_own_ssh_targets(self) -> None:
-        max_rules = self.ruleset(self.GOOD, "max").stdout
-        self.assertIn("elements = { 10.0.0.1 . 22422, 10.0.0.20 . 22 }", max_rules)
-        self.assertIn("10.0.0.10 . 22 }", self.ruleset(self.GOOD, "vertex").stdout)
-        self.assertIn("ip daddr 10.0.0.55 tcp dport { 8019, 8021 } accept", max_rules)
+    def test_the_ruleset_reaches_only_the_gateway_and_has_no_ssh(self) -> None:
+        for cls in ("max", "vertex"):
+            rules = self.ruleset(self.GOOD, cls).stdout
+            output = rules.split("chain output {", 1)[1].split("}\n", 1)[0]
+            rule_lines = [
+                x.strip() for x in output.splitlines() if x.strip() and not x.strip().startswith("type ")
+            ]
+            self.assertEqual(
+                rule_lines,
+                [
+                    'oif "lo" accept',
+                    "ct state established,related accept",
+                    "ip daddr 10.0.0.55 tcp dport { 8019, 8021 } accept",
+                    "counter jump refuse",
+                ],
+                cls,
+            )
+            self.assertNotIn("ssh_hosts", rules, cls)
+            self.assertNotIn("set ", rules, cls)
+            self.assertNotIn("10.0.0.1 ", rules, cls)
+
+    def test_max_and_vertex_differ_only_in_their_comments(self) -> None:
+        def code(cls: str) -> list[str]:
+            out = self.ruleset(self.GOOD, cls).stdout
+            return [x for x in out.splitlines() if not x.strip().startswith("#")]
+
+        self.assertEqual(code("max"), code("vertex"))
+
+    def test_a_stale_config_with_ssh_lines_still_loads(self) -> None:
+        stale = self.GOOD + "SEAT_SSH_MAX=10.0.0.1 . 22\nSEAT_SSH_VERTEX=10.0.0.1 . 22\n"
+        r = self.ruleset(stale, "max")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("10.0.0.1 ", r.stdout)
 
     def test_the_old_class_names_still_work(self) -> None:
         self.assertEqual(self.ruleset(self.GOOD, "dmax").stdout, self.ruleset(self.GOOD, "max").stdout)

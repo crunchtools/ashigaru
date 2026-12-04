@@ -107,16 +107,17 @@ Groups: `seat_hosts` run seats; `servers` take seat logins but run none;
 documented in `inventory.example/`. The ones every seat host needs:
 `seat_user`, `seat_network`, `seat_gateway`, `seat_gateway_unit`,
 `seat_gateway_profiles`, `seat_services_dir` and its siblings, `seat_pools`,
-`seat_fence_ssh`, `seat_ssh_from`, `seat_kinds`; and in `all`,
+`seat_ssh_from`, `seat_kinds`; and in `all`,
 `seat_desktops`, `seat_access_targets` and `seat_root_from`.
 
-Seat ssh is bounded by the server a seat runs on, not by its billing. Seats on
-a desktop (`seat_desktops`: Dolza, breetai) may ssh into every desktop; seats
-on any other host (Exedore, gloval) never may. Each host's `seat_fence_ssh`
-lists encode that, and `host.yml` fails when a desktop's lists miss a desktop,
-another host's lists name one, or `seat_access_targets` names one. The seat
-role never writes or removes a key on a desktop; gloval and Exedore stay
-`seat_access_targets`' to manage.
+A seat's fence lets it reach only its gateway (`:8019`, `:8021`); its ssh goes
+through the gateway's ssh egress as `CONNECT host:port`. Which servers a seat
+reaches is the gateway's per-profile ssh grants (with host-key pins) and the
+keys `seat-ssh` in crunchtools/josui writes, not this repo. `seat_fence_ssh` is
+gone: `seat_host` fails while a host still defines it. `host.yml` also fails
+when `seat_access_targets` names a desktop. The seat role never writes or
+removes a key on a desktop; gloval and Exedore stay `seat_access_targets'` to
+manage.
 
 ## Not yet
 
