@@ -323,7 +323,7 @@ def test_the_timer_retries_a_skipped_startup_once_the_lease_could_lapse(
 
 
 def test_a_permission_check_cut_short_is_that_subjects_error_and_the_search_goes_on(
-    conn: sqlite3.Connection, db: Path
+    conn: sqlite3.Connection, db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Cut(FakeForge):
         def may_write(self, repo: str, account: str, token: Token) -> bool:
@@ -338,6 +338,8 @@ def test_a_permission_check_cut_short_is_that_subjects_error_and_the_search_goes
         Found(subject(1, author="reader", updated_at=recent), "MEMBER", ""),
         Found(subject(2, author="fatherlinux"), "MEMBER", ""),
     ]
+    # The Desk's clock reads to the second: each run gets its own, so oldest-first is the order.
+    monkeypatch.setattr(store, "now", lambda: "2026-11-19T11:00:00Z")
     run = sweeping(db, Cut(hits=hits))
     assert run["error"] == "crunchtools/x#1: may reader write? IncompleteRead"
     keys = {row["subject_key"] for row in store.list_items(conn)}
@@ -345,10 +347,11 @@ def test_a_permission_check_cut_short_is_that_subjects_error_and_the_search_goes
     assert [row["subject_key"] for row in intake.unlinked(conn)] == ["crunchtools/x#2"]
     assert (store.get_mark(conn, sweep.MARK) or {})["value"] == recent, "held at the deferred hit"
     answered = FakeForge({2: hits[1].item}, hits, writers=frozenset({"fatherlinux", "reader"}))
+    monkeypatch.setattr(store, "now", lambda: "2026-11-19T11:00:01Z")
     sweeping(db, answered)
     assert answered.searched[-1] == overlap, "the next run reads the deferred hit again"
     assert store.list_items(conn) == [], "writers' PRs naming no item are listed, never queued"
-    assert [row["subject_key"] for row in intake.unlinked(conn)] == ["crunchtools/x#1", "crunchtools/x#2"]
+    assert [row["subject_key"] for row in intake.unlinked(conn)] == ["crunchtools/x#2", "crunchtools/x#1"]
 
 
 def test_a_hit_deferred_for_a_day_no_longer_holds_the_mark(conn: sqlite3.Connection, db: Path) -> None:
