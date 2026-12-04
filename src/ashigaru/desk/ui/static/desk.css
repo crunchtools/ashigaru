@@ -8,7 +8,7 @@
   --rule: #d5dbe3;
   --ai: #2b4c7e;          /* aizome indigo: the one accent */
   --ai-wash: #e3eaf5;
-  --seal: #b23a2a;        /* cinnabar: only for the seal on shipped work */
+  --seal: #2f7a4f;        /* green: the seal on shipped work reads as done, not broken */
   --ok: #2f7a4f; --ok-wash: #e2f1e8;
   --warn: #a5650b; --warn-wash: #fbefd9;
   --bad: #b3362b; --bad-wash: #f8e1de;
@@ -22,14 +22,14 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --paper: #10151c; --sheet: #18202a; --ink: #e6ebf1; --ink-2: #9aa6b5; --rule: #2b3542;
-    --ai: #8fb0e6; --ai-wash: #1f2c40; --seal: #e0705d;
+    --ai: #8fb0e6; --ai-wash: #1f2c40; --seal: #6cc394;
     --ok: #6cc394; --ok-wash: #17301f; --warn: #e3a64a; --warn-wash: #33260f; --bad: #ef7f72; --bad-wash: #3a1a17; --idle: #8a95a4;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --paper: #10151c; --sheet: #18202a; --ink: #e6ebf1; --ink-2: #9aa6b5; --rule: #2b3542;
-  --ai: #8fb0e6; --ai-wash: #1f2c40; --seal: #e0705d;
+  --ai: #8fb0e6; --ai-wash: #1f2c40; --seal: #6cc394;
   --ok: #6cc394; --ok-wash: #17301f; --warn: #e3a64a; --warn-wash: #33260f; --bad: #ef7f72; --bad-wash: #3a1a17; --idle: #8a95a4;
 }
 * { box-sizing: border-box; }
