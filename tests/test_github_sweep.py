@@ -232,3 +232,16 @@ def test_subject_a_404_is_gone_not_an_error(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(github.urllib.request, "urlopen", refuse)
     with pytest.raises(Gone):
         github.FORGE.subject(REPO, 7, "token")
+
+
+def test_subject_a_404_on_the_pull_request_read_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """a2309: a PR takes a second read; a 404 there is `Gone` too, not an error."""
+
+    def route(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        if "/pulls/" in request.full_url:
+            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), None)
+        return io.BytesIO(json.dumps({"number": 7, "pull_request": {}}).encode())
+
+    monkeypatch.setattr(github.urllib.request, "urlopen", route)
+    with pytest.raises(Gone):
+        github.FORGE.subject(REPO, 7, "token")

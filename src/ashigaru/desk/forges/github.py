@@ -125,6 +125,16 @@ def _get(url: str, token: Token, timeout: int = 5) -> Any:
         return json.load(response)
 
 
+def _read_subject(url: str, repo: str, number: int, token: Token) -> Any:
+    """One read of a subject, issue or PR detail alike: a 404 is `Gone`, any other failure raises."""
+    try:
+        return _get(url, token, SWEEP_TIMEOUT)
+    except urllib.error.HTTPError as error:
+        if error.code == NOT_FOUND:
+            raise Gone(f"{repo}#{number} is gone: the forge answered 404") from error
+        raise
+
+
 def _items(found: Any, key: str | None = None) -> list[Mapping[str, Any]]:
     """The mappings in a list (or in `found[key]`); anything else is skipped."""
     if key is not None:
@@ -527,17 +537,12 @@ class GitHub:
         if not (token and REPO.match(repo)):
             raise ValueError("a repo as owner/name and a token are needed")
         base = f"{API}/repos/{repo}"
-        try:
-            found = _get(f"{base}/issues/{int(number)}", token, SWEEP_TIMEOUT)
-        except urllib.error.HTTPError as error:
-            if error.code == NOT_FOUND:
-                raise Gone(f"{repo}#{number} is gone: the forge answered 404") from error
-            raise
+        found = _read_subject(f"{base}/issues/{int(number)}", repo, number, token)
         if not isinstance(found, Mapping):
             raise ValueError("the issue is not an object")
         if "pull_request" not in found:
             return _item(found, repo, Kind.OUTCOME, "issue", merged_in=None)
-        pull = _get(f"{base}/pulls/{int(number)}", token, SWEEP_TIMEOUT)
+        pull = _read_subject(f"{base}/pulls/{int(number)}", repo, number, token)
         if not isinstance(pull, Mapping):
             raise ValueError("the pull request is not an object")
         return _item(pull, repo, Kind.STORY, "pull_request", merged_in=pull)

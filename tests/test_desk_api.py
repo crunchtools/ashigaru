@@ -492,6 +492,22 @@ def test_closing_an_item_is_refused_while_its_pr_is_open(
     assert client.get(path, headers=keys[JOSUI]).json()["state"] == "queued"
 
 
+def test_a_seat_cannot_force_its_item_closed_over_an_open_pr(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """Only an admin closes: a seat's force and reason change nothing (SEAT_STATES)."""
+    held = {"task": "t", "pr": "o/r#9", "seat": SEAT, "state": "working"}
+    path = f"/v1/items/{record(client, held).json()['id']}"
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, source, seen_at)"
+        " VALUES ('o/r#9', 'o/r', 'story', 'open', 'test', 'x')"
+    )
+    for closing in ("done", "wontdo"):
+        body = {"state": closing, "force": True, "reason": "mine to close"}
+        assert client.patch(path, headers=keys[SEAT], json=body).status_code == FORBIDDEN
+    assert client.get(path, headers=keys[JOSUI]).json()["state"] == "working"
+
+
 def test_a_force_without_a_reason_does_not_pass_an_open_pr(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:

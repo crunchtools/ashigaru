@@ -509,7 +509,7 @@ clear back to the seat.
 
 A stray open PR no open item holds sits in the board's stranded PRs list for Prime to merge or
 close. When it is neither (a bot's, a duplicate, someone else's to land), drop it for good:
-`ashigaru dismiss crunchtools/x#12 --reason "superseded by #14"`. The Desk refuses (409 `held`)
+`ashigaru dismiss example/repo#12 --reason "superseded by #14"`. The Desk refuses (409 `held`)
 while an open item holds the PR, 404 for a PR it has never seen, 422 for an empty reason. The
 dismissal survives the sweep re-reading the PR. The sweep also forgets a PR or issue the forge
 now answers 404 for.
