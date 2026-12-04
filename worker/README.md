@@ -77,6 +77,15 @@ Each host's registry (`/etc/ashigaru/seats/<name>.json`) is the record of its
 seats; `seats.tsv`, which the fence check reads, is generated from it. A new
 seat kind is a new `seat_kinds` entry; a new host is a new `host_vars` file.
 
+Skills: every seat mounts `seat_skills_dir` read-only and only relinks it, so
+something else has to keep it current. With `seat_skills_sync: true`,
+host.yml installs a user oneshot (`ashigaru-skills-sync`) that every seat
+starts before it runs, running the seat image's `claude-skills-sync` against
+the checkout: it clones an empty directory and fast-forwards a checkout to `seat_skills_url`'s default branch,
+never merging a diverged one. Leave it false only where a Prime already writes
+the checkout (Dolza's Josui Prime); a host with neither runs its seats on the
+skills it started with.
+
 The root-owned tools go to `/var/lib/ashigaru/libexec`, labelled `bin_t` by a
 local fcontext rule, never `/usr/local/libexec`: on an image-mode host that is
 read-only image content, and a copy made under `bootc usr-overlay` is gone at
