@@ -143,7 +143,7 @@ says. The board's stations and an item's step bar both come from it; the board's
 only the done items of the last 24 hours."""
 STEP_OF = {state: i for i, (_, states, _) in enumerate(STAGES) for state in states}
 HOT = ("Working", "Finished")
-WORKING = STAGES[3][1]
+WORKING = next(states for label, states, _ in STAGES if label == "Working")
 """The states of the Working station: Scott's sessions in them go to the Your sessions strip."""
 SHIPPED = "Shipped Recently (24 Hours)"
 """The board's last station: its done items carry the seal."""
@@ -406,9 +406,9 @@ def _waiter(item: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
     """One WAITING row, the whole item as the check table read it. An open PR whose items closed has
     no item (no state): it links to the forge and carries its title."""
     found = item.get("state") is not None
-    hidden = found and private(item, owned)
+    hidden = found and private(item)
     shown = _clip(_title(item), TITLE_WIDTH) if item.get("task") else ""
-    task = _private_title(item, owned) if found and untitled(item, owned) else shown
+    task = _private_title(item, owned) if found and untitled(item) else shown
     return {
         "id": item["id"],
         "href": f"/ui/items/{item['id']}" if found else _forge_url(item["id"], "pull") or "/ui",
@@ -427,7 +427,7 @@ def _session(
         "id": row["id"],
         "href": f"/ui/items/{row['id']}",
         "seat": _seat_label(row["seat"]),
-        "title": _private_title(row, owned) if untitled(row, owned) else _clip(_title(row), TITLE_WIDTH),
+        "title": _private_title(row, owned) if untitled(row) else _clip(_title(row), TITLE_WIDTH),
         "turn": {"text": "active", "tone": "ok"} if active else {"text": "idle", "tone": "idle"},
     }
 
@@ -488,7 +488,7 @@ def _card(
     pill = next((shown for applies, shown in pills if applies), sized)
     return {
         "id": row["id"],
-        "title": _private_title(row, owned) if untitled(row, owned) else _clip(_title(row), TITLE_WIDTH),
+        "title": _private_title(row, owned) if untitled(row) else _clip(_title(row), TITLE_WIDTH),
         "href": f"/ui/items/{row['id']}",
         "seat": f"Blocked on {waits_on(row)}"
         if state == State.BLOCKED
@@ -497,7 +497,7 @@ def _card(
         else None,
         "pill": pill,
         "light": _light(conn, row, roster.get(row.get("seat") or "")),
-        "now": _now(conn, row, roster.get(row.get("seat") or ""), private(row, owned)),
+        "now": _now(conn, row, roster.get(row.get("seat") or ""), private(row)),
         "meter": meter,
         "sealed": sealed,
     }
@@ -546,16 +546,16 @@ def _now(
     return {"text": found["now"], "age": _age(found["now_at"])} if found["now"] else None
 
 
-def private(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
+def private(row: Mapping[str, Any]) -> bool:
     """Red Hat work: in the Vertex lane or on a Vertex seat. Everything else, Scott's own typed prompt
     on a Max seat included, shows its text."""
     seat = row.get("seat") or ""
     return row.get("lane") == Lane.VERTEX or seat.endswith(VERTEX_SEAT)
 
 
-def untitled(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
+def untitled(row: Mapping[str, Any]) -> bool:
     """Work whose card hides its task: Red Hat work, or work with no task to show."""
-    return private(row, owned) or not row.get("task")
+    return private(row) or not row.get("task")
 
 
 def his_session(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
@@ -653,7 +653,7 @@ def _need_href(need: Mapping[str, Any], row: Mapping[str, Any] | None) -> str:
 def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: set[str]) -> dict[str, Any]:
     """What a NEEDS YOU row says: nothing of Scott's own sessions, a held subject's title and source,
     else the task and why it waits."""
-    if need.get("seat") in owned or need["why"] == "waiting" or private(row or need, owned):
+    if need.get("seat") in owned or need["why"] == "waiting" or private(row or need):
         seat = need.get("seat")
         return {"text": f"{_seat_label(seat)}: {PRIVATE.lower()}" if seat else PRIVATE_ITEM, "source": None}
     if row is not None and held(row):
@@ -675,7 +675,7 @@ def offered(
     lane, a note or a seat), and the inline `confirm` it takes when it closes the item or takes it
     from a seat."""
     state, extra = row["state"], row.get("extra") or {}
-    named = _private_title(row, owned) if private(row, owned) else _clip(_title(row), TITLE_WIDTH)
+    named = _private_title(row, owned) if private(row) else _clip(_title(row), TITLE_WIDTH)
     lane = LANES.get(row.get("lane") or "", row.get("lane") or "its lane")
     holder = _seat_label(row["seat"]) if row.get("seat") else None
     awaiting = extra.get("triage", {}).get("awaiting") if state == State.TRIAGE else None
@@ -760,7 +760,7 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
     (found,) = catalogue.annotate(conn, [found])
     roster = _roster(conn)
     owned = _owners(roster)
-    hidden = private(found, owned)
+    hidden = private(found)
     holder = roster.get(found.get("seat") or "")
     events = [_event(event, hidden) for event in store.latest_events(conn, found["id"], HISTORY)]
     return {
@@ -769,7 +769,7 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
             "version": found["version"],
             "actions": offered(conn, found, owned),
             "repo": None if hidden else found["repo"],
-            "title": _private_title(found, owned) if untitled(found, owned) else _title(found),
+            "title": _private_title(found, owned) if untitled(found) else _title(found),
             "about": None if hidden else found.get("summary"),
             "question": None if hidden else _question(found),
             "where": None if hidden else _where(conn, found),
@@ -986,7 +986,7 @@ def seats(conn: sqlite3.Connection) -> dict[str, Any]:
 def _seat(seat: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     work = tasks.get(seat["item"] or "", {})
     if seat["owner"]:
-        shown = work and not untitled(work, {seat["name"]})
+        shown = work and not untitled(work)
         pill, task = {"text": "manual", "tone": "ai"}, _clip(work["task"], TITLE_WIDTH) if shown else PRIVATE
     elif seat["missing"]:
         pill = {"text": "missing", "tone": "idle"}
@@ -995,11 +995,7 @@ def _seat(seat: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]]) -> di
         pill, task = {"text": "free", "tone": "ok"}, "Waiting for work"
     else:
         pill = _busy_pill(seat, work)
-        task = (
-            _private_title(work)
-            if private(work, set())
-            else _clip(work.get("task") or "Working", TITLE_WIDTH)
-        )
+        task = _private_title(work) if private(work) else _clip(work.get("task") or "Working", TITLE_WIDTH)
     used, window = seat.get("context_used"), seat.get("context_window")
     pct = round(100 * used / window) if used is not None and window else None
     seen = _age(seat.get("updated_at"))
