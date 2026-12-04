@@ -345,41 +345,23 @@ def test_a_private_item_no_seat_holds_reads_as_yours(ui: TestClient, seeded: dic
 
 
 def test_manual_sessions_are_not_reminders_on_the_board(ui: TestClient, seeded: dict[str, str]) -> None:
-    """Scott works his manual sessions as he has time: no NEEDS YOU row for a seat's question, but
-    the Your sessions strip lists his session and the Seats page lists his seat."""
+    """Scott works his manual sessions as he has time: no NEEDS YOU row for a seat's question, and
+    the Seats page lists his seat."""
     page = body(ui, "/ui")
     assert "A seat asked you a question" not in page
-    strip = page.split('class="sessions"', 1)[1].split('class="pipe"', 1)[0]
-    assert f'href="/ui/items/{seeded["mine"]}"' in strip and "Manual session" in strip
     assert "Manual session" in body(ui, "/ui/seats")
 
 
-def test_scotts_sessions_sit_in_their_strip_not_in_working(ui: TestClient, conn: sqlite3.Connection) -> None:
-    """Each of Scott's sessions is one line in Your sessions: seat, title (his prompt on a Max seat, the
-    private label on a Vertex one) and idle or active. Working keeps only the fleet's cards."""
+def test_scotts_sessions_stay_off_the_board(ui: TestClient, conn: sqlite3.Connection) -> None:
+    """Scott's own sessions are neither a strip nor Working cards; the board shows the fleet's work."""
     up_seat(conn, HOLDER, lane=WORKING_LANE, turn="active")
-    up_seat(conn, "Dolza 1 - Vertex", lane="vertex", turn="idle")
     up_seat(conn, "Exedore 2 - Max", lane=WORKING_LANE)
-    max_hold = put(
-        conn, task="Tidy my dotfiles", state="working", mode="manual", lane=WORKING_LANE, seat=HOLDER
-    )
-    vertex_hold = put(
-        conn, task="SECRET-TASK-RH", state="working", mode="manual", lane="vertex", seat="Dolza 1 - Vertex"
-    )
+    mine = put(conn, task="Tidy my dotfiles", state="working", mode="manual", lane=WORKING_LANE, seat=HOLDER)
     fleet = put(conn, task="Retry PyPI timeouts", state="working", mode="auto", seat="Exedore 2 - Max")
     page = body(ui, "/ui")
-    strip = page.split('class="sessions"', 1)[1].split('class="pipe"', 1)[0]
-    pipe = page.split('class="pipe"', 1)[1]
-    assert "Your sessions" in page
-    lines = dict(re.findall(r'href="/ui/items/(a\d+)">(.*?)</a>', strip))
-    assert set(lines) == {max_hold, vertex_hold}
-    assert "Exedore 1 · Max" in lines[max_hold] and "Tidy my dotfiles" in lines[max_hold]
-    assert ">active<" in lines[max_hold]
-    assert "Dolza 1 · Vertex" in lines[vertex_hold] and "Manual session" in lines[vertex_hold]
-    assert ">idle<" in lines[vertex_hold] and "SECRET-TASK-RH" not in page
-    assert f'href="/ui/items/{fleet}"' in pipe
-    for hold in (max_hold, vertex_hold):
-        assert f'href="/ui/items/{hold}"' not in pipe
+    assert 'class="sessions"' not in page and "Your sessions" not in page
+    assert f'href="/ui/items/{mine}"' not in page
+    assert f'href="/ui/items/{fleet}"' in page.split('class="pipe"', 1)[1]
 
 
 def test_scotts_session_offers_only_wont_do(conn: sqlite3.Connection) -> None:
@@ -1258,7 +1240,7 @@ def test_work_prime_handed_scott_and_his_max_hold_show_their_text_and_a_vertex_h
     mine = body(ui, f"/ui/items/{hold}")
     assert "<h2>Tidy my dotfiles</h2>" in mine, "his prompt is the title"
     assert "its text stays off this page" not in mine and "Manual session" not in mine
-    assert "Tidy my dotfiles" in body(ui, "/ui")
+    assert "Tidy my dotfiles" in body(ui, "/ui/seats")
     vertex = body(ui, f"/ui/items/{red_hat}")
     assert "SECRET-TASK-RH" not in vertex and "its text stays off this page" in vertex
     assert "Manual session" in vertex and "SECRET-TASK-RH" not in body(ui, "/ui")
@@ -1310,7 +1292,7 @@ def test_the_board_titles_a_handed_over_manual_card_with_its_task(
     handed = put(
         conn, task="Rotate the deploy key", seat=HOLDER, state="working", mode="manual", size=5, extra=TRIAGED
     )
-    for path in ("/ui", "/ui/seats", f"/ui/items/{handed}"):
+    for path in ("/ui/seats", f"/ui/items/{handed}"):
         page = body(ui, path)
         assert "Rotate the deploy key" in page and "Manual session" not in page, path
         assert 'class="meter' not in page, path

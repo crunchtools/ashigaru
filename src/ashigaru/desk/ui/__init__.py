@@ -373,7 +373,6 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
         "waiting_you": waiting["scott"],
         "prime": [_need(conn, need, owned, PRIME_ACTS) for need in found.get("prime", [])],
         "waiting_prime": waiting["prime"],
-        "sessions": [_session(row, owned, roster) for row in mine],
         "stations": [
             _station(
                 SHIPPED if State.DONE in states else label,
@@ -415,20 +414,6 @@ def _waiter(item: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
         "age": _age(item.get("waiting_since")),
         "why": "" if hidden else item.get("waiting_why") or "",
         "task": task or item["id"],
-    }
-
-
-def _session(
-    row: Mapping[str, Any], owned: AbstractSet[str], roster: Mapping[str, Mapping[str, Any]]
-) -> dict[str, Any]:
-    """One entry in the Your sessions strip: the seat, the title, and whether a turn is under way."""
-    active = (roster.get(row["seat"]) or {}).get("turn") == "active"
-    return {
-        "id": row["id"],
-        "href": f"/ui/items/{row['id']}",
-        "seat": _seat_label(row["seat"]),
-        "title": _private_title(row, owned) if untitled(row) else _clip(_title(row), TITLE_WIDTH),
-        "turn": {"text": "active", "tone": "ok"} if active else {"text": "idle", "tone": "idle"},
     }
 
 
