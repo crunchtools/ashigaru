@@ -356,9 +356,18 @@ def _patch_item(
     nothing is written. An admin's move is Josui's override, kept in the item's events. A write that
     gives the item a seat, or names a PR (PR_FIELDS), on a PR another item owns is 422
     `second-seat-prohibited` (dispatch.one_seat), whoever sends it. Once a move to done has committed,
-    the write-back wakes to close the item's subject at its source (writeback.kick)."""
+    the write-back wakes to close the item's subject at its source (writeback.kick). A move to done or
+    wontdo while the item's PR is open is 409 `pr-open` unless `force` and a `reason` come with it
+    (dispatch.pr_open); the reason joins the note."""
+    force, reason = fields.pop("force", None), fields.pop("reason", None)
     with store.transaction(conn):
         item = writable_item(conn, item_id, who, checked, fields)
+        request = {"force": force, "reason": reason, "pr": fields.get("pr"), "note": fields.get("note")}
+        request = {key: value for key, value in request.items() if value is not None}
+        try:
+            fields |= dispatch.pr_open(conn, item, fields.get("state"), request)
+        except store.Conflict as error:
+            raise _conflict(error) from error
         fields = dispatch.clear_request(item, _seat_checked(who, item, fields), store.now())
         if item["state"] == State.TRIAGE:
             leaving = fields.get("state", State.TRIAGE)
@@ -490,7 +499,8 @@ def get_item(conn: Conn, who: Who, item_id: str) -> Item:
 @router.patch("/v1/items/{item_id}", tags=["items"], responses=errors(401, 403, 404, 409, 412))
 def patch_item(conn: Conn, who: Who, item_id: str, body: ItemPatch, checked: Guarded = UNGUARDED) -> Item:
     """Only the fields sent change. A seat change takes the new seat and frees the old; a move to
-    queued or proposed frees the seat."""
+    queued or proposed frees the seat. A move to done or wontdo while the item's PR is open is 409
+    `pr-open` unless `force` is sent with a non-empty `reason`, which is added to the note."""
     return _patch_item(conn, item_id, body.model_dump(exclude_unset=True), who, checked)
 
 
@@ -1097,7 +1107,8 @@ def wrap(conn: Conn, who: Admin, item_id: str, body: WrapUp, checked: Guarded = 
     unless `force`; then it clears the wrap and closes an open item in `state`, freeing the seat.
     Forced or not, 409 while an up seat holding the item has started no session since it took it:
     the /clear has not landed, and the item stays `wrapping`. A forced close without the clear ends
-    the seat's session."""
+    the seat's session. Closing as done or wontdo with the item's PR open is 409 `pr-open` unless `force`
+    comes with a non-empty `reason`, which is added to the note."""
     try:
         dispatch.wrap(conn, item_id, body.model_dump(), who.name, checked.version)
     except KeyError as error:

@@ -75,6 +75,14 @@ CLEARABLE = (
 )  # fmt: skip
 
 
+def _force_open_pr(command: argparse.ArgumentParser) -> None:
+    """`--force --reason` on a close: the one way past 409 pr-open, the reason kept in the item's note."""
+    command.add_argument(
+        "--force", action="store_true", default=None, help="close with its PR open; needs --reason"
+    )
+    command.add_argument("--reason", help="why the item closes with its PR open, kept in its note")
+
+
 def _if_version(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         "--if-version",
@@ -174,6 +182,7 @@ def _item_commands(
     _fields(update, FIELDS + UPDATE_ONLY)
     update.add_argument("--priority", type=int)
     update.add_argument("--size", type=int, help="points, set at triage")
+    _force_open_pr(update)
 
     mark = sub.add_parser("mark", parents=[common], help="a named watermark, e.g. sweep; --set to move it")
     mark.add_argument("name")
@@ -369,8 +378,10 @@ def parser() -> argparse.ArgumentParser:
     wrap.add_argument(
         "--force",
         action="store_true",
-        help="skip the idle and CC-DONE checks; not the clear, unless the seat is down",
+        help="skip the idle and CC-DONE checks; not the clear, unless the seat is down; with --reason, "
+        "an open PR",
     )
+    wrap.add_argument("--reason", help="why the item closes with its PR open (needs --force)")
 
     _dismiss_command(sub, common)
     _seat_commands(sub, common)

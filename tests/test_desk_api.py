@@ -469,6 +469,81 @@ def test_wrap_force_keeps_a_closed_state(client: TestClient, keys: Keys) -> None
     assert client.post("/v1/items/nope/wrap", headers=keys[JOSUI], json={}).status_code == NOT_FOUND
 
 
+def _item_on_pr(client: TestClient, conn: sqlite3.Connection, keys: Keys, state: str = "open") -> str:
+    item = record(client, {"task": "t", "pr": "o/r#9", "note": "was"}).json()["id"]
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, source, seen_at)"
+        " VALUES ('o/r#9', 'o/r', 'story', ?, 'test', 'x')",
+        (state,),
+    )
+    return str(item)
+
+
+@pytest.mark.parametrize("closing", ["done", "wontdo"])
+def test_closing_an_item_is_refused_while_its_pr_is_open(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, closing: str
+) -> None:
+    path = f"/v1/items/{_item_on_pr(client, conn, keys)}"
+    refused = client.patch(path, headers=keys[JOSUI], json={"state": closing})
+    assert (refused.status_code, refused.json()["code"]) == (CONFLICT, "pr-open")
+    assert "o/r#9" in refused.json()["detail"]
+    wrap = client.post(f"{path}/wrap", headers=keys[JOSUI], json={"state": closing, "force": True})
+    assert (wrap.status_code, wrap.json()["code"]) == (CONFLICT, "pr-open")
+    assert client.get(path, headers=keys[JOSUI]).json()["state"] == "queued"
+
+
+def test_a_force_without_a_reason_does_not_pass_an_open_pr(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    path = f"/v1/items/{_item_on_pr(client, conn, keys)}"
+    for reason in (None, "", "  "):
+        body = {"state": "done", "force": True} | ({} if reason is None else {"reason": reason})
+        assert client.patch(path, headers=keys[JOSUI], json=body).status_code == CONFLICT
+    assert (
+        client.patch(path, headers=keys[JOSUI], json={"state": "done", "reason": "r"}).status_code == CONFLICT
+    )
+
+
+@pytest.mark.parametrize("pr_state", ["merged", "closed"])
+def test_a_closed_or_merged_pr_lets_the_item_close(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, pr_state: str
+) -> None:
+    item = _item_on_pr(client, conn, keys, pr_state)
+    closed = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": "done"}).json()
+    assert (closed["state"], closed["note"]) == ("done", "was")
+
+
+def test_force_with_a_reason_closes_over_an_open_pr_and_keeps_the_reason(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    path = f"/v1/items/{_item_on_pr(client, conn, keys)}"
+    forced = client.patch(
+        path, headers=keys[JOSUI], json={"state": "wontdo", "force": True, "reason": "PR abandoned upstream"}
+    ).json()
+    assert forced["state"] == "wontdo"
+    assert forced["note"] == "was\nclosed with o/r#9 open: PR abandoned upstream"
+    assert "force" not in forced and "reason" not in forced
+
+
+def test_a_wrap_with_a_reason_closes_over_an_open_pr(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    path = f"/v1/items/{_item_on_pr(client, conn, keys)}/wrap"
+    wrapped = client.post(
+        path, headers=keys[JOSUI], json={"learned": "x", "force": True, "reason": "merged by hand"}
+    ).json()
+    assert (wrapped["state"], wrapped["wrap"]) == ("done", "cleared")
+    assert wrapped["note"].endswith("closed with o/r#9 open: merged by hand")
+
+
+def test_an_item_with_no_pr_closes_as_before(client: TestClient, keys: Keys) -> None:
+    item = record(client, {"task": "t"}).json()["id"]
+    assert client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": "done"}).status_code == OK
+    other = record(client, {"task": "t"}).json()["id"]
+    cleared = client.post(f"/v1/items/{other}/wrap", headers=keys[JOSUI], json={"learned": "x"})
+    assert cleared.json()["state"] == "done"
+
+
 def test_seats_show_the_missing(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
     client.patch(f"/v1/seats/{SEAT}", headers=keys[SEAT], json={"turn": "idle"})
     rows = {row["name"]: row for row in client.get("/v1/seats", headers=keys["ci"]).json()}

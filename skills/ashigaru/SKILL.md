@@ -430,6 +430,8 @@ to do.
 
 ## `wrap`
 
+Closing or wrapping an item whose PR is still open is 409 `pr-open`: merge or close the PR, or pass `--force --reason "why"` (`update` and `wrap`), which lands in the note.
+
 Auto items only. A seat wraps its own landed work: its `next` sends it `/cc seat`
 (`wrapping`), its CC-DONE asks the clear (`clear-requested`), its hook types
 `/clear` five minutes later through `claude-supervisor clear`, and the new

@@ -160,7 +160,8 @@ CASES: list[tuple[str, dict[str, Any], str, str, dict[str, Any] | None, set[str]
     # tool, arguments, REST method, REST path ({id} is the item), REST body, who succeeds
     ("desk_get", {}, "GET", "/v1/items/{id}", None, ANYONE),
     ("desk_update", {"fields": {"result": "r"}}, "PATCH", "/v1/items/{id}", {"result": "r"}, OWNER_OR_ADMIN),
-    ("desk_update", {"fields": {"state": "done"}}, "PATCH", "/v1/items/{id}", {"state": "done"}, ADMIN),
+    ("desk_update", {"fields": {"state": "done", "force": True, "reason": "r"}}, "PATCH", "/v1/items/{id}",
+     {"state": "done", "force": True, "reason": "r"}, ADMIN),
     ("desk_update", {"fields": {"seat": OTHER}}, "PATCH", "/v1/items/{id}", {"seat": OTHER}, ADMIN),
     ("desk_report", {"fields": {"verb": "DONE", "text": "ok"}}, "POST", "/v1/items/{id}/report",
      {"verb": "DONE", "text": "ok"}, OWNER_OR_ADMIN),
@@ -169,7 +170,8 @@ CASES: list[tuple[str, dict[str, Any], str, str, dict[str, Any] | None, set[str]
     ("desk_manual", {}, "PATCH", "/v1/items/{id}", {"mode": "manual"}, ADMIN),
     ("desk_wrap", {"fields": {"stage": "wrapping"}}, "POST", "/v1/items/{id}/wrap", {"stage": "wrapping"},
      ADMIN),
-    ("desk_wrap", {"fields": {"force": True}}, "POST", "/v1/items/{id}/wrap", {"force": True}, ADMIN),
+    ("desk_wrap", {"fields": {"force": True, "reason": "r"}}, "POST", "/v1/items/{id}/wrap",
+     {"force": True, "reason": "r"}, ADMIN),
     ("desk_assign", {"seat": OTHER}, "POST", "/v1/items/{id}/assign", {"seat": OTHER}, ADMIN),
     ("desk_claim", {}, "POST", "/v1/items/{id}/claim", None, SEATS | {JOSUI}),
 ]  # fmt: skip

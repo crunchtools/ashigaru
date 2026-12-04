@@ -1417,6 +1417,31 @@ class Refused(Exception):
     """An action the item's state does not allow yet; nothing changed."""
 
 
+PR_OPEN = "pr-open"
+"""The Conflict code of a close or wrap of an item whose PR is still open at the forge."""
+CLOSES_PR_ITEM = (State.DONE, State.WONTDO)
+
+
+def pr_open(
+    conn: sqlite3.Connection, item: dict[str, Any], state: str | None, request: dict[str, Any]
+) -> dict[str, Any]:
+    """The one guard on closing an open item (a move to done or wontdo, or a `cleared` wrap) whose PR
+    the Desk's mirror of the forge (`subjects`) still has open: merging or closing the PR comes first.
+    Conflict (pr-open) unless the request forces it with a non-empty `reason`; then the fields to write
+    with the close, the reason appended to the item's note, so the override is on the record."""
+    pr = request.get("pr", item["pr"])
+    held = (subjects.get(conn, pr) or {}).get("state") == "open" if pr else False
+    if not held or state not in CLOSES_PR_ITEM or not store.is_open(item):
+        return {}
+    reason = (request.get("reason") or "").strip()
+    if not (request.get("force") and reason):
+        raise store.Conflict(
+            f"{item['id']}: {pr} is still open; merge or close it first, or force with a reason", PR_OPEN
+        )
+    closed = f"closed with {pr} open: {reason}"
+    return {"note": "\n".join(filter(None, (request.get("note", item["note"]), closed)))}
+
+
 def wrap(
     conn: sqlite3.Connection, item_id: str, request: dict[str, Any], actor: str, version: int | None = None
 ) -> None:
@@ -1427,7 +1452,8 @@ def wrap(
     frees the seat. Forced or not, it refuses while an up seat holding the item has not started a
     session since it took it (`_landed`): the /clear never reached the pane, so the item stays
     wrapping. A forced close of an item whose /clear never landed ends the seat's session, if it has
-    one, so the old context cannot come back and take new work."""
+    one, so the old context cannot come back and take new work. Closing as done or wontdo while the
+    item's PR is open is Conflict (pr-open) unless forced with a `reason` (`pr_open`)."""
     with store.transaction(conn):
         item = _read(conn, item_id, version)
         fields: dict[str, Any] = {"wrap": request["stage"]}
@@ -1437,6 +1463,7 @@ def wrap(
             fields["extra"] = {**item["extra"], CLEAR_REQUESTED: store.now()}
         if request["stage"] == Wrap.CLEARED:
             _clearing(conn, item, request, actor)
+            fields |= pr_open(conn, item, request["state"] if item["state"] not in CLOSED else None, request)
             if item["state"] not in CLOSED:
                 fields["state"] = request["state"]
         store.update_item(conn, item_id, fields, actor, source="wrap")

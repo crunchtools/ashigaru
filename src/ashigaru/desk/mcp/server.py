@@ -280,7 +280,7 @@ def desk_wrap(
         WrapUp | None,
         Field(
             description="stage (wrapping once /cc seat is sent; cleared, the default, closes), learned, "
-            "state, force: as `ashigaru wrap`."
+            "state, force, reason: as `ashigaru wrap`."
         ),
     ] = None,
     if_version: IfVersion = None,
@@ -288,7 +288,8 @@ def desk_wrap(
     """`ashigaru wrap`, admin only. `wrapping` records that /cc seat was sent. `cleared` refuses until
     CC-DONE (or a `learned`) and an idle turn, unless `force`; then clears the wrap and closes the
     item in `state`, which frees the seat. Even forced, it refuses while an up seat has started no
-    session since taking the item: the /clear has not landed."""
+    session since taking the item: the /clear has not landed. Closing as done or wontdo while the
+    item's PR is open is refused (409 pr-open) unless `force` comes with a `reason`."""
     with desk() as (conn, who):
         return api.wrap(
             conn, api.admin(who), item_id, fields or WrapUp.model_validate({}), api.Guard(version=if_version)
@@ -353,7 +354,9 @@ def desk_update(
             description="Item fields to set; null clears. A seat may set only state (working, review, "
             "blocked), result, next, learned, note, blocked_reason, blocked_on (scott, prime or seat: "
             "who a block waits on), memorized and check_after. An admin's question asks Scott something "
-            "that stays under NEEDS YOU, untouched by reports, until he answers or it is set null."
+            "that stays under NEEDS YOU, untouched by reports, until he answers or it is set null. A move to "
+            "done or wontdo while the item's PR is open is 409 pr-open unless force is true and reason "
+            "says why."
         ),
     ],
     if_version: IfVersion = None,

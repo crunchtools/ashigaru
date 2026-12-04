@@ -676,6 +676,24 @@ def test_wrap_asks_the_desk_to_clear_and_close(desk: FakeDesk) -> None:
     assert second.body == {"stage": "cleared", "state": "wontdo", "force": True}
 
 
+def test_close_over_an_open_pr_sends_force_and_reason(desk: FakeDesk) -> None:
+    desk.on("PATCH", "/v1/items/a1", (200, item(state="done")))
+    desk.on("POST", "/v1/items/a1/wrap", (200, item(state="done", wrap="cleared")))
+    assert main(["update", "a1", "--state", "done", "--force", "--reason", "merged by hand"]) == 0
+    assert main(["wrap", "a1", "--force", "--reason", "merged by hand"]) == 0
+    assert desk.calls("PATCH", "/v1/items/a1")[0].body == {
+        "state": "done", "force": True, "reason": "merged by hand"
+    }  # fmt: skip
+    assert desk.calls("POST", "/v1/items/a1/wrap")[0].body["reason"] == "merged by hand"
+
+
+def test_close_says_the_pr_is_open(desk: FakeDesk, capsys: pytest.CaptureFixture[str]) -> None:
+    detail = "a1: o/r#9 is still open; merge or close it first, or force with a reason"
+    desk.on("PATCH", "/v1/items/a1", (409, {"detail": detail, "code": "pr-open"}))
+    assert main(["update", "a1", "--state", "done"]) == 1
+    assert "still open" in capsys.readouterr().err
+
+
 def test_wrap_marks_wrapping(desk: FakeDesk) -> None:
     desk.on("POST", "/v1/items/a1/wrap", (200, item(state="review", wrap="wrapping")))
     assert main(["wrap", "a1", "--stage", "wrapping"]) == 0
