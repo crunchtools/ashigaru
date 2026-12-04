@@ -40,6 +40,7 @@
         if (res.stamp) fresh.dataset.updated = res.stamp;
         if (dot) dot.classList.remove("stale");
         localize();
+        bottom();
         tick();
       })
       .catch(function (err) {
@@ -64,6 +65,12 @@
     }
   }
 
+  // A pane reads from its foot, where the seat's prompt is.
+  function bottom() {
+    var pane = main.querySelector("pre.pane");
+    if (pane) pane.scrollTop = pane.scrollHeight;
+  }
+
   function tick() {
     var t = Date.parse(fresh.dataset.updated);
     if (isNaN(t)) { fresh.textContent = "Live"; return; }
@@ -83,7 +90,9 @@
   document.addEventListener("visibilitychange", function () { if (!document.hidden) poll(); });
   window.addEventListener("pageshow", function (e) { if (e.persisted) poll(); });
   localize();
-  setInterval(poll, 15000);
+  bottom();
+  // A page may ask for a faster poll (data-every, ms): the seat page shows a live pane.
+  setInterval(poll, Number(main.dataset.every) || 15000);
   setInterval(tick, 1000);
   document.addEventListener("visibilitychange", function () { if (!document.hidden) poll(); });
   tick();

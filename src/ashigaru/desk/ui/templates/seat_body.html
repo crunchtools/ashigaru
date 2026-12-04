@@ -1,0 +1,56 @@
+{# One seat: what it holds, its pane while this page is open (never a Vertex seat's), and Scott's /cc and /clear. #}
+<div class="panel item seat-page">
+  <div class="row"><span class="id"><a href="/ui/seats">Seats</a></span>{% if seat.pill %}<span class="pill {{ seat.pill.tone }}">{{ seat.pill.text }}</span>{% endif %}</div>
+  <h2>{{ seat.label }}</h2>
+  <dl class="facts">
+    <dt>Holds</dt><dd>{% if seat.item %}<a href="{{ seat.item.href }}">{{ seat.item.title }}</a> <span class="id">{{ seat.item.id }}</span>{% else %}{{ seat.task }}{% endif %}</dd>
+    {% if seat.meta_left %}<dt>Turn</dt><dd>{{ seat.meta_left }}</dd>{% endif %}
+    {% if seat.context %}<dt>Context</dt><dd class="mono">{{ seat.context.pct }}%</dd>{% endif %}
+    {% if seat.meta_right %}<dt>Session cost</dt><dd class="mono">{{ seat.meta_right }}</dd>{% endif %}
+  </dl>
+  <div class="acting"><span class="label">Type into its pane</span>
+    {% if not signed %}
+    <p class="row"><a class="btn" href="/ui/signin">Sign in to act</a></p>
+    {% else %}
+    <div class="actions">
+      {% for b in seat.buttons %}
+      <div class="act"><div><strong class="mono">{{ b.label }}</strong><p>{{ b.blurb }}</p></div>
+        {% if b.confirm %}
+        <details class="more">
+          <summary class="btn {{ b.tone }}">{{ b.label }}</summary>
+          <form method="post" action="{{ b.url }}" class="confirm"><input type="hidden" name="confirmed" value="{{ b.item }}">
+            <p>{{ b.confirm }}</p>
+            <div class="row"><button class="btn {{ b.tone or 'primary' }}" type="submit">Clear it</button><button class="btn" type="button" data-close>Cancel</button></div>
+          </form>
+        </details>
+        {% else %}
+        <form method="post" action="{{ b.url }}"><button class="btn {{ b.tone }}" type="submit">{{ b.label }}</button></form>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  <div><span class="label">Pane</span>
+    {% if seat.private %}
+    <p class="note">Red Hat work: this seat's pane never leaves its host.</p>
+    {% elif not signed %}
+    <p class="row"><a class="btn" href="/ui/signin">Sign in to see its pane</a></p>
+    {% elif seat.screen %}
+    <p class="meta">As the seat sent it {% if seat.screen.age == "now" %}just now{% else %}{{ seat.screen.age }} ago{% endif %}.</p>
+    <pre class="pane" tabindex="0" aria-label="The seat's pane">{{ seat.screen.text }}</pre>
+    {% else %}
+    <p class="empty">Nothing yet. The seat sends its pane every few seconds while this page is open.</p>
+    {% endif %}
+  </div>
+  <div><span class="label">Sent from here</span>
+    {% if seat.sent %}
+    <ol class="timeline">
+      {% for a in seat.sent %}<li><time datetime="{{ a.at }}">{{ a.at }}</time><span class="mono">{{ a.line }}</span> by {{ a.by }}{% if a.item %} · {{ a.item }}{% endif %} <span class="pill {{ a.outcome.tone }}">{{ a.outcome.text }}</span>{% if a.error %} {{ a.error }}{% endif %}</li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="empty">Nothing sent yet.</p>
+    {% endif %}
+  </div>
+</div>

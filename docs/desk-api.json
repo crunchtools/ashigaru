@@ -3358,6 +3358,110 @@
         "title": "Outsider",
         "type": "object"
       },
+      "PaneAction": {
+        "description": "One of Scott's presses for the seat to type: its id, for the seat's `done`, and its line.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "line": {
+            "description": "Exactly /cc, /cc seat or /clear: the seat types nothing else.",
+            "title": "Line",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "line"
+        ],
+        "title": "PaneAction",
+        "type": "object"
+      },
+      "PaneDone": {
+        "additionalProperties": false,
+        "description": "The action the seat took last: typed (no error), or why not.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "PaneDone",
+        "type": "object"
+      },
+      "PaneOrder": {
+        "description": "The Desk's answer to a seat's pane poll: the action to type, if any; whether Scott's page for the\nseat is open, so it sends snapshots; and whether it never may (a Vertex seat).",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaneAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "private": {
+            "default": false,
+            "title": "Private",
+            "type": "boolean"
+          },
+          "watch": {
+            "default": false,
+            "title": "Watch",
+            "type": "boolean"
+          }
+        },
+        "title": "PaneOrder",
+        "type": "object"
+      },
+      "PaneReport": {
+        "additionalProperties": false,
+        "description": "What a seat's `ashigaru pane` sends: the pane's text while it is watched, and the last action's\noutcome.",
+        "properties": {
+          "done": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaneDone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screen": {
+            "anyOf": [
+              {
+                "maxLength": 200000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screen"
+          }
+        },
+        "title": "PaneReport",
+        "type": "object"
+      },
       "Problem": {
         "description": "Every 4xx body.",
         "properties": {
@@ -10146,6 +10250,98 @@
           }
         ],
         "summary": "Next Item",
+        "tags": [
+          "seats"
+        ]
+      }
+    },
+    "/v1/seats/{name}/pane": {
+      "post": {
+        "description": "The seat's `ashigaru pane`: it reports the last action's outcome and, while watched, the pane's\ntext, and is answered the next action Scott asked for (panes.take), or, waiting up to `wait` seconds\nfor one, none. `watch` says Scott's page for the seat is open, so the seat sends its pane; a Vertex\nseat is `private`, never watched, and any text it sends is dropped. It renews no lease.",
+        "operationId": "pane_v1_seats__name__pane_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Seconds to wait for an action or a watch; 0 asks once.",
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Seconds to wait for an action or a watch; 0 asks once.",
+              "maximum": 90,
+              "minimum": 0,
+              "title": "Wait",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaneReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaneOrder"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing, unknown or revoked API key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's role, or its seat, may not do this."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A query or body the Desk cannot read, such as a time that is not one, or an item that would put a second seat on a PR another item owns (`code` second-seat-prohibited)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pane",
         "tags": [
           "seats"
         ]

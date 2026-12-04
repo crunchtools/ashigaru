@@ -1284,6 +1284,53 @@ class NextItem(BaseModel):
     clear: bool = Field(default=False, description="Type /clear into the seat's session: its wrap is due.")
 
 
+SCREEN_LIMIT = 200_000
+"""The most characters of pane text a seat may send in one report; the Desk keeps its tail."""
+
+
+class PaneWait(BaseModel):
+    """POST /v1/seats/{name}/pane query parameters."""
+
+    wait: int = Field(
+        0, ge=0, le=MAX_WAIT, description="Seconds to wait for an action or a watch; 0 asks once."
+    )
+
+
+class PaneDone(BaseModel):
+    """The action the seat took last: typed (no error), or why not."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    error: str | None = Field(None, max_length=500)
+
+
+class PaneReport(BaseModel):
+    """What a seat's `ashigaru pane` sends: the pane's text while it is watched, and the last action's
+    outcome."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    screen: str | None = Field(None, max_length=SCREEN_LIMIT)
+    done: PaneDone | None = None
+
+
+class PaneAction(BaseModel):
+    """One of Scott's presses for the seat to type: its id, for the seat's `done`, and its line."""
+
+    id: int
+    line: str = Field(description="Exactly /cc, /cc seat or /clear: the seat types nothing else.")
+
+
+class PaneOrder(BaseModel):
+    """The Desk's answer to a seat's pane poll: the action to type, if any; whether Scott's page for the
+    seat is open, so it sends snapshots; and whether it never may (a Vertex seat)."""
+
+    action: PaneAction | None = None
+    watch: bool = False
+    private: bool = False
+
+
 class CIWait(BaseModel):
     """GET /v1/ci/wait query parameters."""
 

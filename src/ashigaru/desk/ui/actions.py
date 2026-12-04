@@ -12,6 +12,9 @@ assign to a seat (api.assign). Their rules are theirs. An item that moved since 
 answers 409, "It changed since you loaded it", with a reload; any other refusal answers its own code and
 says why. A done action redirects to the page it came from, whose status line says what happened
 (`SAID`).
+
+A seat's page posts /cc or /clear for its pane (panes.py): the same three checks, then the action is
+queued for the seat to take; a /clear that would end an auto item mid-flight needs its confirmation.
 """
 
 import sqlite3
@@ -22,9 +25,9 @@ from urllib.parse import parse_qs
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import api, auth, intake, releases, store
+from .. import api, auth, dispatch, intake, panes, releases, store
 from ..model import Assign, Lane, State, TriageRequest
-from . import LANES, STALE, TEMPLATES, Conn, Scott, page, session
+from . import LANES, STALE, TEMPLATES, Conn, Scott, page, seat_href, session
 
 FORM_LIMIT = 16 * 1024
 """The largest form body read: a note, a lane, a seat, a version."""
@@ -270,6 +273,28 @@ def act(who: Signed, conn: Conn, fields: Fields, item_id: str, verb: str) -> Res
         }
         return page(conn, back, who, item_id, line)
     return RedirectResponse(f"{there}?said={said}&on={row['id']}", status.HTTP_303_SEE_OTHER)
+
+
+@router.post("/ui/seats/{name}/{verb}")
+def pane(who: Signed, conn: Conn, fields: Fields, name: str, verb: str) -> Response:
+    """Scott's /cc or /clear for the seat's pane, which the seat's `ashigaru pane` takes and types
+    (panes.py). A /clear that would end an auto item mid-flight needs the confirmation that names it:
+    a form confirmed for another item, or none, answers 409 and the page asks again."""
+    known = next((seat["name"] for seat in dispatch.seats(conn) if seat["name"] == name), None)
+    if verb not in panes.VERBS or known is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+    name = known  # the roster's name, not the request's, is what the redirect carries
+    holding = panes.held(conn, name)
+    if panes.confirm(verb, holding) and holding is not None and fields.get("confirmed") != holding["id"]:
+        line = {
+            "text": f"{holding['id']} is under way on this seat: confirm the /clear first.",
+            "tone": "bad",
+            "code": status.HTTP_409_CONFLICT,
+        }
+        return page(conn, "seat", who, name, line)
+    panes.ask(conn, name, verb, who.name)
+    said = "typed-clear" if verb == "clear" else "typed-cc"
+    return RedirectResponse(f"{seat_href(name)}?said={said}", status.HTTP_303_SEE_OTHER)
 
 
 def _version(fields: dict[str, str]) -> int:

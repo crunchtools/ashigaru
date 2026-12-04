@@ -156,6 +156,9 @@ summary.attn-head::-webkit-details-marker { display: none; }
 .seats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .seat { background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--r); padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; min-width: 0; }
 .seat.missing { background: transparent; border-style: dashed; }
+a.seat { color: inherit; }
+a.seat:hover { border-color: var(--ai); text-decoration: none; }
+.pane { margin: 0; max-height: 60vh; overflow: auto; background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--r); padding: 10px 12px; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; line-height: 1.35; white-space: pre; }
 .seat .nm { font-weight: 600; display: flex; justify-content: space-between; gap: 6px; }
 .seat .nm .who { min-width: 0; overflow-wrap: anywhere; }
 .seat .nm .pill { flex: none; }

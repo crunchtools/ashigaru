@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .. import __version__
-from . import commands, hooks, prepush, render
+from . import commands, hooks, pane, prepush, render
 from .client import SESSION_ENV, Desk, DeskError, Unreachable
 from .config import ConfigError, load
 from .wait import CI_SUCCEEDED, SUCCEEDED
@@ -323,6 +323,25 @@ def _wait_parser(
     wait.add_argument("--branch", help="the branch a commit targets, whose required checks it must pass")
 
 
+def _in_seat_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    """hook and pane: what runs inside a seat, never by hand and never over MCP."""
+    hook = sub.add_parser(
+        "hook",
+        help="Claude Code hooks and status line: report this seat's turn, task and usage; exit 0, next 2;"
+        " pre-push before|after: the Desk's check and push row around sdlc's git hook, exit 1 on a refusal",
+    )
+    hook.add_argument("event", choices=(*hooks.EVENTS, "pre-push"))
+    hook.add_argument("stage", nargs="?", help="pre-push only: before or after")
+    hook.add_argument("git", nargs="*", help="pre-push only: git's remote name and URL, unused")
+    poller = sub.add_parser(
+        "pane",
+        help="seat side: type Scott's /cc or /clear into this seat's pane and show it on its Desk page "
+        "while watched",
+    )
+    poller.add_argument("--socket", help="tmux -L socket (default: the default tmux server)")
+    poller.add_argument("--target", help="the tmux pane to type into (default: =dev:0)")
+
+
 def parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="print the Desk's JSON instead of a table")
@@ -406,14 +425,7 @@ def parser() -> argparse.ArgumentParser:
     revoke.add_argument("code_id", metavar="id")
     revoke.add_argument("--identity", help="the code's identity, if the key sees several")
 
-    hook = sub.add_parser(
-        "hook",
-        help="Claude Code hooks and status line: report this seat's turn, task and usage; exit 0, next 2;"
-        " pre-push before|after: the Desk's check and push row around sdlc's git hook, exit 1 on a refusal",
-    )
-    hook.add_argument("event", choices=(*hooks.EVENTS, "pre-push"))
-    hook.add_argument("stage", nargs="?", help="pre-push only: before or after")
-    hook.add_argument("git", nargs="*", help="pre-push only: git's remote name and URL, unused")
+    _in_seat_commands(sub)
     return top
 
 
@@ -466,11 +478,13 @@ def main(argv: list[str] | None = None) -> int:
             return prepush.run(args.stage or "", sys.stdin)
         return hooks.run(args.event, sys.stdin)
     try:
-        desk = Desk(load())
+        desk = Desk(load(), fenced=args.command != "pane")
     except ConfigError as exc:
         print(f"ashigaru: {exc}", file=sys.stderr)
         return 2
     try:
+        if args.command == "pane":
+            return pane.run(desk, load().seat, args.socket, args.target)
         return execute(args, desk)
     except (DeskError, Unreachable, commands.CommandError, TimeoutError) as exc:
         print(f"ashigaru: {exc}", file=sys.stderr)

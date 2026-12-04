@@ -1,0 +1,4 @@
+{% extends "base.html" %}
+{% block body %}
+<main id="live" data-fragment="{{ fragment }}"{% if signed and not seat.private %} data-every="3000"{% endif %}>{% include "seat_body.html" %}</main>
+{% endblock %}

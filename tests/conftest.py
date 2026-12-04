@@ -46,6 +46,15 @@ def no_seat_session(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_pane_screens() -> Iterator[None]:
+    """Pane snapshots live in the Desk's memory: no test sees another's."""
+    from ashigaru.desk import panes
+
+    yield
+    panes.SCREENS.clear()
+
+
+@pytest.fixture(autouse=True)
 def no_terminal_width(monkeypatch: pytest.MonkeyPatch) -> None:
     """pytest-xdist's workers inherit COLUMNS=80, which would clip every table the CLI renders. A
     test that wants a width sets it; no test inherits one."""

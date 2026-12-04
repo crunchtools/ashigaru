@@ -267,3 +267,22 @@ path = "tools/desk_icons.py"
 item = "render"
 justification = "draws an icon with Pillow; matched against the web board's board and offered and waits._held on statement shape alone: a run of assignments and a guard, no shared logic"
 classification = "gourmand_bug"
+
+# A history line and a seat's page: both read a few values and return one dict
+# of display fields, which is all the detector matches. They share no logic.
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/ui/__init__.py"
+item = "_event"
+justification = "_event formats one history event and seat assembles a seat page; the match is the shape of a view builder returning a dict, not shared logic"
+classification = "gourmand_bug"
+
+# Shape, not copy: the seat page's /cc and /clear handler is a run of guards,
+# one queue write and a redirect, which normalizes like dispatch's and the UI's
+# other guard-then-return functions. It shares no logic with them.
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/ui/actions.py"
+item = "pane"
+justification = "matched on statement shape alone (guards, one write, a return) against dispatch and ui functions with no shared logic; the handler's checks are its own"
+classification = "gourmand_bug"

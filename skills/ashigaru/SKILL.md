@@ -1,7 +1,7 @@
 ---
 name: ashigaru
-description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, dismiss, claim, file, split, release, triage, catalogue, pushes, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
-argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | dismiss <owner/repo#N> --reason R | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end [merged]] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--summary S] [--approve] [--reply yes|no] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
+description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, dismiss, claim, file, split, release, triage, catalogue, pushes, mcp, hook, pane). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
+argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | dismiss <owner/repo#N> --reason R | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end [merged]] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--summary S] [--approve] [--reply yes|no] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event> | pane [--socket S] [--target T]]"
 ---
 
 # /ashigaru
@@ -22,7 +22,7 @@ session has them, and the `ashigaru` CLI otherwise (`--json` for raw rows).
 Every command is the MCP tool `desk_<command>` with the same arguments
 (`ashigaru work --all` is `desk_work` with `all`, an item is `item_id`,
 `assign --task` and its fields are `record`), except
-`mcp` and `hook`, which are the CLI's alone. The same test fails when a tool
+`mcp`, `hook` and `pane`, which are the CLI's alone. The same test fails when a tool
 drifts from its command. The CLI reference is `docs/desk-cli.md`.
 
 `~/.claude/agents-ledger.jsonl` is frozen read-only since the cutover. It was
@@ -687,6 +687,13 @@ holds the branch's item at its session (`not-holder`, `stale-session`), and
 `after` records the pass a DONE needs. A Desk it cannot reach never blocks a push.
 When `agents` shows a seat's turn or task wrong, or `usage` shows it blank,
 check that its settings and status line carry them.
+
+## `pane`
+
+Not run by hand either: the seat image runs `ashigaru pane` beside Claude Code
+(`docs/desk-cli.md`). It types Scott's `/cc` or `/clear` from a seat's page
+under the Seats tab into the seat's pane, and shows the pane there while the
+page is open, never a Vertex seat's. Prime can still wrap a seat with `/cc seat` itself.
 
 ## The loop
 

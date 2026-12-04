@@ -29,6 +29,7 @@ from . import (
     cuts,
     dispatch,
     machines,
+    panes,
     releases,
     store,
     subjects,
@@ -73,6 +74,9 @@ from .model import (
     NextItem,
     NextWait,
     OutcomeRow,
+    PaneOrder,
+    PaneReport,
+    PaneWait,
     Problem,
     PushEvidence,
     PushReport,
@@ -131,6 +135,20 @@ def caller(
 
 
 Who = Annotated[auth.Caller, Depends(caller)]
+
+
+def quiet_caller(
+    conn: Conn, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+) -> auth.Caller:
+    """The key's identity, renewing nothing: the seat's pane poller runs beside Claude Code, not in it,
+    so its asks prove the container up, not the session."""
+    found = auth.authenticate(conn, credentials.credentials) if credentials else None
+    if found is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing, unknown or revoked API key")
+    return found
+
+
+Quiet = Annotated[auth.Caller, Depends(quiet_caller)]
 
 
 def admin(who: Who) -> auth.Caller:
@@ -1036,6 +1054,45 @@ async def _prime_next(request: Request, conn: Conn, wait: float) -> NextItem | R
             break
         await asyncio.sleep(NEXT_TICK)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+PANE_TICK = 1.0
+"""Seconds between a pane poll's looks for an action or a watch."""
+
+
+def pane_seat(who: Quiet, name: str) -> str:
+    """The seat named, for its own key or an admin's."""
+    own_seat(who, name)
+    return name
+
+
+@router.post("/v1/seats/{name}/pane", tags=["seats"], responses=errors(401, 403, 422))
+async def pane(
+    request: Request,
+    conn: Conn,
+    name: Annotated[str, Depends(pane_seat)],
+    body: PaneReport,
+    query: Annotated[PaneWait, Query()],
+) -> PaneOrder:
+    """The seat's `ashigaru pane`: it reports the last action's outcome and, while watched, the pane's
+    text, and is answered the next action Scott asked for (panes.take), or, waiting up to `wait` seconds
+    for one, none. `watch` says Scott's page for the seat is open, so the seat sends its pane; a Vertex
+    seat is `private`, never watched, and any text it sends is dropped. It renews no lease."""
+    if body.done is not None:
+        await run_in_threadpool(panes.done, conn, name, body.done.id, body.done.error)
+    if body.screen is not None:
+        await run_in_threadpool(panes.shot, conn, name, body.screen)
+    loop = asyncio.get_running_loop()
+    until = loop.time() + query.wait
+    while not await request.is_disconnected():  # nothing is taken for a seat no longer listening
+        action = await run_in_threadpool(panes.take, conn, name)
+        watched = await run_in_threadpool(panes.watched, conn, name)
+        if action is not None or watched or loop.time() + PANE_TICK > until:
+            return PaneOrder.model_validate(
+                {"action": action, "watch": watched, "private": panes.private(name)}
+            )
+        await asyncio.sleep(PANE_TICK)
+    return PaneOrder(private=panes.private(name))
 
 
 @router.post(

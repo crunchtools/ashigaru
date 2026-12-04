@@ -4,7 +4,7 @@ Scott's rule: no skill-only or renamed verbs, and nothing the CLI has that the
 skill leaves out. The skill names its commands in four places (the backticked
 `## ` headings, the argument-hint, the description and the mcp actions); each
 must equal the parser's set, and every `ashigaru ...` line in it must parse.
-Each CLI command but `mcp` and `hook` is the MCP tool `desk_<command>`, taking
+Each CLI command but `mcp`, `hook` and `pane` is the MCP tool `desk_<command>`, taking
 the same arguments, and no tool is anything else.
 """
 
@@ -103,6 +103,7 @@ def test_the_invocations_cover_every_command() -> None:
 CLI_ONLY = {
     "mcp": "a hosted MCP URL is a credential, minted only from a terminal",
     "hook": "runs inside a seat's Claude Code, never over MCP",
+    "pane": "runs inside a seat beside its tmux pane, never over MCP",
 }
 TOOLS = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
 SHARED = [command for command in CLI if command not in CLI_ONLY]

@@ -1324,3 +1324,142 @@ def test_a_blocked_item_reads_blocked_and_on_whom_never_working(
     pipe = body(ui, "/ui").split('class="pipe"', 1)[1]
     card = pipe.split(f'href="/ui/items/{work}"', 1)[1].split("</a>", 1)[0]
     assert f"Blocked on {who}" in card and ">blocked" in card
+
+
+# A seat's page: /cc and /clear typed into its pane, and the pane shown while the page is open
+
+
+def seat_url(name: str) -> str:
+    return "/ui/seats/" + name.replace(" ", "%20")
+
+
+def press(client: TestClient, name: str, verb: str, **fields: str) -> Any:
+    return client.post(f"{seat_url(name)}/{verb}", data=fields, headers=ORIGIN, follow_redirects=False)
+
+
+def pending(conn: sqlite3.Connection, name: str) -> list[tuple[str, str | None, str]]:
+    rows = conn.execute("SELECT line, item, by FROM pane_actions WHERE seat = ? ORDER BY id", (name,))
+    return [tuple(found) for found in rows]
+
+
+def test_every_seat_on_the_seats_page_opens_its_page(ui: TestClient, seeded: dict[str, str]) -> None:
+    seats = body(ui, "/ui/seats")
+    for name in ("Exedore 1 - Max", "Exedore 2 - Max", "Dolza 1 - Vertex", "Breetai 1 - Max"):
+        assert f'href="{seat_url(name)}"' in seats
+    page = body(ui, seat_url("Exedore 1 - Max"))
+    assert "Exedore 1 · Max" in page and f'href="/ui/items/{seeded["working"]}"' in page
+    assert ui.get(seat_url("Nobody 9 - Max")).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_a_seat_page_signed_out_offers_sign_in_not_buttons(ui: TestClient, seeded: dict[str, str]) -> None:
+    page = body(ui, seat_url("Exedore 2 - Max"))
+    assert "Sign in to act" in page and "/ui/seats/Exedore%202%20-%20Max/clear" not in page
+
+
+def test_cc_on_a_seat_holding_auto_work_sends_cc_seat(
+    signed: TestClient, conn: sqlite3.Connection, desk: dict[str, str]
+) -> None:
+    """/cc on a seat Prime runs is the wrap it asks for, /cc seat; it lands on the item's history and the
+    seat's page."""
+    lands(
+        signed,
+        press(signed, HOLDER, "cc"),
+        "Sent. Exedore 1 · Max types it within seconds if it is up; untaken, it expires in two minutes.",
+    )
+    assert pending(conn, HOLDER) == [("/cc seat", desk["blocked"], "Scott")]
+    history = body(signed, f"/ui/items/{desk['blocked']}")
+    assert "typed /cc seat on Exedore 1 - Max" in history
+    assert "waiting for the seat" in body(signed, seat_url(HOLDER))
+
+
+def test_cc_on_scotts_own_session_sends_plain_cc(signed: TestClient, conn: sqlite3.Connection) -> None:
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    mine = put(conn, task="Tidy my dotfiles", state="working", mode="manual", lane=WORKING_LANE, seat=HOLDER)
+    assert press(signed, HOLDER, "cc").status_code == HTTPStatus.SEE_OTHER
+    assert press(signed, SEAT, "clear").status_code == HTTPStatus.SEE_OTHER
+    assert pending(conn, HOLDER) == [("/cc", mine, "Scott")]
+    assert pending(conn, SEAT) == [("/clear", None, "Scott")]
+
+
+def test_clear_mid_flight_asks_for_a_confirmation_naming_the_item(
+    signed: TestClient, conn: sqlite3.Connection
+) -> None:
+    """A /clear that would end an auto item under way names it and asks; unconfirmed, or confirmed for
+    another item, it is 409 and nothing is queued."""
+    up_seat(conn, HOLDER, lane=WORKING_LANE, turn="active")
+    working = put(conn, task="Wire the audit", state="working", mode="auto", lane=WORKING_LANE, seat=HOLDER)
+    page = body(signed, seat_url(HOLDER))
+    assert f"is working {working}, “Wire the audit”" in unescape(page)
+    assert f'name="confirmed" value="{working}"' in page
+    for fields in ({}, {"confirmed": "a999"}):
+        refused = press(signed, HOLDER, "clear", **fields)
+        assert refused.status_code == HTTPStatus.CONFLICT
+        assert "confirm the /clear first" in status_line(refused.text)
+    assert pending(conn, HOLDER) == []
+    assert press(signed, HOLDER, "clear", confirmed=working).status_code == HTTPStatus.SEE_OTHER
+    assert pending(conn, HOLDER) == [("/clear", working, "Scott")]
+
+
+def test_only_cc_and_clear_are_ever_queued(signed: TestClient, conn: sqlite3.Connection) -> None:
+    """No free text reaches a pane: any other verb is 404, and a line field is ignored."""
+    up_seat(conn, SEAT, lane=WORKING_LANE)
+    for verb in ("compact", "send", "rm"):
+        assert press(signed, SEAT, verb, line="rm -rf /").status_code == HTTPStatus.NOT_FOUND
+    assert press(signed, SEAT, "cc", line="rm -rf /").status_code == HTTPStatus.SEE_OTHER
+    assert pending(conn, SEAT) == [("/cc", None, "Scott")]
+
+
+def test_a_seat_press_needs_his_sign_in_and_the_page_origin(
+    https: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    up_seat(conn, SEAT, lane=WORKING_LANE)
+    assert press(https, SEAT, "clear").status_code == HTTPStatus.FORBIDDEN
+    https.post("/ui/signin", data={"key": keys.scott}, headers=ORIGIN, follow_redirects=False)
+    elsewhere = https.post(f"{seat_url(SEAT)}/clear", headers={"Origin": "https://evil.test"})
+    assert elsewhere.status_code == HTTPStatus.FORBIDDEN
+    assert pending(conn, SEAT) == []
+
+
+def test_a_seat_page_shows_its_pane_and_keeps_it_watched(
+    signed: TestClient, conn: sqlite3.Connection
+) -> None:
+    from ashigaru.desk import panes
+
+    up_seat(conn, SEAT, lane=WORKING_LANE)
+    assert not panes.watched(conn, SEAT)
+    page = body(signed, seat_url(SEAT))
+    assert 'data-every="3000"' in page and "Nothing yet" in page
+    assert panes.watched(conn, SEAT)
+    panes.shot(conn, SEAT, "\x1b[1m❯ hello\x1b[0m <b>\n\n")
+    shown = body(signed, "/ui/fragment/seat?id=Exedore%202%20-%20Max")
+    assert '<pre class="pane"' in shown and "❯ hello &lt;b&gt;</pre>" in shown
+
+
+def test_signed_out_a_seat_page_shows_no_pane_and_starts_no_watch(
+    ui: TestClient, conn: sqlite3.Connection
+) -> None:
+    """A terminal can hold anything: the front secret alone shows none of it."""
+    from ashigaru.desk import panes
+
+    up_seat(conn, SEAT, lane=WORKING_LANE)
+    panes.shot(conn, SEAT, "SECRET-PANE-TEXT")
+    for path in (seat_url(SEAT), "/ui/fragment/seat?id=Exedore%202%20-%20Max"):
+        page = body(ui, path)
+        assert "SECRET-PANE-TEXT" not in page and "Sign in to see its pane" in page
+        assert "data-every" not in page
+    assert not panes.watched(conn, SEAT)
+
+
+def test_a_vertex_seat_page_never_shows_or_watches_its_pane(
+    ui: TestClient, seeded: dict[str, str], conn: sqlite3.Connection
+) -> None:
+    from ashigaru.desk import panes
+
+    name = "Dolza 1 - Vertex"
+    panes.shot(conn, name, "SECRET-PANE-RH")
+    page = body(ui, seat_url(name))
+    assert "never leaves its host" in page and "data-every" not in page
+    assert not panes.watched(conn, name)
+    assert conn.execute("SELECT count(*) FROM panes").fetchone()[0] == 0
+    for secret in (*SECRETS, "SECRET-PANE-RH"):
+        assert secret not in page
