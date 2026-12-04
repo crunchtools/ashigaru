@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.3.1] - 2026-12-04
+
 ### Added
 
 - Every seat on the Seats tab opens its own page, where Scott can send it `/cc` or `/clear` and, signed in, on any seat but a Vertex one, watch its terminal live (a2316). The Desk still reaches no seat: each seat container's new `ashigaru pane` asks the Desk for his presses, types them into its own pane, and while his page is open sends a snapshot of the pane every few seconds. Only `/cc`, `/cc seat` and `/clear` are ever typed, never free text. `/cc` on a seat Prime runs is the `/cc seat` wrap, on Scott's own session plain `/cc`; a `/clear` that would end Prime's item mid-flight asks him to confirm, naming it; a press the seat does not take within two minutes expires. Each press is kept on the seat's page and is an event on the item the seat holds. The Desk holds pane text in memory only, while the page is open, and never writes it to disk. A Vertex seat never sends its pane, and the Desk drops anything one does. POST /v1/seats/{name}/pane is the seat's side, and renews no lease.
