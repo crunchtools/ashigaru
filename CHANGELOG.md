@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Scott's own sessions stop crowding the board (a2307). A manual item on a Max seat now shows his first prompt as its title, on its card and its Item page; only Vertex (Red Hat) work keeps the private "Manual session" label. His sessions leave the Working station for one compact Your sessions strip above the pipeline (seat, title, idle or active), and the only action a session offers is Won't do.
+
 ## [7.2.2] - 2026-12-03
 
 ### Fixed
