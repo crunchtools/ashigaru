@@ -1,0 +1,26 @@
+# {{ ansible_managed }}
+# Keeps this host's josui-skills checkout ({{ seat_skills_dir }}) on its
+# default branch (a2191). Every Worker seat mounts it read-only and only
+# relinks it, so with nothing writing it, it stays at whatever was first put
+# there. This runs the seat image's own claude-skills-sync against it, as the
+# seat user (root in the container), outside the fence: no seat annotation.
+# The origin is set to seat_skills_url first, so a checkout cloned through a
+# seat's gateway route is fetched directly from the host. No timer (O5: a
+# host's private timer is not a fleet scheduler): each seat starts it before
+# it runs, and systemd folds the seats' concurrent starts into one run.
+[Unit]
+Description=Fast-forward the seats' josui-skills checkout
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=120
+ExecStart=/usr/bin/podman run --rm --pull=never --replace --name ashigaru-skills-sync \
+    --user 0 --security-opt label=disable \
+    --memory=512m --memory-swap=512m --cpus=1 --pids-limit=256 \
+    -e JOSUI_SKILLS_URL={{ seat_skills_url }} \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=* \
+    -v {{ seat_skills_dir }}:/skills \
+    --entrypoint /bin/sh {{ seat_image }} \
+    -c 'git -C /skills remote set-url origin "$${JOSUI_SKILLS_URL}" 2>/dev/null; exec claude-skills-sync /skills'

@@ -89,6 +89,11 @@ TimeoutStartSec=240
 ExecStartPre=/usr/bin/mkdir -p {{ seat_agents_dir }}/sessions {{ seat_agents_dir }}/run/cc-socks
 ExecStartPre=-%h/.local/libexec/agents-registry-gc {{ seat.name }} pre {{ seat_agents_dir }}
 ExecStartPost=-%h/.local/libexec/agents-registry-gc {{ seat.name }} post {{ seat_agents_dir }}
+{% if seat_skills_sync | default(false) %}
+# Current skills before the seat reads them (a2191); a failed sync never
+# stops a seat, which then runs on the checkout it has.
+ExecStartPre=-/usr/bin/systemctl --user start ashigaru-skills-sync.service
+{% endif %}
 {% if not prime %}
 # Belts from systemd: the hook is installed before podman runs, and once the
 # seat runs its netns holds exactly the {{ seat.class }} ruleset.
