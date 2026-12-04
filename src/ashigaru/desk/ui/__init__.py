@@ -24,6 +24,9 @@ Scott's sessions, the manual items his seats hold, are not the fleet's work: the
 one compact Your sessions strip (seat, title, idle or active) instead of as cards in Working, and the
 only action they offer is Won't do.
 
+Every seat on the Seats page opens its own page (`seat`): what it holds, the /cc and /clear buttons
+(panes.py), and for Scott signed in its pane while the page is open, never a Vertex seat's.
+
 Work under way carries a health light (health.py) and a Now line, what its seat is doing and how long
 ago, on its card and its Item page. The light carries no text and shows for every item; the Now line
 follows the same privacy rule as the task and is left out for Scott's own work.
@@ -39,12 +42,13 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from .. import auth, catalogue, ci, dispatch, health, machines, releases, store, subjects
+from .. import auth, catalogue, ci, dispatch, health, machines, panes, releases, store, subjects
 from .. import outcomes as served
 from ..model import (
     CLOSED,
@@ -97,7 +101,7 @@ TEMPLATES.globals["stamp"] = STAMP
 """The static files' hash, on their URLs, so a deploy that changes them reaches a browser that cached them."""
 UPDATED = "X-Desk-Updated"
 """The response header that says when a fragment's data was read, for the page's freshness line."""
-PAGES = ("board", "item", "seats")
+PAGES = ("board", "item", "seats", "seat")
 SHIPPED_FOR = timedelta(days=1)
 """How long a done item stays on the board's last station."""
 SHIPPED_READ = 200
@@ -273,6 +277,14 @@ def seats_page(who: Scott, request: Request, conn: Conn, said: Said = "") -> HTM
     return page(conn, "seats", signed, status_line=told(conn, said, ""))
 
 
+@router.get("/ui/seats/{name}", response_class=HTMLResponse)
+def seat_page(who: Scott, request: Request, conn: Conn, name: str, said: Said = "") -> HTMLResponse:
+    """One seat: what it holds, its pane, and the /cc and /clear buttons."""
+    signed = session.holder(conn, request)
+    line = {"text": TYPED[said].format(seat=_seat_label(name)), "tone": "ok"} if said in TYPED else None
+    return page(conn, "seat", signed, name, line)
+
+
 @router.get("/ui/items/{item_id}", response_class=HTMLResponse)
 def item_page(who: Scott, request: Request, conn: Conn, item_id: str, said: Said = "") -> HTMLResponse:
     """One item, its buttons shown when this device is signed in, and what the last action did."""
@@ -287,12 +299,13 @@ def page(
     item_id: str = "",
     status_line: dict[str, Any] | None = None,
 ) -> HTMLResponse:
-    """A whole page, `board`, `seats` or `item`, with the line that says what an action did; a refused
-    action's line carries the status `code` the page answers with."""
-    found = item(conn, item_id) if name == "item" else board(conn) if name == "board" else seats(conn)
-    shown = found["item"]["id"] if name == "item" else name.title()
-    fragment = f"/ui/fragment/item?id={shown}" if name == "item" else f"/ui/fragment/{name}"
-    context = {**found, "title": shown, "fragment": fragment, "page": name}
+    """A whole page, `board`, `seats`, `item` or `seat` (`item_id` names the item or the seat), with the
+    line that says what an action did; a refused action's line carries the status `code` the page
+    answers with."""
+    found = _found(conn, name, item_id, signed is not None)
+    shown = {"item": found.get("item", {}).get("id"), "seat": found.get("seat", {}).get("label")}.get(name)
+    fragment = f"/ui/fragment/{name}" + (f"?id={quote(item_id, safe='')}" if name in ("item", "seat") else "")
+    context = {**found, "title": shown or name.title(), "fragment": fragment, "page": name}
     context |= {"signed": signed is not None, "status_line": status_line}
     return _render(f"{name}.html", context, (status_line or {}).get("code", status.HTTP_200_OK))
 
@@ -301,12 +314,23 @@ def page(
 def fragment(
     who: Scott, request: Request, conn: Conn, page: str, item_id: Annotated[str, Query(alias="id")] = ""
 ) -> HTMLResponse:
-    """The live part of a page alone, for the poll; `id` names the item for `item`."""
+    """The live part of a page alone, for the poll; `id` names the item for `item`, the seat for `seat`."""
     signed = session.holder(conn, request)
     if page not in PAGES:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
-    context = item(conn, item_id) if page == "item" else board(conn) if page == "board" else seats(conn)
-    return _render(f"{page}_body.html", {**context, "signed": signed is not None, "page": page})
+    shown = _found(conn, page, item_id, signed is not None)
+    return _render(f"{page}_body.html", {**shown, "signed": signed is not None, "page": page})
+
+
+def _found(conn: sqlite3.Connection, page: str, ident: str, signed: bool) -> dict[str, Any]:
+    """A page's data: `ident` names the item, or the seat, whose pane only a signed-in Scott sees."""
+    views: dict[str, Callable[[], dict[str, Any]]] = {
+        "item": lambda: item(conn, ident),
+        "seat": lambda: seat(conn, ident, signed),
+        "board": lambda: board(conn),
+        "seats": lambda: seats(conn),
+    }
+    return views[page]()
 
 
 @router.get("/ui/static/{name}")
@@ -352,6 +376,11 @@ SAID = {
     "signed-out": "Signed out.",
 }
 """What the status line says after each action, by the word the action redirects with."""
+TYPED = {
+    "typed-cc": "Sent. {seat} types it within seconds if it is up; untaken, it expires in two minutes.",
+    "typed-clear": "Sent. {seat} types /clear in seconds if it is up; untaken, it expires in two minutes.",
+}
+"""What the seat page's status line says after a /cc or /clear, by the word it redirects with."""
 
 
 # The pages' data
@@ -625,12 +654,11 @@ def _need(
 
 
 def _need_href(need: Mapping[str, Any], row: Mapping[str, Any] | None) -> str:
-    """Where a NEEDS YOU row leads: its item, else a seat's row on the Seats page, or the subject at
-    its source."""
+    """Where a NEEDS YOU row leads: its item, else its seat's page, or the subject at its source."""
     if row is not None:
         return f"/ui/items/{row['id']}"
     if need.get("seat"):
-        return "/ui/seats"
+        return seat_href(need["seat"])
     ref = need.get("ref") or need.get("url") or ""
     return ref if ref.startswith("https://") else "/ui"
 
@@ -924,9 +952,11 @@ def _event(event: Mapping[str, Any], hidden: bool) -> dict[str, Any]:
     named = [f"{key} {patch[key]}" for key in shown if patch.get(key) not in (None, "")]
     if "created_at" in patch:
         named.insert(0, "created")
+    if patch.get("pane"):
+        named.append(f"typed {patch['pane']}")
     said = [] if hidden else [str(patch[key]).strip() for key in SPOKEN if patch.get(key)]
     spoken = [f"“{_clip(text, TEXT_WIDTH)}”" for text in said]
-    rest = sorted(set(patch) - set(FIELDS) - set(SPOKEN) - QUIET - {"created_at"})
+    rest = sorted(set(patch) - set(FIELDS) - set(SPOKEN) - QUIET - {"created_at", "pane"})
     if not named and not spoken:
         named = [("changed " + ", ".join(rest)) if rest else "touched"]
     when = re.match(r"\d{4}-(\d\d-\d\d)T(\d\d:\d\d)", event["at"])
@@ -986,6 +1016,7 @@ def _seat(seat: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]]) -> di
     seen = _age(seat.get("updated_at"))
     return {
         "name": _seat_label(seat["name"]),
+        "href": seat_href(seat["name"]),
         "pill": pill,
         "task": task,
         "context": None if pct is None else {"pct": pct, "tone": "warn" if pct > CONTEXT_WARN else ""},
@@ -1006,6 +1037,97 @@ def _busy_pill(seat: Mapping[str, Any], work: Mapping[str, Any]) -> dict[str, st
     if seat["turn"] != "active":
         return {"text": "waiting", "tone": "warn"}
     return {"text": "working", "tone": "ok"}
+
+
+def seat(conn: sqlite3.Connection, name: str, signed: bool = False) -> dict[str, Any]:
+    """One seat: its card, what it holds, its latest /cc and /clear, the buttons and, for Scott signed
+    in, its pane: a terminal can hold anything, so the front secret alone shows none of it. His read
+    keeps the pane watched (panes.watch); 404 for a seat the Desk does not know."""
+    found = next((row for row in dispatch.seats(conn) if row["name"] == name), None)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such seat")
+    tasks = {row["id"]: row for row in store.check(conn, limit=dispatch.QUEUE_LIMIT)}
+    holding = panes.held(conn, name)
+    owned = _owned(conn)
+    if signed:
+        panes.watch(conn, name)
+    shot = panes.screen(conn, name) if signed else None
+    return {
+        "seat": {
+            **_seat(found, tasks),
+            "label": _seat_label(name),
+            "private": panes.private(name),
+            "item": None if holding is None else _held_link(holding, owned),
+            "screen": None if shot is None else {**shot, "age": _age(shot["at"])},
+            "buttons": [_pane_button(name, verb, holding, owned) for verb in panes.VERBS],
+            "sent": [_sent(row) for row in panes.recent(conn, name)],
+        }
+    }
+
+
+def _held_link(holding: Mapping[str, Any], owned: AbstractSet[str]) -> dict[str, Any]:
+    """The item a seat holds, as its page links it: its title only where its card would show one."""
+    named = _private_title(holding, owned) if untitled(holding) else _clip(_title(holding), TITLE_WIDTH)
+    return {"id": holding["id"], "href": f"/ui/items/{holding['id']}", "title": named}
+
+
+def _pane_button(
+    name: str, verb: str, holding: dict[str, Any] | None, owned: AbstractSet[str]
+) -> dict[str, Any]:
+    """A /cc or /clear button: the line it types, and the inline confirmation a /clear takes when it would
+    end an auto item mid-flight, naming the item."""
+    typed = panes.line(verb, holding)
+    named = (
+        ""
+        if holding is None
+        else _private_title(holding, owned)
+        if private(holding)
+        else _clip(_title(holding), TITLE_WIDTH)
+    )
+    asks = holding is not None and panes.confirm(verb, holding)
+    return {
+        "verb": verb,
+        "label": typed,
+        "url": f"{seat_href(name)}/{verb}",
+        "blurb": BLURBS[typed],
+        "tone": "danger" if verb == "clear" else "",
+        "confirm": f"{_seat_label(name)} is working {holding['id']}, “{named}”. {MID_FLIGHT}"
+        if asks and holding
+        else None,
+        "item": holding["id"] if asks and holding else "",
+    }
+
+
+MID_FLIGHT = "/clear ends that session mid-flight."
+BLURBS = {
+    "/cc seat": "Wraps the seat's item the way Prime asks: saves what it learned, reports CC-DONE.",
+    "/cc": "Wraps your session: saves what it learned and summarizes it.",
+    "/clear": "Starts a fresh session on the seat.",
+}
+"""What each line does, beside its button."""
+
+
+def _sent(row: Mapping[str, Any]) -> dict[str, Any]:
+    """One of the seat's latest actions: what, by whom, when, and how it went."""
+    if row["done_at"] and not row["error"]:
+        outcome = {"text": "typed", "tone": "ok"}
+    elif row["error"]:
+        outcome = {"text": "expired" if row["error"] == "expired" else "not typed", "tone": "bad"}
+    else:
+        outcome = {"text": "taken" if row["taken_at"] else "waiting for the seat", "tone": "idle"}
+    return {
+        "line": row["line"],
+        "by": row["by"],
+        "at": row["asked_at"],
+        "item": row["item"],
+        "outcome": outcome,
+        "error": row["error"] if row["error"] and row["error"] != "expired" else None,
+    }
+
+
+def seat_href(name: str) -> str:
+    """The seat's page, its name URL-encoded whole, so it never leaves /ui/seats/."""
+    return f"/ui/seats/{quote(name, safe='')}"
 
 
 # Words

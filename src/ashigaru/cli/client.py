@@ -47,11 +47,14 @@ class Desk:
         timeout: float = 10.0,
         transport: httpx.BaseTransport | None = None,
         session: str | None = None,
+        fenced: bool = True,
     ) -> None:
         """`session` is the Claude Code session a hook runs for, else the one the CLI runs in
         (SESSION_ENV), sent on every request so the Desk refuses a session it has ended or another
-        session's on the seat. Outside a seat there is none, and nothing is sent."""
-        session = session or os.environ.get(SESSION_ENV) or None
+        session's on the seat. Outside a seat there is none, and nothing is sent.
+        `fenced=False` sends none even inside one: the pane poller outlives every Claude Code session
+        and must not be fenced by one."""
+        session = (session or os.environ.get(SESSION_ENV) or None) if fenced else None
         self._session = {SESSION_HEADER: session} if session else {}
         self._http = httpx.Client(
             base_url=config.url,

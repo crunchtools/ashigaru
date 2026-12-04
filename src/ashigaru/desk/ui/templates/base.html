@@ -24,7 +24,7 @@
     <nav class="tabs" aria-label="Screens">
       <a href="/ui"{% if page == "board" %} aria-current="page"{% endif %}>Board</a>
       {% if page == "item" %}<a aria-current="page">Item</a>{% endif %}
-      <a href="/ui/seats"{% if page == "seats" %} aria-current="page"{% endif %}>Seats</a>
+      <a href="/ui/seats"{% if page in ("seats", "seat") %} aria-current="page"{% endif %}>Seats</a>
       {% if signed %}<form method="post" action="/ui/signout" class="out"><button type="submit">Sign out</button></form>{% else %}<a href="/ui/signin"{% if page == "signin" %} aria-current="page"{% endif %}>Sign in</a>{% endif %}
     </nav>
   </header>

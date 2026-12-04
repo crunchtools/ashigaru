@@ -456,6 +456,26 @@ MIGRATIONS: tuple[str, ...] = (
         at TEXT NOT NULL
     );
     """,
+    # Scott's /cc and /clear for a seat's pane, which the seat's `ashigaru pane` takes and types
+    # (panes.py), and how long the seat's page keeps its pane watched. The pane's text is never stored.
+    """
+    CREATE TABLE pane_actions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        seat TEXT NOT NULL,
+        line TEXT NOT NULL,
+        item TEXT,
+        by TEXT NOT NULL,
+        asked_at TEXT NOT NULL,
+        taken_at TEXT,
+        done_at TEXT,
+        error TEXT
+    );
+    CREATE INDEX pane_actions_seat ON pane_actions(seat, id);
+    CREATE TABLE panes (
+        seat TEXT PRIMARY KEY,
+        watched_until TEXT NOT NULL
+    );
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {

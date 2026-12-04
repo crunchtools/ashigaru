@@ -6,7 +6,7 @@ the same names, the same arguments (`src/ashigaru/cli/commands.py`). Every
 command is the MCP tool `desk_<command>` (`work` is `desk_work`, `list` is
 `desk_list`), with a positional item as `item_id`, `assign --task` and its
 fields as `record`, `create`'s and `update`'s
-flags as `fields` and `list`'s as `filters`; `mcp` and `hook` are the CLI's
+flags as `fields` and `list`'s as `filters`; `mcp`, `hook` and `pane` are the CLI's
 alone. Every decision (what `wrap` checks, what `work` shows) is the Desk's,
 so a terminal and an MCP client get the same answer.
 
@@ -62,6 +62,7 @@ Every view and action prints a table, or the Desk's JSON with `--json`.
 | `mcp mint <identity> [--label L] [--out FILE]` | admin: a new hosted MCP URL, `https://<host>/mcp/<code>`. The URL is the credential and the Desk shows it once: printed alone, or with `--out` written only to that new file (mode 0600) while stdout names the code id. A Desk without the `mcp` extra (the RPM) refuses with 409 |
 | `mcp list [identity]` | codes by id, identity, label, created, last used, revoked; never the code. No identity: every one's for an admin, else your own |
 | `mcp revoke <id> [--identity NAME]` | revoke a code that `mcp list` shows; its URL stops on the next request |
+| `pane [--socket S] [--target T]` | seat side, run by the seat image beside Claude Code, never by hand: long-polls `POST /v1/seats/{name}/pane`, types Scott's `/cc`, `/cc seat` or `/clear` from the seat's Desk page into its tmux pane (`T`, default `=dev:0`, on server `-L S` when set; `ASHIGARU_PANE_TARGET`, `ASHIGARU_PANE_SOCKET`), and while that page is open sends `capture-pane` text every 3 s. Types no other text, and a Vertex seat never sends its pane. Runs until stopped |
 
 Exit 0 on success, 1 when the Desk or a command refuses, 2 on a usage or
 config error.
