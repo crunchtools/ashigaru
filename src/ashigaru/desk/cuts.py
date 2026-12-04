@@ -14,13 +14,13 @@ off). Each pass, for a forge that cuts (forges.Cutting):
    (`next_version`), and the default branch is preflighted with the CLI's own rules
    (cli/preflight.py) before anything is taken. Then the lease is taken (releases.take), carrying the
    newest item of the batch and listing the batch as what it ships, and ci.yml is dispatched with
-   `version`, `item` and `includes`, with a token the App mints for that dispatch alone: the App needs
-   Actions: write (the adapter's DISPATCH). A refused dispatch ends the lease (`dispatch-failed`); the
-   next cut first asks the forge whether it went through after all (`_underway`): an open release PR
-   is adopted, a workflow run since then is waited on, and only otherwise is it dispatched again. A
-   repo that is not cut (nothing new since its release, a preflight refusal, no App) is held in the
-   `release-held` mark, `{repo: {at, ships, why}}`, and not read again for HOLD unless its batch
-   changes or `release-now` is set after it.
+   `version`, `item` and `includes` (the batch's bare ids, `aX, aY`), with a token the App mints for
+   that dispatch alone: the App needs Actions: write (the adapter's DISPATCH). A refused dispatch
+   ends the lease (`dispatch-failed`); the next cut first asks the forge whether it went through
+   after all (`_underway`): an open release PR is adopted, a workflow run since then is waited on,
+   and only otherwise is it dispatched again. A repo that is not cut (nothing new since its release,
+   a preflight refusal, no App) is held in the `release-held` mark, `{repo: {at, ships, why}}`, and
+   not read again for HOLD unless its batch changes or `release-now` is set after it.
 2. Stop. A repo's cuts stop (`_stopped`) once its latest Desk lease ended other than merged or
    dispatch-failed (its release PR closed unmerged, the lease `stalled`, or ended by hand) or its
    last DISPATCHES leases all failed to dispatch, so a version is never cut and dispatched over and
@@ -282,7 +282,7 @@ def _cut(
         _hold(conn, repo, candidates, "; ".join(why))
         return None
     lease = {"repo": repo, "version": version, "item": carriers[-1]}
-    includes = f"Includes: {', '.join(ships)}"
+    includes = ", ".join(ships)  # bare ids: sdlc refuses anything but aN pieces
     underway = _underway(conn, forge, token, repo, version)
 
     def dispatch(taken: dict[str, Any]) -> None:

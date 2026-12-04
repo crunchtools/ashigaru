@@ -3,6 +3,7 @@ the deploy ticket for the commit it merged as, behind the `release-cuts` mark.""
 
 import dataclasses
 import json
+import re
 import sqlite3
 from collections.abc import Mapping
 from typing import Any
@@ -188,8 +189,9 @@ def test_from_the_last_merge_to_a_filed_deploy_ticket(client: TestClient, conn: 
 
     conn.execute("UPDATE items SET state = 'done' WHERE id = ?", (last,))  # the last merge lands, wrapped
     assert cuts.run(conn, forge, "token", AUTHORS) == ([f"{REPO} 1.3.0"], [])
-    includes = f"Includes: {first}, {last}"
+    includes = f"{first}, {last}"  # bare ids: sdlc parse_includes refuses an "Includes:" prefix
     assert forge.dispatched == [(REPO, {"version": "1.3.0", "item": last, "includes": includes})]
+    assert all(re.fullmatch(r"a\d+", piece) for piece in re.split(r"[,\s]+", includes))
     taken = lease(conn)
     assert (taken["version"], taken["item"], taken["children"], taken["ended_at"]) == (
         "1.3.0",
