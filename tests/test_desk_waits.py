@@ -128,7 +128,6 @@ RULES = [
         "seat",
         LATER,
     ),
-    ("on-primes-seat", row(state="working", seat=JOSUI, assigned_at=LATER), {"seat": None}, "prime", LATER),
     ("review-checks-running", row(state="review", pr="o/r#1"), {"pending": LATER}, "machine", LATER),
     ("review", row(state="review", pr="o/r#1"), {}, "prime", SINCE),
     ("queued-after", row(after=["a0"]), {"undone": ["a0"]}, "seat", SINCE),
@@ -163,6 +162,13 @@ def test_scotts_own_idle_session_waits_on_nobody(said: str | None) -> None:
     """a2299: every idle seat reports its last words, so a manual session at rest is Scott's, not a wait."""
     item = row(state="working", seat=MINE, mode="manual")
     found = waits.derive(item, {"since": SINCE, "seat": seat_row(turn="idle", waiting_on=said)})
+    assert found == {"waiting_on": None, "waiting_since": None, "waiting_why": None}
+
+
+def test_primes_own_seat_session_waits_on_nobody() -> None:
+    """a2309: an item on Prime's own seat is Prime at work, not a wait on Prime."""
+    item = row(state="working", seat=JOSUI, assigned_at=LATER)
+    found = waits.derive(item, {"since": SINCE, "seat": None})
     assert found == {"waiting_on": None, "waiting_since": None, "waiting_why": None}
 
 

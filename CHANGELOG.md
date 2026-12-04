@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - Scott's own sessions stop crowding the board (a2307). A manual item on a Max seat now shows his first prompt as its title, on its card and its Item page; only Vertex (Red Hat) work keeps the private "Manual session" label. His sessions leave the Working station for one compact Your sessions strip above the pipeline (seat, title, idle or active), and the only action a session offers is Won't do.
+- The board's top is two blocks with the same heading size (a2309): Needs you, open, and Needs Prime, folded by default. The Waiting on Scott/Prime/a seat/a machine blocks are gone: Scott's waits list under Needs you, Prime's and every open PR whose items closed under Needs Prime, and a wait on a seat or a machine is what the Working column already shows. Prime's own seat session no longer counts as a wait.
 
 ## [7.2.2] - 2026-12-03
 

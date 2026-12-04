@@ -181,12 +181,12 @@ def _held(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:
     name, seat = item["seat"], facts.get("seat")
     if item["state"] not in UNDER_WAY or not name:
         return None
+    if name == PRIME_SEAT:
+        return NOBODY
     if item["mode"] == Mode.MANUAL and seat and seat["turn"] == Turn.IDLE:
         if asked(item, seat["waiting_on"]):
             return Owner.SCOTT, f"{name} asked Scott", seat["updated_at"]
         return NOBODY
-    if name == PRIME_SEAT:
-        return Owner.PRIME, "on Prime's seat", item.get("assigned_at")
     return Owner.SEAT, f"{name} holds it", item.get("assigned_at")
 
 

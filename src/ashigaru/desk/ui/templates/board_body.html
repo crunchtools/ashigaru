@@ -1,21 +1,7 @@
 {% from "_actions.html" import forms %}
-{% for group in waiting %}
-<div class="attn waiting">
-  <div class="attn-head"><h2>{{ group.title }}</h2>{% if group.more %}<span class="label">{{ group.more }} more</span>{% endif %}</div>
-  <div class="attn-list">
-    {% for w in group.rows %}
-    <div class="ask linked">
-      <p><strong><a href="{{ w.href }}">{{ w.task }}</a></strong> <span class="id">{{ w.id }}</span> <span class="label">{{ w.age }}</span></p>
-      {% if w.why %}<p class="why">{{ w.why }}</p>{% endif %}
-    </div>
-    {% endfor %}
-  </div>
-</div>
-{% endfor %}
-
 <div class="attn">
-  <div class="attn-head"><h2>Needs you</h2><span class="label">{{ needs|length }} waiting</span></div>
-  {% if needs %}
+  <div class="attn-head"><h2>Needs you</h2><span class="label">{{ needs|length + waiting_you|length }} waiting</span></div>
+  {% if needs or waiting_you %}
   <div class="attn-list">
     {% for n in needs %}
     <div class="ask{% if n.tone %} {{ n.tone }}{% endif %}{% if n.href %} linked{% endif %}">
@@ -25,15 +11,21 @@
       {% if n.actions %}{{ forms(n.actions, n.target.id, n.target.version, "board", signed) }}{% endif %}
     </div>
     {% endfor %}
+    {% for w in waiting_you %}
+    <div class="ask linked">
+      <p><strong><a href="{{ w.href }}">{{ w.task }}</a></strong> <span class="id">{{ w.id }}</span> <span class="label">{{ w.age }}</span></p>
+      {% if w.why %}<p class="why">{{ w.why }}</p>{% endif %}
+    </div>
+    {% endfor %}
   </div>
   {% else %}
   <p class="empty">Nothing needs you.</p>
   {% endif %}
 </div>
 
-{% if prime %}
+{% if prime or waiting_prime %}
 <details class="attn prime">
-  <summary>Prime is handling <span class="label">{{ prime|length }}</span></summary>
+  <summary class="attn-head"><h2>Needs Prime</h2><span class="label">{{ prime|length + waiting_prime|length }} waiting</span></summary>
   <div class="attn-list">
     {% for n in prime %}
     <div class="ask{% if n.tone %} {{ n.tone }}{% endif %}{% if n.href %} linked{% endif %}">
@@ -41,6 +33,12 @@
       {% if n.text %}<p class="why">{{ n.text }}</p>{% endif %}
       {% if n.source %}<p class="why">Source: <a href="{{ n.source.href }}">{{ n.source.text }}</a></p>{% endif %}
       {% if n.actions %}{{ forms(n.actions, n.target.id, n.target.version, "board", signed) }}{% endif %}
+    </div>
+    {% endfor %}
+    {% for w in waiting_prime %}
+    <div class="ask linked">
+      <p><strong><a href="{{ w.href }}">{{ w.task }}</a></strong> <span class="id">{{ w.id }}</span> <span class="label">{{ w.age }}</span></p>
+      {% if w.why %}<p class="why">{{ w.why }}</p>{% endif %}
     </div>
     {% endfor %}
   </div>
