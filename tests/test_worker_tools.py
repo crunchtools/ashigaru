@@ -142,7 +142,20 @@ class FenceConfigTest(unittest.TestCase):
     def test_the_ruleset_reaches_only_the_gateway_and_has_no_ssh(self) -> None:
         for cls in ("max", "vertex"):
             rules = self.ruleset(self.GOOD, cls).stdout
-            self.assertIn("ip daddr 10.0.0.55 tcp dport { 8019, 8021 } accept", rules, cls)
+            output = rules.split("chain output {", 1)[1].split("}\n", 1)[0]
+            rule_lines = [
+                x.strip() for x in output.splitlines() if x.strip() and not x.strip().startswith("type ")
+            ]
+            self.assertEqual(
+                rule_lines,
+                [
+                    'oif "lo" accept',
+                    "ct state established,related accept",
+                    "ip daddr 10.0.0.55 tcp dport { 8019, 8021 } accept",
+                    "counter jump refuse",
+                ],
+                cls,
+            )
             self.assertNotIn("ssh_hosts", rules, cls)
             self.assertNotIn("set ", rules, cls)
             self.assertNotIn("10.0.0.1 ", rules, cls)
