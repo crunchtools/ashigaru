@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The board's "Your sessions" strip (a2317, Scott 2026-12-04: "I don't like it"). Scott's own sessions stay off the board; the Seats tab is where he finds them.
+- The board no longer has a "Your sessions" strip (a2317, Scott 2026-12-04: "I don't like it"). Scott's own sessions stay off the board; the Seats tab is where he finds them.
 
 ## [7.3.0] - 2026-12-04
 
