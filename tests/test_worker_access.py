@@ -159,7 +159,7 @@ class SeatHostsTest(unittest.TestCase):
     """A kind's add_hosts become its seats' AddHost lines (a2134): seats have no
     DNS, so a host they ssh to by name is in their /etc/hosts or nowhere."""
 
-    def render(self, kinds: dict) -> str:
+    def render(self, kinds: dict, kind: str = "vertex") -> str:
         import jinja2
 
         # A quadlet, not HTML: select_autoescape leaves .j2 unescaped, as Ansible does.
@@ -171,8 +171,8 @@ class SeatHostsTest(unittest.TestCase):
             ansible_managed="managed",
             seat={
                 "desk": "D 1 - Vertex",
-                "kind": "vertex",
-                "class": "vertex",
+                "kind": kind,
+                "class": kind,
                 "name": "vertex1",
                 "address": "198.51.100.40",
                 "slot": 5,
@@ -206,6 +206,16 @@ class SeatHostsTest(unittest.TestCase):
 
     def test_a_kind_without_add_hosts_gets_none(self) -> None:
         self.assertNotIn("AddHost=", self.render({"vertex": {"profile": "p"}}))
+
+    def test_a_worker_seat_gets_a_tun_device_for_nested_podman(self) -> None:
+        # Without /dev/net/tun pasta cannot run and nested podman falls back to
+        # the host netns, where -p is ignored (a2353).
+        out = self.render({"vertex": {"profile": "p"}})
+        self.assertIn("AddDevice=/dev/net/tun\n", out)
+        self.assertIn("AddDevice=/dev/fuse\n", out)
+
+    def test_a_prime_seat_gets_no_devices(self) -> None:
+        self.assertNotIn("AddDevice=", self.render({"prime": {"profile": "p"}}, kind="prime"))
 
     def test_seat_known_hosts_are_kept_in_the_seats_known_hosts(self) -> None:
         tasks = (WORKER / "roles" / "seat_host" / "tasks" / "main.yml").read_text()

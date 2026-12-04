@@ -32,6 +32,9 @@ AddCapability=setuid setgid sys_chroot chown setfcap
 SecurityLabelDisable=true
 Unmask=/proc/*
 AddDevice=/dev/fuse
+# pasta needs a tun device, so nested podman gets a private netns and -p binds
+# only what it names; without it the image falls back to netns=host (a2353).
+AddDevice=/dev/net/tun
 # The fence hook loads the {{ seat.class }} ruleset into this seat's own netns
 # and seeds its PID base from these, before the seat's process runs.
 Annotation=io.crunchtools.seat-fence={{ seat.class }}
