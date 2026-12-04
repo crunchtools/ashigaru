@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.4.0] - 2026-12-04
+
 ### Changed
 
 - The seal on shipped work is green, not cinnabar red (a2325, Scott 2026-12-04: the red made done items look broken).
