@@ -306,7 +306,14 @@ class ItemCreate(_Fields):
 
 
 class ItemPatch(_Fields):
-    """Only the fields sent change; null clears a field. Seats may send SEAT_FIELDS only."""
+    """Only the fields sent change; null clears a field. Seats may send SEAT_FIELDS only. A move to done
+    or wontdo while the item's PR is open is refused (pr-open) unless `force` comes with a `reason`,
+    which is appended to the note; neither is stored."""
+
+    force: bool | None = Field(default=None, description="Close with the PR open; needs `reason`.")
+    reason: str | None = Field(
+        default=None, description="Why the item closes with its PR open; kept in its note."
+    )
 
 
 SEAT_FIELDS = frozenset(
@@ -372,7 +379,8 @@ class WrapUp(BaseModel):
     `clear-requested` asks the seat's own /clear CLEAR_GRACE from now, as a CC-DONE does.
     `cleared` refuses until the item is memorized (CC-DONE) or `learned` is given, and its seat's turn
     is idle, unless `force`; then it clears the wrap and closes the item in `state`, freeing the seat.
-    Even forced, it refuses while an up seat has started no session since taking the item."""
+    Even forced, it refuses while an up seat has started no session since taking the item. Closing as
+    done or wontdo while the item's PR is open is refused (pr-open) unless `force` comes with a `reason`."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -381,7 +389,10 @@ class WrapUp(BaseModel):
     state: Literal["done", "wontdo", "abandoned"] = Field(
         "done", description="The closed state for an open item; a closed one keeps its own."
     )
-    force: bool = Field(False, description="Skip the CC-DONE and idle checks.")
+    force: bool = Field(False, description="Skip the CC-DONE and idle checks; with `reason`, an open PR.")
+    reason: str | None = Field(
+        default=None, description="Why the item closes with its PR open; kept in its note."
+    )
 
 
 class Report(BaseModel):
@@ -1309,6 +1320,23 @@ class Subject(BaseModel):
     source: str = Field(description="What wrote it last: webhook, or sweep.")
     source_updated_at: str | None = Field(None, description="When the forge last changed it.")
     seen_at: str
+
+
+class DismissRequest(BaseModel):
+    """POST /v1/subjects/{key}/dismiss: why a stray PR leaves the stranded list. The reason is required."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, pattern=r"\S", description="Why the PR is dropped, in a few words.")
+
+
+class Dismissal(BaseModel):
+    """A PR dropped from the stranded list by hand, and who said why."""
+
+    subject_key: str
+    reason: str
+    by: str
+    at: str
 
 
 class WebhookAck(BaseModel):

@@ -111,10 +111,6 @@ OVER = 2.0
 MINUTE, HOUR, DAY = 60, 3600, 86400
 CONTEXT_WARN = 70
 """Context use past this percentage turns a seat's bar amber: clear it before a big job."""
-WAITING_SHOWN = 5
-"""How many of an owner's longest waits the board's WAITING block lists."""
-WAITERS = {"scott": "Scott", "prime": "Prime", "seat": "a seat", "machine": "a machine"}
-"""How WAITING names each owner."""
 PRIVATE = "Manual session"
 PRIVATE_ITEM = "Manual item"
 """A manual item no seat of his holds."""
@@ -370,10 +366,13 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     mine = [row for row in checked if row["state"] in WORKING and his_session(row, owned)]
     held = [row for row in checked if row not in mine]
     summary = found["summary"]
+    needs = [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)]
+    waiting = _waiting(found.get("waiting", []), owned, {need["ident"] for need in needs})
     return {
-        "waiting": _waiting(found.get("waiting", []), owned),
-        "needs": [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)],
+        "needs": needs,
+        "waiting_you": waiting["scott"],
         "prime": [_need(conn, need, owned, PRIME_ACTS) for need in found.get("prime", [])],
+        "waiting_prime": waiting["prime"],
         "sessions": [_session(row, owned, roster) for row in mine],
         "stations": [
             _station(
@@ -388,18 +387,19 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-def _waiting(groups: list[Mapping[str, Any]], owned: set[str]) -> list[dict[str, Any]]:
-    """WAITING: a block per owner, longest wait first, with up to WAITING_SHOWN items each: the id, how
-    long it has waited, why, and the task (Scott's private work shows only its label)."""
-    return [
-        {
-            "title": f"Waiting on {WAITERS.get(group['owner'], group['owner'])} ({len(group['items'])})",
-            "more": max(len(group["items"]) - WAITING_SHOWN, 0),
-            "rows": [_waiter(item, owned) for item in group["items"][:WAITING_SHOWN]],
-        }
-        for group in groups
-        if group["items"]
-    ]
+def _waiting(
+    groups: list[Mapping[str, Any]], owned: set[str], listed: AbstractSet[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """The waits that join NEEDS YOU (`scott`) and NEEDS PRIME (`prime`), longest first, skipping
+    any id a NEEDS row already lists. An open PR whose items closed (no state) is Prime's; a wait on a
+    seat or a machine is the Working column's, so it gets no row."""
+    rows: dict[str, list[dict[str, Any]]] = {"scott": [], "prime": []}
+    for group in groups:
+        for item in group["items"]:
+            owner = "prime" if item.get("state") is None else group["owner"]
+            if owner in rows and item["id"] not in listed:
+                rows[owner].append(_waiter(item, owned))
+    return rows
 
 
 def _waiter(item: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:

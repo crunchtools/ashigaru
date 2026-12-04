@@ -216,7 +216,9 @@ def update(
     (working, review, blocked), result, next, learned, note, blocked_reason, blocked_on, memorized and
     check_after on its own open item. `blocked_on` (scott, prime or seat) says who a block waits on: a
     block that names nobody waits on Prime. An admin's `question` asks Scott something that no report
-    overwrites; clearing it withdraws it. The MCP tool is desk_update."""
+    overwrites; clearing it withdraws it. A move to done or wontdo while the item's PR is open is
+    refused (409 pr-open) unless `force` and a `reason` are given; the reason joins the note. The MCP
+    tool is desk_update."""
     body = {key: value for key, value in fields.items() if value is not None}
     body |= dict.fromkeys(clear)
     if not body:
@@ -303,8 +305,8 @@ def wait(
 def wrap(
     desk: Desk, item: str, if_version: int | None = None, **options: str | bool | None
 ) -> dict[str, Any]:
-    """`options` are stage, learned, state and force; `if_version` makes it refuse (412) an item that
-    has moved on. Stage `wrapping` records that /cc seat was sent.
+    """`options` are stage, learned, state, force and reason (an open PR needs both); `if_version`
+    makes it refuse (412) an item that has moved on. Stage `wrapping` records that /cc seat was sent.
     `cleared`, the default, refuses until CC-DONE (or a `learned`) and an idle turn, unless `force`;
     then clears the wrap and closes the item in `state` (default done), which frees the seat. Even
     forced, it refuses while an up seat has started no session since taking the item. The Desk
@@ -355,6 +357,13 @@ def split(
         for task, points in zip(child, sizes, strict=True)
     ]
     result: dict[str, Any] = desk.post(f"{_item(item)}/split", {"children": children}, _match(if_version))
+    return result
+
+
+def dismiss(desk: Desk, subject: str, reason: str) -> dict[str, Any]:
+    """Admin: drop a stray open PR (owner/repo#N) that no open item holds from the stranded list, with
+    the `reason`. Refused (409 held) while an open item holds it. The MCP tool is desk_dismiss."""
+    result: dict[str, Any] = desk.post(f"/v1/subjects/{quote(subject, safe='/')}/dismiss", {"reason": reason})
     return result
 
 
@@ -506,7 +515,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     command.__name__: command
     for command in (
         *(usage, agents, status, changes, work, queue, sweep, outcomes, get, mark),
-        *(create, update, report, assign, auto, manual, wait, wrap, claim, file, split, release),
+        *(create, update, report, assign, auto, manual, wait, wrap, claim, file, split, release, dismiss),
         *(triage, catalogue, pushes),
         *(mcp_mint, mcp_list, mcp_revoke),
     )

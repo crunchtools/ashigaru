@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - Scott's own sessions stop crowding the board (a2307). A manual item on a Max seat now shows his first prompt as its title, on its card and its Item page; only Vertex (Red Hat) work keeps the private "Manual session" label. His sessions leave the Working station for one compact Your sessions strip above the pipeline (seat, title, idle or active), and the only action a session offers is Won't do.
+- The board's top is two blocks with the same heading size (a2309): Needs you, open, and Needs Prime, folded by default. The Waiting on Scott/Prime/a seat/a machine blocks are gone: Scott's waits list under Needs you, Prime's and every open PR whose items closed under Needs Prime, and a wait on a seat or a machine is what the Working column already shows. Prime's own seat session no longer counts as a wait.
+- `ashigaru dismiss owner/repo#N --reason "..."` (and the `desk_dismiss` MCP tool) drops an open PR that no open item holds from Needs Prime, for good (a2309). The sweep now also reads back every such stray PR, and forgets any subject the forge answers 404 for instead of reporting it as an error every run.
+- A job can no longer be closed (done or won't do) or wrapped while its pull request is still open (a2309): the Desk answers 409 `pr-open` unless the close is forced with a reason, which is kept in the item's note. Covers the API, `ashigaru update`/`wrap --force --reason` and the MCP tools. Closing jobs under open PRs is what left 16 stray PRs waiting on Prime.
 
 ## [7.2.2] - 2026-12-03
 

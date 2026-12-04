@@ -7,6 +7,11 @@ from typing import Any, Protocol, runtime_checkable
 from ..model import Kind, Verdict
 
 
+class Gone(ValueError):
+    """The forge answered 404 for a subject it was asked to read: it no longer exists (deleted, transferred).
+    A ValueError, so a caller that does not tell it apart treats it as one it could not read."""
+
+
 @dataclass(frozen=True)
 class CIUpdate:
     """One check of one commit, as the forge last reported it.
@@ -174,7 +179,7 @@ class Forge(Protocol):
 
     def subject(self, repo: str, number: int, token: Token) -> IntakeItem:
         """One issue or PR as a delivery would have mapped it, read from the forge. Raises OSError or
-        ValueError when the forge cannot say."""
+        ValueError when the forge cannot say, `Gone` (a ValueError) when it answers 404."""
         ...
 
     def updated(self, org: str, since: str, token: Token) -> Search:

@@ -446,6 +446,16 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE releases ADD COLUMN merged_commit TEXT;
     ALTER TABLE releases ADD COLUMN deploy TEXT;
     """,
+    # A stray PR Prime dropped from the stranded list (`ashigaru dismiss`): kept apart from `subjects`,
+    # which a sweep or webhook rewrites, so the dismissal outlives every re-read.
+    """
+    CREATE TABLE dismissed (
+        subject_key TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        by TEXT NOT NULL,
+        at TEXT NOT NULL
+    );
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {

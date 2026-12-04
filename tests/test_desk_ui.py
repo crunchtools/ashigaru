@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from html import unescape
 from http import HTTPStatus
@@ -129,23 +129,74 @@ def test_the_board_shows_needs_you_and_every_station(ui: TestClient, seeded: dic
     assert "<button" not in page and "<form" not in page, "phase 1 is read-only"
 
 
-def test_the_board_leads_with_who_each_item_waits_on(ui: TestClient, seeded: dict[str, str]) -> None:
-    """WAITING comes before NEEDS YOU: a block per owner with its count, the id, the wait's age and why;
-    Red Hat work shows its label, never its task."""
+def test_the_board_leads_with_needs_you_then_needs_prime_folded(
+    ui: TestClient, seeded: dict[str, str]
+) -> None:
+    """a2309: only NEEDS YOU and NEEDS PRIME head the board, Scott's waits listed under NEEDS YOU with
+    the id, the wait's age and why; NEEDS PRIME is folded. Red Hat work shows its label, never its task."""
     page = body(ui, "/ui")
-    assert page.index("Waiting on Scott (") < page.index("Needs you") < page.index("Intake")
-    waiting = page.split("Needs you", 1)[0]
-    assert f'href="/ui/items/{seeded["blocked"]}"' in waiting
-    assert "Manual item" in waiting and "File the Jira" not in waiting
-    assert any(unit in waiting for unit in ("now", " min", " h", " d"))
+    assert "Waiting on" not in page
+    assert page.index("Needs you") < page.index("Intake")
+    needs = page.split("Needs you", 1)[1].split("Intake", 1)[0]
+    assert f'href="/ui/items/{seeded["blocked"]}"' in needs
+    assert "Manual item" in needs and "File the Jira" not in needs
+    assert any(unit in needs for unit in ("now", " min", " h", " d"))
     for secret in SECRETS:
-        assert secret not in waiting
+        assert secret not in needs
+
+
+def test_needs_prime_is_folded_and_its_heading_matches_needs_you(
+    ui: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a2309: NEEDS PRIME is a closed <details> whose heading is the same h2 as NEEDS YOU; a wait on a
+    seat or a machine is the Working column's, and an id NEEDS YOU already lists is not repeated."""
+    waits_on = {"prime": "Rebase the audit", "seat": "Seat at work", "machine": "Checks running"}
+    waiting = [
+        {
+            "owner": owner,
+            "items": [
+                {
+                    "id": f"a9{n}",
+                    "task": task,
+                    "state": "working",
+                    "seat": None,
+                    "mode": "auto",
+                    "waiting_since": "2026-01-01T00:00:00Z",
+                    "waiting_why": "why",
+                }
+            ],
+        }
+        for n, (owner, task) in enumerate(waits_on.items())
+    ]
+    real = dispatch.status
+    monkeypatch.setattr(dispatch, "status", lambda *a, **k: {**real(*a, **k), "waiting": waiting})
+    page = body(ui, "/ui")
+    assert '<details class="attn prime">' in page and '<details class="attn prime" open' not in page
+    assert '<summary class="attn-head"><h2>Needs Prime</h2>' in page
+    assert '<div class="attn-head"><h2>Needs you</h2>' in page
+    folded = page.split("Needs Prime", 1)[1].split("</details>", 1)[0]
+    assert "Rebase the audit" in folded
+    assert "Seat at work" not in page and "Checks running" not in page
+
+
+def test_a_wait_needs_you_already_lists_is_not_repeated() -> None:
+    def wait(ident: str, state: str | None = "working") -> dict[str, Any]:
+        return {"id": ident, "task": ident, "state": state, "seat": None, "mode": "auto"}
+
+    groups: list[Mapping[str, Any]] = [
+        {"owner": "scott", "items": [wait("a1"), wait("a2")]},
+        {"owner": "seat", "items": [wait("a3"), wait("o/r#4", None)]},
+    ]
+    found = ui_module._waiting(groups, set(), {"a1"})
+    assert [row["id"] for row in found["scott"]] == ["a2"]
+    assert [row["id"] for row in found["prime"]] == ["o/r#4"]
 
 
 def test_a_stranded_pr_waits_on_prime_and_links_to_the_forge(
     ui: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An open PR with no item left has no state, seat or mode: it still lists, linked to the PR."""
+    """An open PR with no item left has no state, seat or mode: it lists under NEEDS PRIME, whoever the
+    wait names, linked to the PR."""
     stranded = {
         "id": "crunchtools/ashigaru#12",
         "task": "Wire the audit",
@@ -153,16 +204,17 @@ def test_a_stranded_pr_waits_on_prime_and_links_to_the_forge(
         "seat": None,
         "mode": None,
         "pr": "crunchtools/ashigaru#12",
-        "waiting_on": "prime",
+        "waiting_on": "seat",
         "waiting_since": "2026-01-01T00:00:00Z",
         "waiting_why": "open PR, its items closed (a1): merge or close it",
     }
     real = dispatch.status
-    waiting = [{"owner": "prime", "items": [stranded]}]
+    waiting = [{"owner": "seat", "items": [stranded]}]
     monkeypatch.setattr(dispatch, "status", lambda *a, **k: {**real(*a, **k), "waiting": waiting})
     page = body(ui, "/ui")
-    assert "Waiting on Prime (1)" in page
-    assert 'href="https://github.com/crunchtools/ashigaru/pull/12"' in page
+    folded = page.split("Needs Prime", 1)[1].split("</details>", 1)[0]
+    assert "1 waiting" in folded
+    assert 'href="https://github.com/crunchtools/ashigaru/pull/12"' in folded
     assert "Wire the audit" in page and "merge or close it" in page
 
 
@@ -870,7 +922,7 @@ def test_a_stuck_item_asks_for_a_requeue_an_ask_or_a_close(
         assert f'action="/ui/items/{work}/{verb}"' in needs
 
 
-def test_a_row_prime_acts_on_sits_under_prime_is_handling_with_an_ask(
+def test_a_row_prime_acts_on_sits_under_needs_prime_with_an_ask(
     signed: TestClient, conn: sqlite3.Connection
 ) -> None:
     up_seat(conn, HOLDER, lane=WORKING_LANE)
@@ -885,7 +937,7 @@ def test_a_row_prime_acts_on_sits_under_prime_is_handling_with_an_ask(
         blocked_on="prime",
     )
     page = body(signed, "/ui")
-    needs, handled = page.split("Needs you", 1)[1].split("Prime is handling", 1)
+    needs, handled = page.split("Needs you", 1)[1].split("Needs Prime", 1)
     assert f'/ui/items/{work}"' not in needs
     handled = handled.split('class="pipe"', 1)[0]
     assert f'href="/ui/items/{work}"' in handled
@@ -909,7 +961,7 @@ def test_a_row_prime_left_for_a_day_returns_to_needs_you_marked(
         blocked_on="prime",
     )
     page = body(signed, "/ui")
-    assert "Prime is handling" not in page
+    assert "Needs Prime" not in page
     needs = page.split("Needs you", 1)[1].split("Intake", 1)[0]
     assert f'href="/ui/items/{work}"' in needs
     assert "Prime hasn&#39;t acted" in needs

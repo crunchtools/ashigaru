@@ -85,6 +85,20 @@ item = "offered"
 justification = "matched against tools/desk_icons.py's render (draws an icon with Pillow) on statement shape alone: a run of assignments, no shared logic"
 classification = "gourmand_bug"
 
+[[exceptions]]
+check = "copy_paste_detection"
+path = "src/ashigaru/desk/ui/__init__.py"
+item = "board"
+justification = "matched against offered and tools/desk_icons.py's render on statement shape alone: a run of assignments then one dict, no shared logic"
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "single_use_helpers"
+path = "src/ashigaru/desk/ui/__init__.py"
+item = "_waiter"
+justification = "one wait row as the board shows it (link, age, why, Red Hat work masked); _waiting decides which waits get a row and under which block, and inlined the two concerns blur"
+classification = "by_design"
+
 # _combine is GitHub's rule for several reports of one check (pending wins,
 # then a failure, then a pass). `reported` applies it per name and App and
 # `GitHub.required` per requirement; Gourmand misses the call in `reported`'s
@@ -245,4 +259,11 @@ check = "dead_code_markers"
 path = "tests/test_release.py"
 pattern = "Deprecated"
 justification = "Keep a Changelog's `### Deprecated` heading, a case of the bump parity test between the Desk's cut and scripts/release.py; not a tombstone"
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "copy_paste_detection"
+path = "tools/desk_icons.py"
+item = "render"
+justification = "draws an icon with Pillow; matched against the web board's board and offered and waits._held on statement shape alone: a run of assignments and a guard, no shared logic"
 classification = "gourmand_bug"

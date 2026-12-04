@@ -67,6 +67,10 @@ nav.tabs a[aria-current="page"] { background: var(--ai); color: var(--sheet); }
 .attn { display: grid; gap: 10px; }
 .attn-head { display: flex; align-items: baseline; gap: 10px; }
 .attn-head h2 { font-family: var(--f-display); font-size: 18px; }
+summary.attn-head { cursor: pointer; list-style: none; }
+summary.attn-head::before { content: "▸"; font-size: 12px; }
+details[open] > summary.attn-head::before { content: "▾"; }
+summary.attn-head::-webkit-details-marker { display: none; }
 .attn-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .ask { background: var(--sheet); border: 1px solid var(--rule); border-left: 4px solid var(--warn); border-radius: var(--r); padding: 12px 14px; display: grid; gap: 8px; }
 .ask.bad { border-left-color: var(--bad); }
