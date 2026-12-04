@@ -338,9 +338,9 @@ lease (`repo` unique while `ended_at` is null), refused while the repo has one
 or the item has an open child, since a release ships one triaged parent with all
 its children. It records those it ships, the parent's `done` children whose work
 (their PR, else their repo) is in the lease's repo, as `children`, and
-`includes` is the line `Includes: aX, aY` the dispatcher passes into the
-release PR's body as plain text: sdlc takes it as an optional input and never
-calls the Desk. Taking a lease writes an event on the item (`release`). It ends when the release PR merges or closes: settling a PR
+`includes` is the line `Includes: aX, aY` naming them; the dispatcher passes
+sdlc the bare ids `aX, aY`, which it writes into the release PR's body: sdlc
+takes them as an optional input and never calls the Desk. Taking a lease writes an event on the item (`release`). It ends when the release PR merges or closes: settling a PR
 subject in the lease's repo, closed or merged and changed at the source since
 the lease began, whose title carries the version (`1.2.3` or `v1.2.3`) and
 `(aN)` for the lease's item, and which is linked to that item or is its own

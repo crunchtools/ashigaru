@@ -629,8 +629,8 @@ class Release(BaseModel):
     deploy: str | None = Field(None, description="The deploy ticket the Desk filed for that commit (`RT#N`).")
 
     @computed_field(
-        description="`Includes: aX, aY`, the plain text the dispatcher passes into the release PR's body; "
-        "null for a release that ships no child."
+        description="`Includes: aX, aY`, the plain text naming what it ships (the dispatcher passes sdlc "
+        "the bare ids); null for a release that ships no child."
     )
     def includes(self) -> str | None:
         return f"Includes: {', '.join(self.children)}" if self.children else None

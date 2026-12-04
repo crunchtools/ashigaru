@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A Desk release cut that ships more than one item no longer has its release PR refused (a2365). The cut dispatched `includes` as `Includes: aX, aY`, but sdlc accepts only bare item ids and refused the PR ("includes are not all aN"); it now sends `aX, aY`. The API's `includes` field still reads `Includes: aX, aY`.
 - The sweep test of a permission check cut short no longer fails about one run in a hundred (a2327; it failed the 7.4.0 release check). It expected two unlinked PRs flagged by consecutive runs in key order, which holds only when both runs fall in the same second (`store.now()` reads to the second); otherwise the list's oldest-first order puts the first run's PR first. The test now pins each run's clock and asserts that oldest-first order. The code was right.
 - Worker seats get `/dev/net/tun` (a2353), so nested podman can run pasta and give its containers a private network namespace. Without it the seat image falls back to `netns=host`, where a nested `podman run -p` is ignored and a nested listener binds every address of the seat's own netns. The claude image's entrypoint (crunchtools/claude#151) turns on `netns="private"` only when the device exists. Prime seats run no nested podman and get no devices.
 

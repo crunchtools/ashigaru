@@ -4185,7 +4185,7 @@
                 "type": "null"
               }
             ],
-            "description": "`Includes: aX, aY`, the plain text the dispatcher passes into the release PR's body; null for a release that ships no child.",
+            "description": "`Includes: aX, aY`, the plain text naming what it ships (the dispatcher passes sdlc the bare ids); null for a release that ships no child.",
             "readOnly": true,
             "title": "Includes"
           },
