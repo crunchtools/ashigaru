@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Removed
+### Changed
 
 - The board's "Your sessions" strip (a2317, Scott 2026-12-04: "I don't like it"). Scott's own sessions stay off the board; the Seats tab is where he finds them.
 
