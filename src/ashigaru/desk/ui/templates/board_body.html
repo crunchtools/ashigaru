@@ -47,6 +47,15 @@
 </details>
 {% endif %}
 
+{% if sessions %}
+<div class="sessions" aria-label="Your sessions">
+  <span class="label">Your sessions</span>
+  {% for s in sessions %}
+  <a class="session" href="{{ s.href }}"><span class="who">{{ s.seat }}</span><span class="t">{{ s.title }}</span><span class="pill {{ s.turn.tone }}">{{ s.turn.text }}</span></a>
+  {% endfor %}
+</div>
+{% endif %}
+
 <div class="pipe" aria-label="Pipeline">
   {% for station in stations %}
   <div class="station{% if station.hot %} hot{% endif %}{% if station.quiet %} quiet{% endif %}">

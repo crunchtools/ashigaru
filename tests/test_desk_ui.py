@@ -1,4 +1,4 @@
-"""The web UI at /ui: each page renders from a seeded Desk, Scott's own sessions never show their
+"""The web UI at /ui: each page renders from a seeded Desk, Red Hat (Vertex) work never shows its
 text, and nothing is served without the front secret the WireGuard vhost sets."""
 
 import hashlib
@@ -22,7 +22,7 @@ from ashigaru.desk.api import create_app
 
 FRONT = "front-secret-for-the-wg-vhost"
 SECRETS = ("SECRET-TASK-RH", "SECRET-PROMPT-RH", "SECRET-QUESTION-RH", "SECRET-DONE-RH", "SECRET-REASON-RH")
-"""Text only Scott's own session carries: none of it may reach any page."""
+"""Text only Scott's Red Hat work carries: none of it may reach any page."""
 
 
 @pytest.fixture
@@ -80,7 +80,14 @@ def seeded(conn: sqlite3.Connection) -> dict[str, str]:
         "triage": put(conn, task="Look at a new issue", state="triage", mode="auto"),
         "review": put(conn, task="Stop misreading text as Morse", state="review", mode="auto"),
         "shipped": put(conn, task="Board readable on Android", state="done", mode="auto"),
-        "blocked": put(conn, task="File the Jira", state="blocked", mode="manual", blocked_reason=SECRETS[4]),
+        "blocked": put(
+            conn,
+            task="File the Jira",
+            state="blocked",
+            mode="manual",
+            lane="vertex",
+            blocked_reason=SECRETS[4],
+        ),
     }
     with store.transaction(conn):
         store.write_seat(conn, "Dolza 1 - Vertex", {"waiting_on": SECRETS[2], "turn": "idle"})
@@ -124,7 +131,7 @@ def test_the_board_shows_needs_you_and_every_station(ui: TestClient, seeded: dic
 
 def test_the_board_leads_with_who_each_item_waits_on(ui: TestClient, seeded: dict[str, str]) -> None:
     """WAITING comes before NEEDS YOU: a block per owner with its count, the id, the wait's age and why;
-    Scott's private work shows its label, never its task."""
+    Red Hat work shows its label, never its task."""
     page = body(ui, "/ui")
     assert page.index("Waiting on Scott (") < page.index("Needs you") < page.index("Intake")
     waiting = page.split("Needs you", 1)[0]
@@ -214,7 +221,7 @@ def test_an_unknown_fragment_is_404(ui: TestClient, seeded: dict[str, str]) -> N
 
 
 def test_scotts_own_session_never_shows_its_text(ui: TestClient, seeded: dict[str, str]) -> None:
-    """A manual seat shows "Manual session": never its task, prompt, question, done-when or blocker,
+    """A Vertex seat shows "Manual session": never its task, prompt, question, done-when or blocker,
     on any page or fragment, nor the item it holds, nor its history."""
     paths = [
         "/ui", "/ui/seats", f"/ui/items/{seeded['mine']}", f"/ui/items/{seeded['blocked']}",
@@ -287,11 +294,54 @@ def test_a_private_item_no_seat_holds_reads_as_yours(ui: TestClient, seeded: dic
 
 def test_manual_sessions_are_not_reminders_on_the_board(ui: TestClient, seeded: dict[str, str]) -> None:
     """Scott works his manual sessions as he has time: no NEEDS YOU row for a seat's question, but
-    the Working station tags his item manual and the Seats page lists his seat."""
+    the Your sessions strip lists his session and the Seats page lists his seat."""
     page = body(ui, "/ui")
     assert "A seat asked you a question" not in page
-    assert ">manual<" in page.replace(" ", "")
+    strip = page.split('class="sessions"', 1)[1].split('class="pipe"', 1)[0]
+    assert f'href="/ui/items/{seeded["mine"]}"' in strip and "Manual session" in strip
     assert "Manual session" in body(ui, "/ui/seats")
+
+
+def test_scotts_sessions_sit_in_their_strip_not_in_working(ui: TestClient, conn: sqlite3.Connection) -> None:
+    """Each of Scott's sessions is one line in Your sessions: seat, title (his prompt on a Max seat, the
+    private label on a Vertex one) and idle or active. Working keeps only the fleet's cards."""
+    up_seat(conn, HOLDER, lane=WORKING_LANE, turn="active")
+    up_seat(conn, "Dolza 1 - Vertex", lane="vertex", turn="idle")
+    up_seat(conn, "Exedore 2 - Max", lane=WORKING_LANE)
+    max_hold = put(
+        conn, task="Tidy my dotfiles", state="working", mode="manual", lane=WORKING_LANE, seat=HOLDER
+    )
+    vertex_hold = put(
+        conn, task="SECRET-TASK-RH", state="working", mode="manual", lane="vertex", seat="Dolza 1 - Vertex"
+    )
+    fleet = put(conn, task="Retry PyPI timeouts", state="working", mode="auto", seat="Exedore 2 - Max")
+    page = body(ui, "/ui")
+    strip = page.split('class="sessions"', 1)[1].split('class="pipe"', 1)[0]
+    pipe = page.split('class="pipe"', 1)[1]
+    assert "Your sessions" in page
+    lines = dict(re.findall(r'href="/ui/items/(a\d+)">(.*?)</a>', strip))
+    assert set(lines) == {max_hold, vertex_hold}
+    assert "Exedore 1 · Max" in lines[max_hold] and "Tidy my dotfiles" in lines[max_hold]
+    assert ">active<" in lines[max_hold]
+    assert "Dolza 1 · Vertex" in lines[vertex_hold] and "Manual session" in lines[vertex_hold]
+    assert ">idle<" in lines[vertex_hold] and "SECRET-TASK-RH" not in page
+    assert f'href="/ui/items/{fleet}"' in pipe
+    for hold in (max_hold, vertex_hold):
+        assert f'href="/ui/items/{hold}"' not in pipe
+
+
+def test_scotts_session_offers_only_wont_do(conn: sqlite3.Connection) -> None:
+    """A session is his to run: the only button the Desk puts on it is Won't do. Work Prime runs on a
+    seat keeps its full set."""
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    mine = {
+        "id": "a1", "task": "Tidy my dotfiles", "state": "blocked", "mode": "manual",
+        "lane": WORKING_LANE, "seat": HOLDER, "question": "Which shell?",
+    }  # fmt: skip
+    assert [act["verb"] for act in ui_module.offered(conn, mine, {HOLDER})] == ["wontdo"]
+    assert [act["verb"] for act in ui_module.offered(conn, mine, set())] == ["wontdo"]
+    auto = {**mine, "mode": "auto"}
+    assert "ask" in [act["verb"] for act in ui_module.offered(conn, auto, set())]
 
 
 # Scott's unblock buttons, behind his sign-in
@@ -783,11 +833,11 @@ def test_a_working_card_shows_its_light_and_now_line(ui: TestClient, conn: sqlit
 def test_a_private_item_shows_no_now_text_on_the_card_or_the_page(
     ui: TestClient, conn: sqlite3.Connection
 ) -> None:
-    up_seat(conn, HOLDER, lane=WORKING_LANE)
     up_seat(conn, "Dolza 1 - Vertex", lane="vertex")
-    manual = put(conn, task="Mine", state="working", mode="manual", seat=HOLDER)
+    up_seat(conn, "Dolza 2 - Vertex", lane="vertex")
+    manual = put(conn, task="Mine", state="working", mode="manual", lane="vertex", seat="Dolza 2 - Vertex")
     red_hat = put(conn, task="Theirs", state="working", mode="auto", lane="vertex", seat="Dolza 1 - Vertex")
-    for work, seat in ((manual, HOLDER), (red_hat, "Dolza 1 - Vertex")):
+    for work, seat in ((manual, "Dolza 2 - Vertex"), (red_hat, "Dolza 1 - Vertex")):
         with store.transaction(conn):
             store.update_item(conn, work, {"state": "working", "note": "SECRET-NOW-RH"}, seat)
     for path in ("/ui", f"/ui/items/{manual}", f"/ui/items/{red_hat}"):
@@ -1083,9 +1133,12 @@ def test_a_history_of_only_bookkeeping_says_so(ui: TestClient, conn: sqlite3.Con
 
 
 def test_a_private_item_shows_no_about_and_no_where_it_is(ui: TestClient, conn: sqlite3.Connection) -> None:
-    up_seat(conn, HOLDER, lane=WORKING_LANE)
     up_seat(conn, "Dolza 1 - Vertex", lane="vertex")
-    manual = put(conn, task="Mine", state="working", mode="manual", seat=HOLDER, summary="SECRET-ABOUT-RH")
+    up_seat(conn, "Dolza 2 - Vertex", lane="vertex")
+    manual = put(
+        conn, task="Mine", state="working", mode="manual", lane="vertex", seat="Dolza 2 - Vertex",
+        summary="SECRET-ABOUT-RH",
+    )  # fmt: skip
     red_hat = put(
         conn, task="Theirs", state="working", mode="auto", lane="vertex", seat="Dolza 1 - Vertex",
         summary="SECRET-ABOUT-RH",
@@ -1127,10 +1180,13 @@ def test_answering_with_no_open_question_is_409(
 # Work Prime handed Scott, and a blocked item (a2194)
 
 
-def test_work_prime_handed_scott_shows_its_text_and_his_own_hold_does_not(
+def test_work_prime_handed_scott_and_his_max_hold_show_their_text_and_a_vertex_hold_does_not(
     ui: TestClient, conn: sqlite3.Connection
 ) -> None:
+    """Only Vertex stays private: Scott's typed prompt on a Max seat is his item's title, on the board
+    and on its page; the same prompt on a Vertex seat shows only the private label."""
     up_seat(conn, HOLDER, lane=WORKING_LANE)
+    up_seat(conn, "Dolza 1 - Vertex", lane="vertex")
     handed = put(
         conn,
         task="Rotate the deploy key",
@@ -1141,11 +1197,19 @@ def test_work_prime_handed_scott_shows_its_text_and_his_own_hold_does_not(
         blocked_reason="needs Scott's key",
         extra={"triage": {"size": 2}},
     )
-    hold = put(conn, task="SECRET-TASK-RH", state="working", mode="manual", lane=WORKING_LANE, seat=HOLDER)
+    hold = put(conn, task="Tidy my dotfiles", state="working", mode="manual", lane=WORKING_LANE, seat=HOLDER)
+    red_hat = put(
+        conn, task="SECRET-TASK-RH", state="working", mode="manual", lane="vertex", seat="Dolza 1 - Vertex"
+    )
     page = body(ui, f"/ui/items/{handed}")
     assert "Rotate the deploy key" in page and "its text stays off this page" not in page
     mine = body(ui, f"/ui/items/{hold}")
-    assert "SECRET-TASK-RH" not in mine and "its text stays off this page" in mine
+    assert "<h2>Tidy my dotfiles</h2>" in mine, "his prompt is the title"
+    assert "its text stays off this page" not in mine and "Manual session" not in mine
+    assert "Tidy my dotfiles" in body(ui, "/ui")
+    vertex = body(ui, f"/ui/items/{red_hat}")
+    assert "SECRET-TASK-RH" not in vertex and "its text stays off this page" in vertex
+    assert "Manual session" in vertex and "SECRET-TASK-RH" not in body(ui, "/ui")
 
 
 def test_a_manual_item_has_no_meter_on_its_page(conn: sqlite3.Connection) -> None:
@@ -1165,15 +1229,15 @@ TRIAGED = {"triage": {"size": "M"}}
     [
         ({"extra": TRIAGED}, "Rotate the deploy key"),
         ({"filed_by": "Josui Prime"}, "Rotate the deploy key"),
-        ({}, "Manual session"),
+        ({}, "Rotate the deploy key"),
         ({"extra": TRIAGED, "lane": "vertex"}, "Manual session"),
     ],
 )
 def test_a_handed_over_manual_card_keeps_its_task_and_has_no_meter(
     conn: sqlite3.Connection, fields: dict[str, Any], title: str
 ) -> None:
-    """Prime's item handed to Scott on his seat reads its task, as an auto card does; his own typed
-    prompt and Red Hat work stay private. No manual card carries a burn meter: he has no envelope."""
+    """Prime's item handed to Scott on his seat and his own typed prompt read the task, as an auto card
+    does; Red Hat work stays private. No manual card carries a burn meter: he has no envelope."""
     row = {
         "id": "a1", "task": "Rotate the deploy key", "state": "working", "mode": "manual",
         "seat": HOLDER, "size": 5, "burn": 22.0, **fields,

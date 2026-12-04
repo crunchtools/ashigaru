@@ -16,9 +16,13 @@ the forms post to actions.py, which needs his sign-in (session.py). Without one,
 "Sign in to act" link. A subject held for his approval is not his session: its row shows its title and
 source.
 
-Scott's own sessions are his: a seat he holds (`owner`), and any item it holds, is manual, or sits in
-the Vertex lane, shows as "Your session" with its id, state and meter, never its task, prompt,
-question or history text. That keeps his Red Hat work off a page a browser renders.
+Only Vertex (Red Hat) work is private: its card says "Manual session", "Manual item" or "Red Hat
+work" and no page shows its task, prompt, question or history text. That keeps Red Hat work off a page
+a browser renders. Scott's typed prompt on any other seat is the item's title, on its card and its page.
+
+Scott's sessions, the manual items his seats hold, are not the fleet's work: the board lists them in
+one compact Your sessions strip (seat, title, idle or active) instead of as cards in Working, and the
+only action they offer is Won't do.
 
 Work under way carries a health light (health.py) and a Now line, what its seat is doing and how long
 ago, on its card and its Item page. The light carries no text and shows for every item; the Now line
@@ -114,6 +118,8 @@ WAITERS = {"scott": "Scott", "prime": "Prime", "seat": "a seat", "machine": "a m
 PRIVATE = "Manual session"
 PRIVATE_ITEM = "Manual item"
 """A manual item no seat of his holds."""
+VERTEX_SEAT = " - Vertex"
+"""How a Vertex seat's name ends: its work is Red Hat work, private whatever lane the item says."""
 RED_HAT = "Red Hat work"
 """A Vertex-lane item Prime runs: private, but not Scott's manual work."""
 REMINDERS = frozenset({"waiting", "stale"})
@@ -137,6 +143,8 @@ says. The board's stations and an item's step bar both come from it; the board's
 only the done items of the last 24 hours."""
 STEP_OF = {state: i for i, (_, states, _) in enumerate(STAGES) for state in states}
 HOT = ("Working", "Finished")
+WORKING = next(states for label, states, _ in STAGES if label == "Working")
+"""The states of the Working station: Scott's sessions in them go to the Your sessions strip."""
 SHIPPED = "Shipped Recently (24 Hours)"
 """The board's last station: its done items carry the seal."""
 NEEDS_TITLE = {
@@ -358,12 +366,15 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     tally."""
     found, roster = dispatch.status(conn, settle=False), _roster(conn)
     owned = _owners(roster)
-    held = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
+    checked = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
+    mine = [row for row in checked if row["state"] in WORKING and his_session(row, owned)]
+    held = [row for row in checked if row not in mine]
     summary = found["summary"]
     return {
         "waiting": _waiting(found.get("waiting", []), owned),
         "needs": [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)],
         "prime": [_need(conn, need, owned, PRIME_ACTS) for need in found.get("prime", [])],
+        "sessions": [_session(row, owned, roster) for row in mine],
         "stations": [
             _station(
                 SHIPPED if State.DONE in states else label,
@@ -395,15 +406,29 @@ def _waiter(item: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
     """One WAITING row, the whole item as the check table read it. An open PR whose items closed has
     no item (no state): it links to the forge and carries its title."""
     found = item.get("state") is not None
-    hidden = found and private(item, owned)
+    hidden = found and private(item)
     shown = _clip(_title(item), TITLE_WIDTH) if item.get("task") else ""
-    task = _private_title(item, owned) if found and untitled(item, owned) else shown
+    task = _private_title(item, owned) if found and untitled(item) else shown
     return {
         "id": item["id"],
         "href": f"/ui/items/{item['id']}" if found else _forge_url(item["id"], "pull") or "/ui",
         "age": _age(item.get("waiting_since")),
         "why": "" if hidden else item.get("waiting_why") or "",
         "task": task or item["id"],
+    }
+
+
+def _session(
+    row: Mapping[str, Any], owned: AbstractSet[str], roster: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any]:
+    """One entry in the Your sessions strip: the seat, the title, and whether a turn is under way."""
+    active = (roster.get(row["seat"]) or {}).get("turn") == "active"
+    return {
+        "id": row["id"],
+        "href": f"/ui/items/{row['id']}",
+        "seat": _seat_label(row["seat"]),
+        "title": _private_title(row, owned) if untitled(row) else _clip(_title(row), TITLE_WIDTH),
+        "turn": {"text": "active", "tone": "ok"} if active else {"text": "idle", "tone": "idle"},
     }
 
 
@@ -463,7 +488,7 @@ def _card(
     pill = next((shown for applies, shown in pills if applies), sized)
     return {
         "id": row["id"],
-        "title": _private_title(row, owned) if untitled(row, owned) else _clip(_title(row), TITLE_WIDTH),
+        "title": _private_title(row, owned) if untitled(row) else _clip(_title(row), TITLE_WIDTH),
         "href": f"/ui/items/{row['id']}",
         "seat": f"Blocked on {waits_on(row)}"
         if state == State.BLOCKED
@@ -472,7 +497,7 @@ def _card(
         else None,
         "pill": pill,
         "light": _light(conn, row, roster.get(row.get("seat") or "")),
-        "now": _now(conn, row, roster.get(row.get("seat") or ""), private(row, owned)),
+        "now": _now(conn, row, roster.get(row.get("seat") or ""), private(row)),
         "meter": meter,
         "sealed": sealed,
     }
@@ -521,18 +546,23 @@ def _now(
     return {"text": found["now"], "age": _age(found["now_at"])} if found["now"] else None
 
 
-def private(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
-    """Scott's own: held by a seat he holds, a hold the Desk opened from his prompt (`inferred`), or in
-    the Vertex (Red Hat) lane. A subject held for his approval is manual only until he approves it: it
-    is not his session. Work Prime filed or triaged and handed him shows its text."""
-    mine = row.get("seat") in owned or inferred(row)
-    return row.get("lane") == Lane.VERTEX or (mine and not held(row))
+def private(row: Mapping[str, Any]) -> bool:
+    """Red Hat work: in the Vertex lane or on a Vertex seat. Everything else, Scott's own typed prompt
+    on a Max seat included, shows its text."""
+    seat = row.get("seat") or ""
+    return row.get("lane") == Lane.VERTEX or seat.endswith(VERTEX_SEAT)
 
 
-def untitled(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
-    """Private work whose card hides its task: Red Hat work, or Scott's own typed prompt. An item Prime
-    filed or triaged and handed to him keeps its task as the title, his seat or not."""
-    return private(row, owned) and (row.get("lane") == Lane.VERTEX or inferred(row) or not row.get("task"))
+def untitled(row: Mapping[str, Any]) -> bool:
+    """Work whose card hides its task: Red Hat work, or work with no task to show."""
+    return private(row) or not row.get("task")
+
+
+def his_session(row: Mapping[str, Any], owned: AbstractSet[str]) -> bool:
+    """Scott's session: manual work a seat holds, or any work on a seat he holds, unless it is a
+    subject still waiting for his approval."""
+    seat = row.get("seat")
+    return bool(seat) and (row.get("mode") == Mode.MANUAL or seat in owned) and not held(row)
 
 
 def inferred(row: Mapping[str, Any]) -> bool:
@@ -623,7 +653,7 @@ def _need_href(need: Mapping[str, Any], row: Mapping[str, Any] | None) -> str:
 def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: set[str]) -> dict[str, Any]:
     """What a NEEDS YOU row says: nothing of Scott's own sessions, a held subject's title and source,
     else the task and why it waits."""
-    if need.get("seat") in owned or need["why"] == "waiting" or private(row or need, owned):
+    if need.get("seat") in owned or need["why"] == "waiting" or private(row or need):
         seat = need.get("seat")
         return {"text": f"{_seat_label(seat)}: {PRIVATE.lower()}" if seat else PRIVATE_ITEM, "source": None}
     if row is not None and held(row):
@@ -645,7 +675,7 @@ def offered(
     lane, a note or a seat), and the inline `confirm` it takes when it closes the item or takes it
     from a seat."""
     state, extra = row["state"], row.get("extra") or {}
-    named = _private_title(row, owned) if private(row, owned) else _clip(_title(row), TITLE_WIDTH)
+    named = _private_title(row, owned) if private(row) else _clip(_title(row), TITLE_WIDTH)
     lane = LANES.get(row.get("lane") or "", row.get("lane") or "its lane")
     holder = _seat_label(row["seat"]) if row.get("seat") else None
     awaiting = extra.get("triage", {}).get("awaiting") if state == State.TRIAGE else None
@@ -656,6 +686,7 @@ def offered(
     lanes = [{"value": value, "label": label, "selected": value == chosen} for value, label in LANES.items()]
     seats = [{"value": name, "label": _seat_label(name), "selected": False} for name in free]
     moves = f"Frees {holder} and gives it to" if holder else "Gives it to"
+    mine = his_session(row, owned)
     offers = (
         (
             bool(row.get("question")) and state not in CLOSED,
@@ -697,7 +728,11 @@ def offered(
         "release": {"repo": (untagged or {}).get("repo"), "version": (untagged or {}).get("version")},
         "wontdo": {"confirm": f"Close “{named}” as won't do?"},
     }
-    return [_act(*shown) | more.get(shown[0], {}) for applies, shown in offers if applies]
+    return [
+        _act(*shown) | more.get(shown[0], {})
+        for applies, shown in offers
+        if applies and (shown[0] == "wontdo" or not mine)
+    ]
 
 
 def _act(verb: str, label: str, blurb: str, tone: str, needs: str | None) -> dict[str, Any]:
@@ -725,7 +760,7 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
     (found,) = catalogue.annotate(conn, [found])
     roster = _roster(conn)
     owned = _owners(roster)
-    hidden = private(found, owned)
+    hidden = private(found)
     holder = roster.get(found.get("seat") or "")
     events = [_event(event, hidden) for event in store.latest_events(conn, found["id"], HISTORY)]
     return {
@@ -734,7 +769,7 @@ def item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
             "version": found["version"],
             "actions": offered(conn, found, owned),
             "repo": None if hidden else found["repo"],
-            "title": _private_title(found, owned) if untitled(found, owned) else _title(found),
+            "title": _private_title(found, owned) if untitled(found) else _title(found),
             "about": None if hidden else found.get("summary"),
             "question": None if hidden else _question(found),
             "where": None if hidden else _where(conn, found),
@@ -951,7 +986,7 @@ def seats(conn: sqlite3.Connection) -> dict[str, Any]:
 def _seat(seat: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     work = tasks.get(seat["item"] or "", {})
     if seat["owner"]:
-        shown = work and not untitled(work, {seat["name"]})
+        shown = work and not untitled(work)
         pill, task = {"text": "manual", "tone": "ai"}, _clip(work["task"], TITLE_WIDTH) if shown else PRIVATE
     elif seat["missing"]:
         pill = {"text": "missing", "tone": "idle"}
@@ -960,11 +995,7 @@ def _seat(seat: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]]) -> di
         pill, task = {"text": "free", "tone": "ok"}, "Waiting for work"
     else:
         pill = _busy_pill(seat, work)
-        task = (
-            _private_title(work)
-            if private(work, set())
-            else _clip(work.get("task") or "Working", TITLE_WIDTH)
-        )
+        task = _private_title(work) if private(work) else _clip(work.get("task") or "Working", TITLE_WIDTH)
     used, window = seat.get("context_used"), seat.get("context_window")
     pct = round(100 * used / window) if used is not None and window else None
     seen = _age(seat.get("updated_at"))
