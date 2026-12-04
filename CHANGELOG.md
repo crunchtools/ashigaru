@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A seat's fence reaches only its gateway (a2171): ssh moves onto the Trentina gateway's ssh egress (`CONNECT host:port` to `SEAT_GATEWAY:8021`, under a per-profile grant with host-key pins), so the fence's ssh set and rule are gone from `seat-fence-load`, `SEAT_SSH_MAX` and `SEAT_SSH_VERTEX` from `seat-fence.conf`, and `seat_fence_ssh` from the inventory, the example and the VM test inventory. `seat_host` now fails while a host still defines `seat_fence_ssh`. `seat_boundary_violations` keeps only the check that `seat_access_targets` names no desktop. Scott's matrix (2026-12-02), now the gateway grants' and `seat-ssh`'s to enforce: every seat reaches gloval and exedore as root; Dolza and breetai seats also reach dolza and breetai; Exedore seats never reach a desktop. This also closes a2167 (the GitLab NLB addresses in the fence ssh lists went with the lists) and a2137 (a Dolza Max seat hopping to breetai through `smccarty@dolza` no longer defeats a rule, since that matrix grants it breetai directly and the direct fence path is gone). Merge only after Josui Prime has proven the gateway ssh path for each seat class, and drop `seat_fence_ssh` from the live inventories in the same change.
+
 ## [7.3.1] - 2026-12-04
 
 ### Added
@@ -15,7 +19,6 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - The board no longer has a "Your sessions" strip (a2317, Scott 2026-12-04: "I don't like it"). Scott's own sessions stay off the board; the Seats tab is where he finds them.
-- A seat's fence reaches only its gateway (a2171): ssh moves onto the Trentina gateway's ssh egress (`CONNECT host:port` to `SEAT_GATEWAY:8021`, under a per-profile grant with host-key pins), so the fence's ssh set and rule are gone from `seat-fence-load`, `SEAT_SSH_MAX` and `SEAT_SSH_VERTEX` from `seat-fence.conf`, and `seat_fence_ssh` from the inventory, the example and the VM test inventory. `seat_host` now fails while a host still defines `seat_fence_ssh`. `seat_boundary_violations` keeps only the check that `seat_access_targets` names no desktop. Scott's matrix (2026-12-02), now the gateway grants' and `seat-ssh`'s to enforce: every seat reaches gloval and exedore as root; Dolza and breetai seats also reach dolza and breetai; Exedore seats never reach a desktop. This also closes a2167 (the GitLab NLB addresses in the fence ssh lists went with the lists) and a2137 (a Dolza Max seat hopping to breetai through `smccarty@dolza` no longer defeats a rule, since that matrix grants it breetai directly and the direct fence path is gone). Merge only after Josui Prime has proven the gateway ssh path for each seat class, and drop `seat_fence_ssh` from the live inventories in the same change.
 
 ### Fixed
 
