@@ -39,6 +39,8 @@ from ..model import (
     Changes,
     CIResult,
     CIWait,
+    Dismissal,
+    DismissRequest,
     FileChild,
     Item,
     ItemCreate,
@@ -328,6 +330,18 @@ def desk_claim(item_id: ItemId, if_version: IfVersion = None) -> Item:
     Josui Prime holds one itself, working on no seat."""
     with desk() as (conn, who):
         return api.claim(conn, who, item_id, api.Guard(version=if_version))
+
+
+@mcp.tool
+def desk_dismiss(
+    subject: Annotated[str, Field(description="The stray PR as owner/repo#N.")],
+    reason: Annotated[str, Field(description="Why it is dropped, in a few words.")],
+) -> Dismissal:
+    """`ashigaru dismiss`, admin only: drop an open PR that no open item holds from the stranded list
+    (`desk_status`'s `stranded_prs`), for good. 404 when the Desk has no such subject; 409 `held` while an
+    open item holds it; 422 for an empty reason."""
+    with desk() as (conn, who):
+        return api.dismiss(conn, api.admin(who), subject, DismissRequest(reason=reason))
 
 
 @mcp.tool

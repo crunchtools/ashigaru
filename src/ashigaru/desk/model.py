@@ -1311,6 +1311,23 @@ class Subject(BaseModel):
     seen_at: str
 
 
+class DismissRequest(BaseModel):
+    """POST /v1/subjects/{key}/dismiss: why a stray PR leaves the stranded list. The reason is required."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, pattern=r"\S", description="Why the PR is dropped, in a few words.")
+
+
+class Dismissal(BaseModel):
+    """A PR dropped from the stranded list by hand, and who said why."""
+
+    subject_key: str
+    reason: str
+    by: str
+    at: str
+
+
 class WebhookAck(BaseModel):
     """The whole answer to a verified delivery; nothing from the delivery is echoed."""
 

@@ -55,6 +55,8 @@ from .model import (
     Changes,
     ChangesAck,
     CheckRow,
+    Dismissal,
+    DismissRequest,
     Event,
     FileChild,
     Holder,
@@ -783,6 +785,21 @@ def subject(conn: Conn, who: Who, key: str) -> Subject:
     """The forge's own state of an issue or PR, by owner/repo#N or its URL (encode the `#`): open,
     closed or merged, head, draft, review, title and labels, as the webhook last said."""
     return Subject.model_validate(_found(subjects.get(conn, model_subject_key(key) or key), "subject"))
+
+
+@router.post("/v1/subjects/{key:path}/dismiss", tags=["views"], responses=errors(401, 403, 404, 409, 422))
+def dismiss(conn: Conn, who: Admin, key: str, body: DismissRequest) -> Dismissal:
+    """Admin, `ashigaru dismiss`: drop a stray open PR that no open item holds from the stranded list
+    (`GET /status`'s `stranded_prs`), with the reason. 404 when the Desk has no such subject; 409
+    `held` while an open item holds it. It stays dropped through every re-read of the subject."""
+    try:
+        return Dismissal.model_validate(
+            subjects.dismiss(conn, model_subject_key(key) or key, body.reason.strip(), who.name)
+        )
+    except KeyError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such subject") from error
+    except store.Conflict as error:
+        raise _conflict(error) from error
 
 
 def sweep_view(sweeper: sweep.Sweeper | None, conn: sqlite3.Connection, requested: bool = False) -> Sweep:

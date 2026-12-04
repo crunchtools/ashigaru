@@ -1214,6 +1214,53 @@
         "title": "CheckRow",
         "type": "object"
       },
+      "DismissRequest": {
+        "additionalProperties": false,
+        "description": "POST /v1/subjects/{key}/dismiss: why a stray PR leaves the stranded list. The reason is required.",
+        "properties": {
+          "reason": {
+            "description": "Why the PR is dropped, in a few words.",
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "DismissRequest",
+        "type": "object"
+      },
+      "Dismissal": {
+        "description": "A PR dropped from the stranded list by hand, and who said why.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "subject_key": {
+            "title": "Subject Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject_key",
+          "reason",
+          "by",
+          "at"
+        ],
+        "title": "Dismissal",
+        "type": "object"
+      },
       "Envelope": {
         "description": "What a size's item usually costs: the medians of its references and sized actuals.",
         "properties": {
@@ -10398,6 +10445,104 @@
           }
         ],
         "summary": "Subject",
+        "tags": [
+          "views"
+        ]
+      }
+    },
+    "/v1/subjects/{key}/dismiss": {
+      "post": {
+        "description": "Admin, `ashigaru dismiss`: drop a stray open PR that no open item holds from the stranded list\n(`GET /status`'s `stranded_prs`), with the reason. 404 when the Desk has no such subject; 409\n`held` while an open item holds it. It stays dropped through every re-read of the subject.",
+        "operationId": "dismiss_v1_subjects__key__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dismissal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing, unknown or revoked API key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller's role, or its seat, may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such item, seat, identity or key."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A query or body the Desk cannot read, such as a time that is not one, or an item that would put a second seat on a PR another item owns (`code` second-seat-prohibited)."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Dismiss",
         "tags": [
           "views"
         ]

@@ -18,9 +18,9 @@ from conftest import Keys, record
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import __main__ as desk_main
-from ashigaru.desk import dispatch, intake, store, subjects, sweep
+from ashigaru.desk import dispatch, intake, store, subjects, sweep, waits
 from ashigaru.desk.api import create_app
-from ashigaru.desk.forges import Found, IntakeItem, Search, Token
+from ashigaru.desk.forges import Found, Gone, IntakeItem, Search, Token
 from ashigaru.desk.model import Kind
 
 JOSUI, SEAT = "Josui Prime", "Exedore 1 - Max"
@@ -777,3 +777,37 @@ def test_a_row_that_moved_since_it_was_judged_loses_what_the_judging_granted(
         assert intake.upsert(conn, stranger)
         intake.upsert(conn, dataclasses.replace(stranger, author_writes=True, judged_at=0))
     assert (store.item_by_subject(conn, "crunchtools/x#5") or {})["extra"]["trusted"] is False
+
+
+def test_a_subject_the_forge_no_longer_has_is_dropped(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
+) -> None:
+    create(client, keys, subject_key="crunchtools/x#6")
+    forge = FakeForge(refuse={6: Gone("crunchtools/x#6 is gone")})
+    store.set_mark(conn, sweep.MARK, "2026-11-19T09:00:00Z", JOSUI)
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, source, seen_at)"
+        " VALUES ('crunchtools/x#6', 'crunchtools/x', 'story', 'open', 'abc', 'test', ?)",
+        (store.now(),),
+    )
+    run = sweeping(db, forge)
+    assert run["error"] is None
+    assert subjects.get(conn, "crunchtools/x#6") is None
+
+
+def test_a_stranded_pr_the_forge_no_longer_has_leaves_the_stranded_list(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
+) -> None:
+    """a2309: no open item names a stranded PR, so the sweep reads it back on its own to see a 404."""
+    work = create(client, keys, subject_key="crunchtools/x#7")
+    conn.execute("UPDATE items SET state = 'done', closed_at = ? WHERE id = ?", (store.now(), work))
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, source, seen_at)"
+        " VALUES ('crunchtools/x#7', 'crunchtools/x', 'story', 'open', 'abc', 'test', ?)",
+        (store.now(),),
+    )
+    assert [row["id"] for row in waits.stranded_prs(conn)] == ["crunchtools/x#7"]
+    store.set_mark(conn, sweep.MARK, "2026-11-19T09:00:00Z", JOSUI)
+    run = sweeping(db, FakeForge(refuse={7: Gone("crunchtools/x#7 is gone")}))
+    assert run["error"] is None
+    assert waits.stranded_prs(conn) == []

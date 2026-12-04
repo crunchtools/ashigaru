@@ -358,6 +358,13 @@ def split(
     return result
 
 
+def dismiss(desk: Desk, subject: str, reason: str) -> dict[str, Any]:
+    """Admin: drop a stray open PR (owner/repo#N) that no open item holds from the stranded list, with
+    the `reason`. Refused (409 held) while an open item holds it. The MCP tool is desk_dismiss."""
+    result: dict[str, Any] = desk.post(f"/v1/subjects/{quote(subject, safe='/')}/dismiss", {"reason": reason})
+    return result
+
+
 def release(
     desk: Desk,
     repo: str | None = None,
@@ -506,7 +513,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     command.__name__: command
     for command in (
         *(usage, agents, status, changes, work, queue, sweep, outcomes, get, mark),
-        *(create, update, report, assign, auto, manual, wait, wrap, claim, file, split, release),
+        *(create, update, report, assign, auto, manual, wait, wrap, claim, file, split, release, dismiss),
         *(triage, catalogue, pushes),
         *(mcp_mint, mcp_list, mcp_revoke),
     )

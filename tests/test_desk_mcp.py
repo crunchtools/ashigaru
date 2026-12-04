@@ -91,8 +91,8 @@ def test_initialize_and_list_tools(client: TestClient, urls: dict[str, str]) -> 
         "desk_usage", "desk_agents", "desk_status", "desk_changes", "desk_work", "desk_queue", "desk_sweep",
         "desk_outcomes",
         "desk_list", "desk_get", "desk_create", "desk_update", "desk_mark", "desk_report", "desk_assign",
-        "desk_auto", "desk_manual", "desk_wait", "desk_wrap", "desk_claim", "desk_file", "desk_split",
-        "desk_release", "desk_triage", "desk_catalogue", "desk_pushes",
+        "desk_auto", "desk_manual", "desk_wait", "desk_wrap", "desk_dismiss", "desk_claim", "desk_file",
+        "desk_split", "desk_release", "desk_triage", "desk_catalogue", "desk_pushes",
     }  # fmt: skip
     for tool in listed.json()["result"]["tools"]:
         assert not {"who", "identity", "caller"} & set(tool["inputSchema"].get("properties", {}))
@@ -571,3 +571,22 @@ def test_a_tools_if_version_refuses_an_old_version_and_changes_nothing(
     result = call(client, urls[who], tool, {"item_id": "a1", "if_version": read, **arguments})
     assert mcp_status(result) == PRECONDITION_FAILED, result
     assert client.get("/v1/items/a1", headers=keys[JOSUI]).json() == moved
+
+
+def test_desk_dismiss_is_the_route(
+    client: TestClient, urls: dict[str, str], conn: sqlite3.Connection
+) -> None:
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, title, source, seen_at)"
+        " VALUES ('o/r#8', 'o/r', 'story', 'open', 'abc', 'a stray', 'test', ?)",
+        (store.now(),),
+    )
+    drop = {"subject": "o/r#8", "reason": "a bot's"}
+    assert mcp_status(call(client, urls[SEAT], "desk_dismiss", drop)) == FORBIDDEN
+    assert mcp_status(call(client, urls[JOSUI], "desk_dismiss", {**drop, "subject": "o/r#9"})) == NOT_FOUND
+    assert (
+        mcp_status(call(client, urls[JOSUI], "desk_dismiss", {**drop, "reason": ""})) == UNPROCESSABLE_ENTITY
+    )
+    made = call(client, urls[JOSUI], "desk_dismiss", drop)
+    assert made["structuredContent"]["reason"] == "a bot's"
+    assert conn.execute("SELECT count(*) FROM dismissed").fetchone()[0] == 1

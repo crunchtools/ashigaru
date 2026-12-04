@@ -36,7 +36,7 @@ import json
 import sqlite3
 from typing import Any
 
-from . import releases, store
+from . import releases, store, waits
 from .forges import IntakeItem
 from .model import Kind, Mode, State, SubjectState
 
@@ -149,6 +149,29 @@ def get(conn: sqlite3.Connection, key: str) -> dict[str, Any] | None:
     found["labels"] = json.loads(found["labels"])
     found["draft"] = None if found["draft"] is None else bool(found["draft"])
     return found
+
+
+def dismiss(conn: sqlite3.Connection, key: str, reason: str, by: str) -> dict[str, Any]:
+    """Drop a stray open PR from the stranded list for good (waits.STRANDED_PRS). KeyError when the Desk
+    has no such subject; Conflict (`held`) while an open item holds it, since that item shows it."""
+    with store.transaction(conn):
+        if get(conn, key) is None:
+            raise KeyError(key)
+        if (held := conn.execute(waits.HELD, {"key": key}).fetchone()[0]) is not None:
+            raise store.Conflict(f"{key} is held by {held}: close or move that item instead", "held")
+        at = store.now()
+        conn.execute(
+            "INSERT OR REPLACE INTO dismissed (subject_key, reason, by, at) VALUES (?, ?, ?, ?)",
+            (key, reason, by, at),
+        )
+    return {"subject_key": key, "reason": reason, "by": by, "at": at}
+
+
+def forget(conn: sqlite3.Connection, key: str) -> None:
+    """The forge no longer has the subject (a 404): drop its row, and a dismissal of it, so the board
+    and the stranded list stop showing it."""
+    conn.execute("DELETE FROM subjects WHERE subject_key = ?", (key,))
+    conn.execute("DELETE FROM dismissed WHERE subject_key = ?", (key,))
 
 
 def record(conn: sqlite3.Connection, item: IntakeItem, source: str) -> bool:

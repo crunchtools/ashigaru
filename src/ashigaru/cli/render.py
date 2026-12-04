@@ -656,6 +656,12 @@ RELEASES: list[Column] = [
     ("PR", lambda r: r.get("pr")),
     ("INCLUDES", lambda r: ", ".join(r.get("children") or ())),
 ]
+DISMISSED: list[Column] = [
+    ("PR", lambda d: d["subject_key"]),
+    ("REASON", lambda d: d["reason"]),
+    ("BY", lambda d: d["by"]),
+    ("AT", lambda d: d["at"]),
+]
 ENVELOPES: list[Column] = [
     ("SIZE", lambda e: e["size"]),
     ("POINTS", lambda e: "-".join(map(str, e["points"]))),
@@ -703,6 +709,7 @@ VIEWS: dict[str, Callable[[Any], str]] = {
     "mcp_revoke": lambda code: table([code], CODES),
     "split": lambda made: table([_row(made["outcome"]), *map(_row, made["children"])], ROW),
     "release": lambda leases: table(leases if isinstance(leases, list) else [leases], RELEASES),
+    "dismiss": lambda dropped: table([dropped], DISMISSED),
     "triage": lambda found: table(
         [_row(item) for item in (found if isinstance(found, list) else [found])], ROW
     ),

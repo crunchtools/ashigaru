@@ -64,8 +64,8 @@ from typing import Any, Protocol
 
 from starlette.concurrency import run_in_threadpool
 
-from . import automerge, cuts, intake, outcomes, releases, store, subjects, writeback
-from .forges import DEFAULT, Found, IntakeItem, Search, Token
+from . import automerge, cuts, intake, outcomes, releases, store, subjects, waits, writeback
+from .forges import DEFAULT, Found, Gone, IntakeItem, Search, Token
 from .model import BOTS, Kind, Lane, Mode, State
 
 EVERY = 3600.0
@@ -410,10 +410,11 @@ def _renewing(db_path: str, settings: Settings, run_id: int, lost: threading.Eve
 def _read(
     conn: sqlite3.Connection, settings: Settings, keys: set[str], counts: Counts, started: datetime
 ) -> None:
-    """Each open item's subject, and each PENDING one, read back FETCHERS at a time in batches of
-    READ_BATCH, so the futures queued stay bounded however many items are open, then recorded and
-    settled in key order, a stuck dependency bot's PR queued; one it cannot read is an error. One that
-    now names another item, from a trusted author, folds its untouched item there (`intake.relink`)."""
+    """Each open item's subject, each PENDING one and each stranded PR (waits.STRANDED_PRS), read back
+    FETCHERS at a time in batches of READ_BATCH, so the futures queued stay bounded however many items
+    are open, then recorded and settled in key order, a stuck dependency bot's PR queued; one it cannot
+    read is an error, one the forge answers 404 (`Gone`) is forgotten (subjects.forget). One that now
+    names another item, from a trusted author, folds its untouched item there (`intake.relink`)."""
     wanted = [(key, found) for key in sorted(keys) if (found := settings.forge.locate(key))]
     with ThreadPoolExecutor(FETCHERS) as pool:
         for batch in itertools.batched(wanted, READ_BATCH):
@@ -423,6 +424,11 @@ def _read(
             for key, read in reads.items():
                 try:
                     item = read.result()
+                except Gone:
+                    with store.transaction(conn):
+                        subjects.forget(conn, key)
+                    LOG.info("sweep dropped %s: the forge answered 404", key)
+                    continue
                 except UNREADABLE as failed:
                     counts.errors.append(f"{key}: {_why(failed)}")
                     LOG.warning("sweep could not read %s: %s", key, counts.errors[-1], exc_info=failed)
@@ -576,6 +582,7 @@ def run(db_path: str, settings: Settings | Sequence[Settings], trigger: str) -> 
             with _renewing(db_path, settings, run_id, counts.lost):
                 keys = {row[0] for row in conn.execute(OPEN_SUBJECTS)}
                 keys |= {row[0] for row in conn.execute(PENDING, {"bots": BOT_LOGINS}) if row[0]}
+                keys |= {row[0] for row in conn.execute(waits.STRANDED_PRS, {"limit": -1})}
                 for source in sources:
                     _forge(conn, source, keys, counts, started)
                 _forget(conn, counts, started)

@@ -78,16 +78,28 @@ UNDONE = f"""
     SELECT id, state FROM items
     WHERE id IN (SELECT value FROM json_each(:ids)) AND id NOT IN ({store.SETTLED})
 """
-STRANDED_PRS = """
+LINKS = """
     WITH links (subject_key, item_id, at) AS (
         SELECT subject_key, item_id, linked_at FROM item_subjects
         UNION SELECT pr, id, updated_at FROM items WHERE pr IS NOT NULL
         UNION SELECT subject_key, id, created_at FROM items WHERE subject_key IS NOT NULL
     )
+"""
+"""Every way an item names a subject, and since when: the link table, its `pr`, its own subject."""
+HELD = f"""
+    {LINKS}
+    SELECT group_concat(DISTINCT i.id) FROM links k JOIN items i ON i.id = k.item_id
+    WHERE k.subject_key = :key AND i.state NOT IN ('done', 'wontdo', 'abandoned')
+      AND coalesce(i.wrap, '') != 'cleared'
+"""
+"""The open items that hold :key, comma-joined; NULL when none does (the same test STRANDED_PRS applies)."""
+STRANDED_PRS = f"""
+    {LINKS}
     SELECT s.subject_key, s.title, group_concat(DISTINCT i.id) AS items,
            max(max(k.at), max(coalesce(i.closed_at, i.cleared_at, i.updated_at))) AS since
     FROM subjects s JOIN links k ON k.subject_key = s.subject_key JOIN items i ON i.id = k.item_id
     WHERE s.state = 'open' AND s.head_sha IS NOT NULL
+      AND s.subject_key NOT IN (SELECT subject_key FROM dismissed)
     GROUP BY s.subject_key
     HAVING sum(i.state NOT IN ('done', 'wontdo', 'abandoned') AND coalesce(i.wrap, '') != 'cleared') = 0
     ORDER BY since, s.subject_key
@@ -96,7 +108,7 @@ STRANDED_PRS = """
 """Open PRs every item they link to is closed: a follow-up to finished work (intake links a trusted
 author's PR that names a closed item to it, and leaves it closed), or a PR whose own item was closed
 under it. No open item shows them, so they wait on Prime to merge or close, since the later of the
-link and the last close."""
+link and the last close, less those dropped by hand (`dismissed`)."""
 SEATS = """
     SELECT name, turn, owner, waiting_on, updated_at FROM seats
     WHERE name IN (SELECT value FROM json_each(:names))

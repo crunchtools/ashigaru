@@ -3,7 +3,7 @@ WAITING, longest first by owner; and Prime's claim, which holds an item without 
 
 import sqlite3
 from datetime import UTC, datetime, timedelta
-from http.client import CONFLICT, OK
+from http.client import CONFLICT, FORBIDDEN, NOT_FOUND, OK, UNPROCESSABLE_ENTITY
 from typing import Any
 
 import pytest
@@ -416,3 +416,54 @@ def test_an_open_pr_whose_items_are_all_closed_waits_on_prime(
         group for group in dispatch.status(conn, settle=False)["waiting"] if group["owner"] == "prime"
     )
     assert "o/r#8" in [row["id"] for row in prime["items"]]
+
+
+def stray(conn: sqlite3.Connection, key: str) -> None:
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, title, source, seen_at)"
+        " VALUES (?, 'o/r', 'story', 'open', 'abc', 'a stray', 'test', ?)",
+        (key, store.now()),
+    )
+
+
+def test_a_dismissed_stray_pr_leaves_the_stranded_list_and_stays_off_it(
+    client: TestClient, conn: sqlite3.Connection, keys: Keys
+) -> None:
+    done = make(client)
+    with store.transaction(conn):
+        store.update_item(conn, done, {"state": "done"}, JOSUI)
+    stray(conn, "o/r#8")
+    with store.transaction(conn):
+        store.link_subject(conn, "o/r#8", done, JOSUI)
+    assert [row["id"] for row in waits.stranded_prs(conn)] == ["o/r#8"]
+    sent = client.post("/v1/subjects/o/r%238/dismiss", json={"reason": "a bot's"}, headers=keys[JOSUI])
+    assert sent.status_code == OK and sent.json()["reason"] == "a bot's" and sent.json()["by"] == JOSUI
+    assert waits.stranded_prs(conn) == []
+    assert dispatch.work(conn)["stranded_prs"] == []
+    conn.execute("UPDATE subjects SET head_sha = 'def', title = 'again' WHERE subject_key = 'o/r#8'")
+    assert waits.stranded_prs(conn) == [], "a re-read of the subject leaves the dismissal"
+
+
+def test_a_pr_an_open_item_holds_is_not_dismissed(
+    client: TestClient, conn: sqlite3.Connection, keys: Keys
+) -> None:
+    live = make(client)
+    stray(conn, "o/r#9")
+    with store.transaction(conn):
+        store.link_subject(conn, "o/r#9", live, JOSUI)
+    held = client.post("/v1/subjects/o/r%239/dismiss", json={"reason": "x"}, headers=keys[JOSUI])
+    assert held.status_code == CONFLICT and held.json()["code"] == "held" and live in held.json()["detail"]
+    assert conn.execute("SELECT count(*) FROM dismissed").fetchone()[0] == 0
+
+
+def test_dismissing_needs_a_known_subject_an_admin_and_a_reason(
+    client: TestClient, conn: sqlite3.Connection, keys: Keys
+) -> None:
+    stray(conn, "o/r#7")
+    body = {"reason": "x"}
+    unseen = client.post("/v1/subjects/o/r%2399/dismiss", json=body, headers=keys[JOSUI])
+    assert unseen.status_code == NOT_FOUND
+    assert client.post("/v1/subjects/o/r%237/dismiss", json=body, headers=keys[MINE]).status_code == FORBIDDEN
+    for empty in ({"reason": ""}, {"reason": "  "}, {}):
+        asked = client.post("/v1/subjects/o/r%237/dismiss", json=empty, headers=keys[JOSUI])
+        assert asked.status_code == UNPROCESSABLE_ENTITY

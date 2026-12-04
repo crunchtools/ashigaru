@@ -2,14 +2,16 @@
 
 import io
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from email.message import Message
 from typing import Any
 
 import pytest
 
-from ashigaru.desk.forges import github
+from ashigaru.desk.forges import Gone, github
 from ashigaru.desk.model import Kind
 
 REPO = "crunchtools/ashigaru"
@@ -221,3 +223,12 @@ def test_updated_bad_org(monkeypatch: pytest.MonkeyPatch, org: str) -> None:
     with pytest.raises(ValueError):
         github.FORGE.updated(org, SINCE, "token")
     assert asked == []
+
+
+def test_subject_a_404_is_gone_not_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), None)
+
+    monkeypatch.setattr(github.urllib.request, "urlopen", refuse)
+    with pytest.raises(Gone):
+        github.FORGE.subject(REPO, 7, "token")

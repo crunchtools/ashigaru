@@ -2601,3 +2601,16 @@ def test_size_shows_its_label_and_points_and_burn_what_it_has_burned(
     row: dict[str, Any], size: str, burn: str
 ) -> None:
     assert (render.size(row), render.burn(row)) == (size, burn)
+
+
+def test_dismiss_posts_the_reason_to_the_subject(desk: FakeDesk, capsys: pytest.CaptureFixture[str]) -> None:
+    dropped = {"subject_key": "crunchtools/x#12", "reason": "a bot's", "by": "Josui Prime", "at": "t"}
+    desk.on("POST", "/v1/subjects/crunchtools/x%2312/dismiss", (200, dropped))
+    assert main(["dismiss", "crunchtools/x#12", "--reason", "a bot's"]) == 0
+    (sent,) = desk.seen
+    assert sent.body == {"reason": "a bot's"}
+    assert "crunchtools/x#12" in capsys.readouterr().out
+    desk.on(
+        "POST", "/v1/subjects/crunchtools/x%2313/dismiss", (409, {"detail": "held by a1", "code": "held"})
+    )
+    assert main(["dismiss", "crunchtools/x#13", "--reason", "x"]) == 1

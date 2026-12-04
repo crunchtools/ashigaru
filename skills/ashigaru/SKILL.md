@@ -1,7 +1,7 @@
 ---
 name: ashigaru
-description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, claim, file, split, release, triage, catalogue, pushes, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
-argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end [merged]] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--summary S] [--approve] [--reply yes|no] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
+description: Run the worker fleet from Josui Prime through the Ashigaru Desk, with exactly the `ashigaru` CLI's commands (usage, agents, status, changes, work, queue, sweep, outcomes, list, get, create, update, mark, report, assign, auto, manual, wait, wrap, dismiss, claim, file, split, release, triage, catalogue, pushes, mcp, hook). List the twelve seats, assign work with a proper brief, check on it, hand items between auto (Prime) and manual (Scott), and wrap finished seats with /cc seat then /clear. Use when Scott says "/ashigaru", "list the agents", "who's up", "give this to a Vertex/Max seat", "assign", "farm this out", "check on the agents", "show the board", "what needs me", "what changed", or "what are the agents doing".
+argument-hint: "[usage | agents | status | changes [--since T] [--ack] | work [--all] [--since T] [--advance] | queue | sweep [--run] | outcomes | list [--state S]... | get <item> | create --task T ... | update <item> ... | mark <name> [--set V] | report <item> <verb> | assign [item] [--seat S | --lane L] [--task T ...] | auto <item> | manual <item> | wait <item> [--timeout S] | wrap <item> [--stage S] [--state S] [--force] | dismiss <owner/repo#N> --reason R | claim <item> | file <item> --task T | split <item> --child T [--size N]... | release [repo version item] [--end [merged]] [--all] | triage [item] [--size N] [--lane L] [--task T] [--touches X]... [--hold WHY] [--review R] [--duplicate-of I] [--fixes I] [--summary S] [--approve] [--reply yes|no] | catalogue | pushes <item> | mcp <mint|list|revoke> ... | hook <event>]"
 ---
 
 # /ashigaru
@@ -502,6 +502,15 @@ clear back to the seat.
    stale seat (silent a day, or a `stale-session` reply) must be `/clear`ed to
    rejoin; its `assigned` and `working` items are already back in the queue. A
    seat merely `missing` keeps its work: wake it rather than clearing it.
+
+## `dismiss`
+
+A stray open PR no open item holds sits in the board's stranded PRs list for Prime to merge or
+close. When it is neither (a bot's, a duplicate, someone else's to land), drop it for good:
+`ashigaru dismiss crunchtools/x#12 --reason "superseded by #14"`. The Desk refuses (409 `held`)
+while an open item holds the PR, 404 for a PR it has never seen, 422 for an empty reason. The
+dismissal survives the sweep re-reading the PR. The sweep also forgets a PR or issue the forge
+now answers 404 for.
 
 ## `claim`
 

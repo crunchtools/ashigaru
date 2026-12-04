@@ -187,6 +187,19 @@ def _item_commands(
     report.add_argument("--learned", help="the Learned: line; none records nothing")
 
 
+def _dismiss_command(
+    sub: "argparse._SubParsersAction[argparse.ArgumentParser]", common: argparse.ArgumentParser
+) -> None:
+    """dismiss: drop a stray PR from the stranded list, desk_dismiss."""
+    dismiss = sub.add_parser(
+        "dismiss",
+        parents=[common],
+        help="admin: drop a stray open PR no open item holds from the stranded list",
+    )
+    dismiss.add_argument("subject", help="the PR as owner/repo#N")
+    dismiss.add_argument("--reason", required=True, help="why it is dropped")
+
+
 def _seat_commands(
     sub: "argparse._SubParsersAction[argparse.ArgumentParser]", common: argparse.ArgumentParser
 ) -> None:
@@ -359,6 +372,7 @@ def parser() -> argparse.ArgumentParser:
         help="skip the idle and CC-DONE checks; not the clear, unless the seat is down",
     )
 
+    _dismiss_command(sub, common)
     _seat_commands(sub, common)
     _tree_commands(sub, common)
     _triage_commands(sub, common)

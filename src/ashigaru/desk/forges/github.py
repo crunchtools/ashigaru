@@ -36,6 +36,7 @@ from .base import (
     CIUpdate,
     Delivery,
     Found,
+    Gone,
     IntakeItem,
     Pull,
     Releases,
@@ -522,11 +523,16 @@ class GitHub:
 
     def subject(self, repo: str, number: int, token: Token) -> IntakeItem:
         """One issue or PR as a delivery would have mapped it, read from the API; a PR takes a second
-        call for its merged, draft and head. Read-only."""
+        call for its merged, draft and head. `Gone` on a 404. Read-only."""
         if not (token and REPO.match(repo)):
             raise ValueError("a repo as owner/name and a token are needed")
         base = f"{API}/repos/{repo}"
-        found = _get(f"{base}/issues/{int(number)}", token, SWEEP_TIMEOUT)
+        try:
+            found = _get(f"{base}/issues/{int(number)}", token, SWEEP_TIMEOUT)
+        except urllib.error.HTTPError as error:
+            if error.code == NOT_FOUND:
+                raise Gone(f"{repo}#{number} is gone: the forge answered 404") from error
+            raise
         if not isinstance(found, Mapping):
             raise ValueError("the issue is not an object")
         if "pull_request" not in found:
