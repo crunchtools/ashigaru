@@ -13,8 +13,9 @@ from conftest import Keys, record, up_seat
 from fastapi import Request
 from fastapi.testclient import TestClient
 
-from ashigaru.desk import api, auth, dispatch, store
-from ashigaru.desk.model import NextItem, NextWait, Role
+from ashigaru.desk import api, auth, dispatch, store, subjects
+from ashigaru.desk.forges import IntakeItem
+from ashigaru.desk.model import Kind, NextItem, NextWait, Role
 
 MONTHLY_LIMIT = 500
 WAIT = 1
@@ -1001,6 +1002,77 @@ def test_an_item_closed_during_the_grace_still_clears_its_seat_first(
     assert closed is not None and (closed["state"], closed["wrap"]) == ("done", "cleared")
     own = {**keys[MINE], "X-Ashigaru-Epoch": str(epoch)}
     assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=own).json()["item"]["id"] != work
+
+
+def merged(conn: sqlite3.Connection, number: int, title: str = "fix") -> None:
+    """The forge says crunchtools/trentina PR `number` merged, and the Desk settles it."""
+    key = f"crunchtools/trentina#{number}"
+    pr = IntakeItem(
+        subject_key=key,
+        title=title,
+        ref=f"https://github.com/crunchtools/trentina/pull/{number}",
+        source="github",
+        repo="crunchtools/trentina",
+        kind=Kind.STORY,
+        closed=True,
+        merged=True,
+        updated_at="2099-01-01T00:00:00Z",
+    )
+    with store.transaction(conn):
+        subjects.record(conn, pr, "webhook")
+        subjects.settle(conn, key)
+
+
+def test_a_clear_during_the_release_starts_the_new_session_and_the_release_closes_the_item(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """a2406: the /clear its CC-DONE asked lands while the item's release is in flight, which the item
+    may not close before. The new session starts anyway, so Prime's next item is its to report and push
+    on; the item leaves the seat open and closes done once its release merges. The ended session stays
+    fenced."""
+    seat(conn, MINE)
+    switch(client, keys, "on")
+    body = {"session_id": "s1", "source": "startup"}
+    old = client.post(f"/v1/seats/{MINE}/session", headers=keys[MINE], json=body).json()["epoch"]
+    work = item(client, keys, lane="exedore-max", repo="crunchtools/trentina", pr="crunchtools/trentina#7")
+    gone = {**keys[MINE], "X-Ashigaru-Epoch": str(old)}
+    assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=gone).json()["item"]["id"] == work
+    merged(conn, 7)
+    assert (store.get_item(conn, work) or {})["landed_at"], "its seat holds it: marked landed"
+    lease = {"repo": "crunchtools/trentina", "version": "1.2.3", "item": work}
+    assert client.post("/v1/releases", headers=keys[JOSUI], json=lease).status_code == CREATED
+    assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=gone).json()["brief"].startswith(f"[{work}]")
+    done = client.post(f"/v1/items/{work}/report", headers=gone, json={"verb": "CC-DONE"}).json()
+    assert done["wrap"] == "clear-requested"
+    asked_clear(conn, work, dispatch.CLEAR_GRACE)
+
+    body = {"session_id": "s2", "source": "clear"}
+    started = client.post(f"/v1/seats/{MINE}/session", headers=keys[MINE], json=body)
+    assert started.status_code == OK, started.text
+    epoch = started.json()["epoch"]
+    assert epoch == old + 1
+    waiting = store.get_item(conn, work)
+    assert waiting is not None and waiting["seat"] is None and store.is_open(waiting)
+    assert "release in flight" in waiting["note"]
+
+    other = item(client, keys, lane="exedore-max")
+    assert (
+        client.post(f"/v1/items/{other}/assign", headers=keys[JOSUI], json={"seat": MINE}).status_code == OK
+    )
+    own = {**keys[MINE], "X-Ashigaru-Epoch": str(epoch)}
+    report = {"verb": "WORKING", "text": "on it"}
+    assert client.post(f"/v1/items/{other}/report", headers=own, json=report).status_code == OK
+    assert client.get(f"/v1/items/{other}/holder", headers=own).status_code == OK
+    stale = client.post(f"/v1/items/{other}/report", headers=gone, json=report)
+    assert stale.status_code == CONFLICT and stale.json()["code"] == "stale-session"
+    assert client.get(f"/v1/items/{other}/holder", headers=gone).status_code == CONFLICT
+
+    with store.transaction(conn):
+        store.link_subject(conn, "crunchtools/trentina#8", work, "intake")
+    merged(conn, 8, f"chore: release 1.2.3 ({work})")
+    subjects.hygiene(conn)
+    closed = store.get_item(conn, work)
+    assert closed is not None and closed["state"] == "done", "its release merged: settling closes it"
 
 
 def test_a_restart_leaves_scotts_item_open_whatever_its_wrap(

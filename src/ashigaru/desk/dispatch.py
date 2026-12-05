@@ -1112,18 +1112,20 @@ def _cleared(
     leaves his item open and seatless. Josui's item, unless it is wrapping (`wrap` settles that one),
     leaves the seat: blocked when it was under way, so NEEDS YOU shows it, else as it stands. Josui's
     item whose CC-DONE asked the /clear (`clear_request`) is closed by it, even if it closed meanwhile:
-    the wrap cleared, an open item done; one Scott took over keeps his rules."""
+    the wrap cleared, an open item done; one Scott took over keeps his rules. An item that may not close
+    yet (`_unclosable`: its release is in flight, a2406) leaves the seat open instead, for settling to
+    close once its release merges: the new session starts either way."""
     if held is None:
         return
     if held["mode"] == Mode.AUTO and held["wrap"] == Wrap.CLEAR_REQUESTED:
         closing: dict[str, Any] = {"wrap": Wrap.CLEARED}
         if held["state"] not in CLOSED:
             closing["state"] = State.DONE
-        store.update_item(conn, held["id"], closing, actor, source=SELF_WRAP)
+        store.update_item(conn, held["id"], _unclosable(conn, held, closing, name), actor, source=SELF_WRAP)
         return
     gone = f"seat {name} was {'cleared' if source == 'clear' else 'restarted'} before the wrap"
     if held["mode"] == Mode.MANUAL:
-        cleared = {"wrap": Wrap.CLEARED, "state": State.DONE}
+        cleared = _unclosable(conn, held, {"wrap": Wrap.CLEARED, "state": State.DONE}, name)
         fields: dict[str, Any] = cleared if source == "clear" else {"seat": None, "note": gone}
     elif held["wrap"] is None and held["state"] in (State.ASSIGNED, State.WORKING):
         fields = {"seat": None, "state": State.BLOCKED, "blocked_reason": f"{gone}: its context is gone"}
@@ -1132,6 +1134,16 @@ def _cleared(
     else:
         return
     store.update_item(conn, held["id"], fields, actor, source=source)
+
+
+def _unclosable(
+    conn: sqlite3.Connection, held: dict[str, Any], closing: dict[str, Any], name: str
+) -> dict[str, Any]:
+    """`closing`, or, when the store would refuse it (store.unshipped: a release in flight, one owed, an
+    open child), the patch that only frees the seat, saying why the item stays open."""
+    if not store.is_open(held) or (refused := store.unshipped(conn, {**held, **closing})) is None:
+        return closing
+    return {"seat": None, "note": f"seat {name} was cleared; {refused}"}
 
 
 def _stepped_in(conn: sqlite3.Connection, name: str, actor: str) -> None:

@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
 
 - An item reopened after its seat was cleared counts as open again (a2405). Reopening kept the `cleared` wrap, and every open-item query reads a cleared item as closed, so an item reopened as blocked on Scott was missing from WAITING ON SCOTT and NEEDS YOU, and its open PR was listed as "open PR, its items closed". `update_item` now drops a cleared wrap, and the seat the `/clear` emptied unless the patch names one, when a patch moves the item to an open state; a migration repairs the items already reopened that way.
 
+- A seat cleared while its last item's release is in flight starts its new session (a2406). The `/clear` closes the item its CC-DONE asked it for, and the Desk refuses to close an item before its release merges, so that refusal rolled back the whole SessionStart: the seat kept its old session, and the next item Prime assigned it got 409 stale-session on every report and pre-push until a second `/clear` after the release. Now an item the `/clear` may not close yet leaves the seat open, with a note saying why, and settling closes it done once its release merges; the new session starts either way. The same holds for Scott's item and for a release owed or a child still open.
+
 ### Changed
 
 - The board says what each kind of waiting means (a2405): the WAITING ON SCOTT and WAITING ON PRIME headings add "Scott has to act" and "Prime has to act", the web board's Needs Prime panel says "Prime has to act", and the queue reads "waiting for a free seat" (`QUEUED, WAITING FOR A FREE SEAT` in `ashigaru queue` and the `work --all` round, the "Waiting for a free seat" station on the web board).
