@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.5.3] - 2026-12-05
+
 ### Fixed
 
 - A seat cleared while its last item's release is in flight starts its new session (a2406). The `/clear` closes the item its CC-DONE asked it for, and the Desk refuses to close an item before its release merges, so that refusal rolled back the whole SessionStart: the seat kept its old session, and the next item Prime assigned it got 409 stale-session on every report and pre-push until a second `/clear` after the release. Now an item the `/clear` may not close yet leaves the seat open, with a note saying why, and settling closes it done once its release merges; the new session starts either way. The same holds for Scott's item and for a release owed or a child still open.
