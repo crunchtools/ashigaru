@@ -108,7 +108,7 @@ def test_the_board_shows_needs_you_and_every_station(ui: TestClient, seeded: dic
         "Needs you",
         "Intake",
         "Triage",
-        "Queued",
+        "Waiting for a free seat",
         "Working",
         "Finished",
         "Shipped Recently (24 Hours)",
@@ -172,7 +172,7 @@ def test_needs_prime_is_folded_and_its_heading_matches_needs_you(
     monkeypatch.setattr(dispatch, "status", lambda *a, **k: {**real(*a, **k), "waiting": waiting})
     page = body(ui, "/ui")
     assert '<details class="attn prime">' in page and '<details class="attn prime" open' not in page
-    assert '<summary class="attn-head"><h2>Needs Prime</h2>' in page
+    assert '<summary class="attn-head"><h2>Needs Prime</h2>' in page and "Prime has to act" in page
     assert '<div class="attn-head"><h2>Needs you</h2>' in page
     folded = page.split("Needs Prime", 1)[1].split("</details>", 1)[0]
     assert "Rebase the audit" in folded

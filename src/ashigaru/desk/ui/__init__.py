@@ -133,7 +133,7 @@ HOSTS = {
 STAGES = (
     ("Intake", (State.PROPOSED,), "Nothing new."),
     ("Triage", (State.TRIAGE,), "Nothing waits for triage."),
-    ("Queued", (State.QUEUED,), "Nothing queued."),
+    ("Waiting for a free seat", (State.QUEUED,), "Nothing queued."),
     ("Working", (State.ASSIGNED, State.WORKING, State.BLOCKED), "No seat is working."),
     ("Finished", (State.REVIEW,), "Nothing waits to merge."),
     ("Shipped", (State.DONE,), "Nothing shipped in the last 24 hours."),

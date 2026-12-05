@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- An item reopened after its seat was cleared counts as open again (a2405). Reopening kept the `cleared` wrap, and every open-item query reads a cleared item as closed, so an item reopened as blocked on Scott was missing from WAITING ON SCOTT and NEEDS YOU, and its open PR was listed as "open PR, its items closed". `update_item` now drops a cleared wrap, and the seat the `/clear` emptied unless the patch names one, when a patch moves the item to an open state; a migration repairs the items already reopened that way.
+
+### Changed
+
+- The board says what each kind of waiting means (a2405): the WAITING ON SCOTT and WAITING ON PRIME headings add "Scott has to act" and "Prime has to act", the web board's Needs Prime panel says "Prime has to act", and the queue reads "waiting for a free seat" (`QUEUED, WAITING FOR A FREE SEAT` in `ashigaru queue` and the `work --all` round, the "Waiting for a free seat" station on the web board).
+
 ## [7.5.1] - 2026-12-05
 
 ### Fixed

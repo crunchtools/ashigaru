@@ -1,9 +1,11 @@
 """Who every open item waits on, and since when (waits.py), one owner rule at a time; the board's
 WAITING, longest first by owner; and Prime's claim, which holds an item without its seat."""
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from http.client import CONFLICT, FORBIDDEN, NOT_FOUND, OK, UNPROCESSABLE_ENTITY
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -467,3 +469,86 @@ def test_an_idle_manual_seat_that_asked_is_not_in_needs_you(conn: sqlite3.Connec
     assert item is not None
     [found] = waits.annotate(conn, [item])
     assert found["waiting_on"] is None
+
+
+# A cleared item reopened (a2405): the wrap goes with the close, or every open query reads it closed
+
+
+def cleared(client: TestClient, conn: sqlite3.Connection, pr: str | None = None) -> str:
+    """An item on a seat that finished and was /cleared (done, wrap cleared), with `pr` linked."""
+    item = make(client, seat=MINE)
+    with store.transaction(conn):
+        store.update_item(conn, item, {"state": "done", "wrap": "cleared"}, JOSUI)
+        if pr:
+            conn.execute(
+                "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, title, source, seen_at)"
+                " VALUES (?, 'o/r', 'story', 'open', 'abc', 'an open PR', 'test', ?)",
+                (pr, store.now()),
+            )
+            store.link_subject(conn, pr, item, JOSUI)
+    return item
+
+
+def scotts(conn: sqlite3.Connection) -> list[str]:
+    groups = dispatch.status(conn, settle=False)["waiting"]
+    return [row["id"] for group in groups if group["owner"] == "scott" for row in group["items"]]
+
+
+def test_a_cleared_item_reopened_as_blocked_on_scott_waits_on_him_and_frees_its_pr(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    item = cleared(client, conn, "o/r#8")
+    assert [row["id"] for row in waits.stranded_prs(conn)] == ["o/r#8"], "closed with its PR: stranded"
+    assert item not in scotts(conn)
+    with store.transaction(conn):
+        store.update_item(conn, item, {"state": "blocked", "blocked_on": "scott"}, JOSUI)
+    found = store.get_item(conn, item)
+    assert found is not None
+    assert (found["state"], found["wrap"], found["seat"]) == ("blocked", None, None)
+    assert waiting(conn, item)[0] == "scott"
+    assert item in scotts(conn)
+    assert waits.stranded_prs(conn) == []
+    assert dispatch.work(conn)["stranded_prs"] == []
+
+
+def test_a_patch_that_names_a_seat_keeps_it_and_one_that_leaves_the_item_closed_keeps_the_wrap(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    named, closed = cleared(client, conn), cleared(client, conn)
+    with store.transaction(conn):
+        store.update_item(conn, named, {"state": "working", "seat": MINE}, JOSUI)
+        store.update_item(conn, closed, {"state": "wontdo"}, JOSUI)
+        store.update_item(conn, closed, {"note": "still closed"}, JOSUI)
+    reopened, kept = store.get_item(conn, named), store.get_item(conn, closed)
+    assert reopened is not None and kept is not None
+    assert (reopened["state"], reopened["wrap"], reopened["seat"]) == ("working", None, MINE)
+    assert (kept["state"], kept["wrap"]) == ("wontdo", "cleared")
+
+
+def test_the_migration_reopens_an_item_a_state_move_left_under_its_cleared_wrap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = store.connect(tmp_path / "old.db")
+    repair = next(n for n, script in enumerate(store.MIGRATIONS) if "TABLE reopened" in script)
+    monkeypatch.setattr(store, "MIGRATIONS", store.MIGRATIONS[:repair])
+    store.migrate(old)
+    monkeypatch.undo()
+    for item_id, state, moved in (("a2380", "blocked", True), ("a2381", "done", False)):
+        old.execute(
+            "INSERT INTO items (id, seat, state, mode, wrap, blocked_on, closed_at, cleared_at,"
+            " created_at, updated_at) VALUES (?, ?, ?, 'auto', 'cleared', ?, ?, ?, ?, ?)",
+            (item_id, MINE, state, "scott" if moved else None, SINCE, LATER, SINCE, LATER),
+        )
+        events = [(SINCE, {"state": "done"}), (LATER, {"wrap": "cleared"})]
+        if moved:
+            events.append(("2026-12-03T00:00:00Z", {"state": "blocked", "blocked_on": "scott"}))
+        for at, patch in events:
+            old.execute(
+                "INSERT INTO events (item_id, at, actor, source, patch) VALUES (?, ?, 'test', 'test', ?)",
+                (item_id, at, json.dumps(patch)),
+            )
+    store.migrate(old)
+    rows = {r["id"]: (r["state"], r["wrap"], r["seat"]) for r in old.execute("SELECT * FROM items")}
+    assert rows["a2380"] == ("blocked", None, None)
+    assert rows["a2381"] == ("done", "cleared", MINE), "an untouched cleared item stays cleared"
+    assert old.execute("SELECT count(*) FROM events WHERE source = 'migration'").fetchone()[0] == 1
