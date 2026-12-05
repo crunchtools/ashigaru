@@ -463,5 +463,7 @@ def test_an_idle_manual_seat_that_asked_is_not_in_needs_you(conn: sqlite3.Connec
     dispatch.report_seat(conn, MINE, {"turn": "idle", "waiting_on": "ok to merge?"}, MINE)
     board = dispatch.status(conn, settle=False)
     assert [need for need in board["needs_you"] + board["prime"] if need.get("seat") == MINE] == []
-    [found] = waits.annotate(conn, [store.get_item(conn, held["item"])])
+    item = store.get_item(conn, held["item"])
+    assert item is not None
+    [found] = waits.annotate(conn, [item])
     assert found["waiting_on"] is None
