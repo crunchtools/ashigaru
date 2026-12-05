@@ -261,7 +261,9 @@ def _version(read: Callable[[str], str | None], paths: tuple[str, ...]) -> tuple
         return "", ["the tree states no version"]
     now = stated[1]
     listed = [path for path in paths if path.startswith(f"{preflight.FRAGMENTS}/")]
-    entries = listed or None  # the forge lists files, so a changelog.d it lists is one with a file in it
+    # The forge lists files, so a changelog.d it lists is one with a file in it; it cannot tell a symlink,
+    # which sdlc's check refused on the pull request that would have brought one to the default branch.
+    entries = listed or None
     fragments = preflight.sections(read, listed)
     version = (
         next_version(now, read(preflight.CHANGELOG), fragments) if preflight.SEMVER.fullmatch(now) else now

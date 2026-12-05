@@ -257,6 +257,14 @@ def test_a_symlinked_fragment_is_refused_by_name_and_never_read(repo: Path) -> N
     assert fragmented(repo) == ["a changelog fragment is a file, never a symlink: changelog.d/b.md"]
 
 
+def test_a_symlinked_changelog_d_is_refused_by_name(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    elsewhere = write(tmp_path_factory.mktemp("elsewhere"), {"a.md": FIXED})
+    (repo / "changelog.d").symlink_to(elsewhere)
+    assert fragmented(repo) == ["a changelog fragment is a file, never a symlink: changelog.d"]
+
+
 def test_a_hand_made_release_branch_may_not_keep_a_fragment(repo: Path) -> None:
     write(repo, {"changelog.d/a2409.md": FIXED})
     assert fragmented(repo, "1.2.3", hand_made=True) == [
