@@ -476,6 +476,22 @@ MIGRATIONS: tuple[str, ...] = (
         watched_until TEXT NOT NULL
     );
     """,
+    # An item reopened over a cleared wrap kept the wrap, so every OPEN query read it closed (a2405):
+    # one whose state moved after its clear opens again, as update_item's `_reopened` now does.
+    """
+    CREATE TEMP TABLE reopened AS
+        SELECT i.id FROM items i
+        WHERE i.wrap = 'cleared' AND i.state NOT IN ('done', 'wontdo', 'abandoned')
+          AND (SELECT max(e.at) FROM events e
+               WHERE e.item_id = i.id AND json_type(e.patch, '$.state') IS NOT NULL) > i.cleared_at;
+    INSERT INTO events (item_id, at, actor, source, patch)
+        SELECT id, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'desk', 'migration',
+               json_object('wrap', NULL, 'seat', NULL)
+        FROM reopened;
+    UPDATE items SET wrap = NULL, seat = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+    WHERE id IN (SELECT id FROM reopened);
+    DROP TABLE reopened;
+    """,
 )
 
 ITEM_DEFAULTS: dict[str, Any] = {
@@ -1036,7 +1052,7 @@ def update_item(
     current = {key: value for key, value in found.items() if key != "version"}
     at, patch = fields.get("at") or now(), {key: value for key, value in fields.items() if key != "at"}
     _unknown(patch)
-    patch = _stamp(_blocking(current, _seated(current, _asked(patch, actor, at))), at)
+    patch = _stamp(_blocking(current, _seated(current, _reopened(current, _asked(patch, actor, at)))), at)
     after = {**current, **patch, "id": item_id}
     _busy(conn, after)
     _seal(conn, current, patch)
@@ -1057,6 +1073,16 @@ def _asked(patch: dict[str, Any], actor: str, at: str) -> dict[str, Any]:
         return patch
     question = (patch["question"] or "").strip() or None
     return {**patch, "question": question, "question_by": question and actor, "question_at": question and at}
+
+
+def _reopened(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """A cleared item a patch moves to an open state opens again: the cleared wrap goes, or every OPEN
+    query (NEEDS YOU, the stranded PRs, the waits) would still read it closed (a2405). Its seat goes
+    too unless the patch names one: the /clear that cleared it left the seat remembering nothing."""
+    state = patch.get("state")
+    if current["wrap"] != Wrap.CLEARED or state is None or state in CLOSED or "wrap" in patch:
+        return patch
+    return {"seat": None, **patch, "wrap": None}
 
 
 def _waits_on(mode: str | None) -> BlockedOn:
