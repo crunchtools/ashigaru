@@ -154,6 +154,8 @@ def _ask(desk: Desk, stage: str, item: str, sha: str, keep: Callable[[str, str],
 
 
 def queue_path(state: Mapping[str, str]) -> Path:
+    """Where the after stage queues the rows it could not send: QUEUE under the environment `state`'s
+    XDG_STATE_HOME, else under its HOME's .local/state, else the caller's."""
     base = state.get("XDG_STATE_HOME") or str(Path(state.get("HOME") or Path.home()) / ".local/state")
     return Path(base) / QUEUE
 
@@ -184,11 +186,16 @@ def _keep(state: Mapping[str, str], url: str, session: str, item: str, sha: str)
 
 def replay(desk: Desk, url: str, session: str | None, state: Mapping[str, str] | None = None) -> None:
     """Send the rows the after stage queued for this Desk and session, oldest first, before the call
-    the caller makes next. Stops at the first the Desk does not answer, keeping it and the rest."""
+    the caller makes next. Stops at the first the Desk does not answer, keeping it and the rest. A
+    queue it cannot open is left as it is, for the next call, and the caller's own call goes on."""
     found = queue_path(os.environ if state is None else state)
     if not session or not found.exists():
         return
-    descriptor = _locked(found)
+    try:
+        descriptor = _locked(found)
+    except OSError as error:
+        _say(f"the queued pushes wait for the next call: {found} cannot be opened ({error})")
+        return
     try:
         with os.fdopen(os.dup(descriptor), "r+") as handle:
             rows = _rows(handle.read())

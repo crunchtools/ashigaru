@@ -282,3 +282,45 @@ def test_replay_sends_only_this_desks_and_sessions_rows_and_keeps_what_got_no_an
     assert queued() == [rows[0], rows[3], rows[4]]
     err = capsys.readouterr().err
     assert "its session ended" in err and "refused the queued pass for a7" in err
+
+
+def test_a_queue_that_cannot_be_written_says_how_to_record_the_push(
+    repo: Path, desk: FakeDesk, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / ".local").write_text("a file where the state directory goes")
+    desk.on("POST", PUSHES, (503, {}))
+    assert run("after", line(commit(repo), "fix/a7-x"), env(desk)) == 0
+    assert "rerun 'ashigaru hook pre-push after'" in capsys.readouterr().err
+
+
+def test_a_queue_that_cannot_be_opened_never_stops_the_command(
+    desk: FakeDesk, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = prepush.queue_path({})
+    path.parent.mkdir(parents=True)
+    (path.parent / "elsewhere").write_text("")
+    path.symlink_to(path.parent / "elsewhere")  # refused: the queue is opened without following one
+    desk.on("POST", REPORT, (200, {"id": "a7", "task": "t", "mode": "auto", "state": "working"}))
+    for name, value in env(desk).items():
+        monkeypatch.setenv(name, value)
+    assert main(["report", "a7", "WORKING", "--text", "on it"]) == 0
+    assert [s.path for s in desk.seen] == [REPORT]
+    assert "the queued pushes wait for the next call" in capsys.readouterr().err
+
+
+def test_replay_drops_queue_lines_that_are_not_rows_and_sends_the_rest(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    row = {"url": desk.url, "session": SESSION, "item": "a7", "sha": "3" * 40}
+    path = prepush.queue_path({})
+    path.parent.mkdir(parents=True)
+    path.write_text('{"url": "cut sh\n[1, 2]\n{"item": "a7"}\n' + json.dumps(row) + "\n")
+    desk.on("POST", PUSHES, (201, {}))
+    client = prepush.Desk(prepush.load({"ASHIGARU_URL": desk.url, "ASHIGARU_API_KEY": "k"}), session=SESSION)
+    try:
+        prepush.replay(client, desk.url, SESSION, {})
+    finally:
+        client.close()
+    assert [s.body for s in desk.seen] == [{"sha": row["sha"], "result": "pass"}]
+    assert queued() == []
+    assert "dropped an unreadable queued push" in capsys.readouterr().err
