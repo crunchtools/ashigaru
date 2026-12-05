@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.5.0] - 2026-12-05
+
 ### Changed
 
 - Scott's own sessions never show under NEEDS YOU or Waiting on Scott (a2382). An idle manual seat whose last words ended in a question mark was listed as `waiting`, aged from the seat's last lease check-in, so a session idle for hours read two minutes old. It now waits on no one; the `waiting` NEEDS YOU kind is gone. A manual item that is blocked, or carries a `question`, shows as before.
