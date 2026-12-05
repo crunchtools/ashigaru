@@ -395,11 +395,14 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     held = [row for row in checked if row not in mine]
     summary = found["summary"]
     needs = [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)]
-    waiting = _waiting(found.get("waiting", []), owned, {need["ident"] for need in needs})
+    prime = [_need(conn, need, owned, PRIME_ACTS) for need in found.get("prime", [])]
+    # Every item once: a wait whose item a NEEDS row (Scott's or Prime's) already lists is not
+    # repeated, or an item past its envelope counted twice under Needs Prime.
+    waiting = _waiting(found.get("waiting", []), owned, {need["ident"] for need in needs + prime})
     return {
         "needs": needs,
         "waiting_you": waiting["scott"],
-        "prime": [_need(conn, need, owned, PRIME_ACTS) for need in found.get("prime", [])],
+        "prime": prime,
         "waiting_prime": waiting["prime"],
         "stations": [
             _station(

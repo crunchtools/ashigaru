@@ -2633,3 +2633,25 @@ def test_dismiss_posts_the_reason_to_the_subject(desk: FakeDesk, capsys: pytest.
         "POST", "/v1/subjects/crunchtools/x%2313/dismiss", (409, {"detail": "held by a1", "code": "held"})
     )
     assert main(["dismiss", "crunchtools/x#13", "--reason", "x"]) == 1
+
+
+def test_status_lists_an_item_once_when_a_wait_already_counts_it(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An item past its envelope is a wait on Prime and a PRIME IS HANDLING row: status shows it once,
+    under WAITING ON PRIME, so the board never lists more waiting on Prime than there is work."""
+    group = waiting_group("prime", 1)
+    late = group["items"][0]["id"]
+    board = {
+        "busy": [],
+        "free": [],
+        "missing": [],
+        "needs_you": [],
+        "prime": [{"why": "over-envelope", "work": late, "seat": None, "text": "past it"}],
+        "summary": {"up": 0, "seats": 0, "open": 1},
+        "waiting": [group],
+    }
+    desk.on("GET", "/v1/status", (200, board))
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "WAITING ON PRIME (1)" in out and "PRIME IS HANDLING" not in out

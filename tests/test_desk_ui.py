@@ -1481,3 +1481,28 @@ def test_a_vertex_seat_page_never_shows_or_watches_its_pane(
     assert conn.execute("SELECT count(*) FROM panes").fetchone()[0] == 0
     for secret in (*SECRETS, "SECRET-PANE-RH"):
         assert secret not in page
+
+
+def test_an_item_needs_prime_lists_is_counted_once(
+    ui: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An item past its envelope is both a NEEDS PRIME row and a wait on Prime: Needs Prime counts it
+    once, so the panel never says more is waiting on Prime than there is work."""
+    late = {
+        "id": "a91",
+        "task": "Rebase the audit",
+        "state": "working",
+        "seat": None,
+        "mode": "auto",
+        "waiting_since": "2026-01-01T00:00:00Z",
+        "waiting_why": "past its envelope",
+    }
+    need = {"why": "over-envelope", "work": "a91", "mode": "auto", "seat": None, "text": "past it"}
+    real = dispatch.status
+    monkeypatch.setattr(
+        dispatch,
+        "status",
+        lambda *a, **k: {**real(*a, **k), "prime": [need], "waiting": [{"owner": "prime", "items": [late]}]},
+    )
+    folded = body(ui, "/ui").split("Needs Prime", 1)[1].split("</details>", 1)[0]
+    assert "1 waiting" in folded
