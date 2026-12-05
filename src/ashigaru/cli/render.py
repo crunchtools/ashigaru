@@ -342,10 +342,12 @@ def status(board: dict[str, Any]) -> str:
     parts = [table(board["busy"], BOARD) if board["busy"] else "no seat is busy", "   ".join(seats)]
     if lead := waiting(board.get("waiting")):
         parts.insert(0, lead)
-    if board["needs_you"]:
-        parts.append(f"NEEDS YOU\n{_rows(board['needs_you'], NEEDS)}")
-    if board.get("prime"):
-        parts.append(f"PRIME IS HANDLING\n{_rows(board['prime'], NEEDS)}")
+    # Every item once: a NEEDS row whose item a WAITING group already counts is not listed again.
+    counted = {item["id"] for group in board.get("waiting") or () for item in group["items"]}
+    if needs := [row for row in board["needs_you"] if row.get("work") not in counted]:
+        parts.append(f"NEEDS YOU\n{_rows(needs, NEEDS)}")
+    if prime := [row for row in board.get("prime") or () if row.get("work") not in counted]:
+        parts.append(f"PRIME IS HANDLING\n{_rows(prime, NEEDS)}")
     if (found := board.get("changes")) and found["items"]:
         when = seen(found["seen_at"]) if found.get("seen_at") else "a first look: the last day"
         parts.append(f"CHANGED SINCE YOU LOOKED ({when})\n{_rows(found['items'], CHANGES)}")

@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - A push made while the Desk does not answer is still recorded before the seat's DONE (a2407). The pre-push hook's `after` stage warned "pushing anyway" and dropped the pass row, so the next DONE was refused 409 unproven. Now it asks again twice, after one and three seconds, and if the Desk is still silent (or answers 5xx) queues the row in `$XDG_STATE_HOME/ashigaru/pushes.jsonl`; the hook's next run and every `ashigaru` command send the queue first, for the same Desk and session only, so the row lands before the DONE that needs it.
 
+- The board counts each item once (a2411). An item past its size envelope is both a Desk ask and a wait on Prime, and the web board's Needs Prime added the two lists, so it said six things waited on Prime when three items did; `ashigaru status` listed the same items under WAITING ON PRIME and again under PRIME IS HANDLING. A wait whose item a NEEDS row already lists is dropped on the web board, and a NEEDS row whose item a WAITING group already counts is dropped from `status`.
+
 ## [7.5.3] - 2026-12-05
 
 ### Fixed
