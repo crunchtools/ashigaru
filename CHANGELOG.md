@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A push made while the Desk does not answer is still recorded before the seat's DONE (a2407). The pre-push hook's `after` stage warned "pushing anyway" and dropped the pass row, so the next DONE was refused 409 unproven. Now it asks again twice, after one and three seconds, and if the Desk is still silent (or answers 5xx) queues the row in `$XDG_STATE_HOME/ashigaru/pushes.jsonl`; the hook's next run and every `ashigaru` command send the queue first, for the same Desk and session only, so the row lands before the DONE that needs it.
+
 ## [7.5.3] - 2026-12-05
 
 ### Fixed

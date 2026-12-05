@@ -33,7 +33,7 @@ def item(**fields: Any) -> dict[str, Any]:
 def desk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[FakeDesk]:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
-    for name in ("ASHIGARU_API_KEY_FILE", "ASHIGARU_SEAT"):
+    for name in ("ASHIGARU_API_KEY_FILE", "ASHIGARU_SEAT", "XDG_STATE_HOME"):
         monkeypatch.delenv(name, raising=False)
     with serve() as fake:
         monkeypatch.setenv("ASHIGARU_URL", fake.url)

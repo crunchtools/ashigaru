@@ -1,6 +1,7 @@
 """`ashigaru hook pre-push before|after` against a fake Desk (tests/fake_desk.py) and a real git repo."""
 
 import io
+import json
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,6 +17,7 @@ SESSION = "s1"
 ZERO = "0" * 40
 HOLDER = "/v1/items/a7/holder"
 PUSHES = "/v1/items/a7/pushes"
+REPORT = "/v1/items/a7/report"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -34,6 +36,14 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git(path, "update-ref", "refs/remotes/origin/main", "HEAD")
     monkeypatch.chdir(path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """No waits between the after stage's asks, and the queue under tmp_path."""
+    monkeypatch.setattr(prepush, "BACKOFF", (0.0, 0.0))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
 
 
 @pytest.fixture
@@ -188,3 +198,129 @@ def test_the_branch_rule_is_intakes(branch: str) -> None:
     ours = prepush.BRANCH.match(branch)
     theirs = intake.BRANCH.match(branch)
     assert (ours and ours.group(1)) == (theirs and theirs.group(1))
+
+
+def queued(state: dict[str, str] | None = None) -> list[dict[str, str]]:
+    path = prepush.queue_path(state or {})
+    return [json.loads(text) for text in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_after_asks_again_when_the_desk_does_not_answer_and_records_once(repo: Path, desk: FakeDesk) -> None:
+    answers = [(503, {"detail": "busy"}), (201, {})]
+    replies = iter(answers)
+    desk.on("POST", PUSHES, lambda seen: next(replies))
+    assert run("after", line(commit(repo), "fix/a7-x"), env(desk)) == 0
+    assert len(desk.calls("POST", PUSHES)) == len(answers)
+    assert queued() == []
+
+
+def test_a_desk_timeout_in_after_still_ends_with_the_push_recorded_before_done(
+    repo: Path, desk: FakeDesk, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(prepush, "SECONDS", 0.1)
+    desk.delay = 0.3
+    desk.on("POST", PUSHES, (201, {}))
+    desk.on("POST", REPORT, (200, {"id": "a7", "task": "t", "mode": "auto", "state": "review"}))
+    sha = commit(repo)
+    assert run("after", line(sha, "fix/a7-x"), env(desk)) == 0
+    assert len(desk.calls("POST", PUSHES)) == 1 + len(prepush.BACKOFF)
+    assert queued() == [{"url": desk.url, "session": SESSION, "item": "a7", "sha": sha}]
+    assert "queued the pass for a7" in capsys.readouterr().err
+    desk.delay = 0.0
+    desk.seen.clear()
+    for name, value in env(desk).items():
+        monkeypatch.setenv(name, value)
+    assert main(["report", "a7", "DONE", "--text", "PR #1"]) == 0
+    assert [(s.method, s.path, s.body) for s in desk.seen][:2] == [
+        ("POST", PUSHES, {"sha": sha, "result": "pass"}),
+        ("POST", REPORT, {"verb": "DONE", "text": "PR #1"}),
+    ]
+    assert desk.seen[0].headers["X-Ashigaru-Session"] == SESSION
+    assert queued() == []
+
+
+def test_a_4xx_in_after_is_not_queued(repo: Path, desk: FakeDesk) -> None:
+    desk.on("POST", PUSHES, (404, {"detail": "Not Found"}))
+    assert run("after", line(commit(repo), "fix/a7-x"), env(desk)) == 0
+    assert len(desk.calls("POST", PUSHES)) == 1
+    assert queued() == []
+
+
+def test_the_hooks_next_run_replays_the_queue_first(repo: Path, desk: FakeDesk) -> None:
+    desk.on("POST", PUSHES, (503, {}))
+    old = commit(repo)
+    run("after", line(old, "fix/a7-x"), env(desk))
+    desk.seen.clear()
+    desk.on("POST", PUSHES, (201, {}))
+    desk.on("GET", HOLDER, (200, {}))
+    assert run("before", line(commit(repo), "fix/a7-x"), env(desk)) == 0
+    assert [(s.path, s.body) for s in desk.seen] == [(PUSHES, {"sha": old, "result": "pass"}), (HOLDER, None)]
+    assert queued() == []
+
+
+def test_replay_sends_only_this_desks_and_sessions_rows_and_keeps_what_got_no_answer(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rows = [
+        {"url": "https://other.example", "session": SESSION, "item": "a7", "sha": "1" * 40},
+        {"url": desk.url, "session": "ended", "item": "a7", "sha": "2" * 40},
+        {"url": desk.url, "session": SESSION, "item": "a7", "sha": "3" * 40},
+        {"url": desk.url, "session": SESSION, "item": "a8", "sha": "4" * 40},
+        {"url": desk.url, "session": SESSION, "item": "a9", "sha": "5" * 40},
+    ]
+    path = prepush.queue_path({})
+    path.parent.mkdir(parents=True)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    desk.on("POST", PUSHES, (409, {"detail": "taken", "code": "not-holder"}))
+    desk.on("POST", "/v1/items/a8/pushes", (502, {}))
+    client = prepush.Desk(prepush.load({"ASHIGARU_URL": desk.url, "ASHIGARU_API_KEY": "k"}), session=SESSION)
+    try:
+        prepush.replay(client, desk.url, SESSION, {})
+    finally:
+        client.close()
+    assert [s.path for s in desk.seen] == [PUSHES, "/v1/items/a8/pushes"]
+    assert queued() == [rows[0], rows[3], rows[4]]
+    err = capsys.readouterr().err
+    assert "its session ended" in err and "refused the queued pass for a7" in err
+
+
+def test_a_queue_that_cannot_be_written_says_how_to_record_the_push(
+    repo: Path, desk: FakeDesk, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / ".local").write_text("a file where the state directory goes")
+    desk.on("POST", PUSHES, (503, {}))
+    assert run("after", line(commit(repo), "fix/a7-x"), env(desk)) == 0
+    assert "rerun 'ashigaru hook pre-push after'" in capsys.readouterr().err
+
+
+def test_a_queue_that_cannot_be_opened_never_stops_the_command(
+    desk: FakeDesk, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = prepush.queue_path({})
+    path.parent.mkdir(parents=True)
+    (path.parent / "elsewhere").write_text("")
+    path.symlink_to(path.parent / "elsewhere")  # refused: the queue is opened without following one
+    desk.on("POST", REPORT, (200, {"id": "a7", "task": "t", "mode": "auto", "state": "working"}))
+    for name, value in env(desk).items():
+        monkeypatch.setenv(name, value)
+    assert main(["report", "a7", "WORKING", "--text", "on it"]) == 0
+    assert [s.path for s in desk.seen] == [REPORT]
+    assert "the queued pushes wait for the next call" in capsys.readouterr().err
+
+
+def test_replay_drops_queue_lines_that_are_not_rows_and_sends_the_rest(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    row = {"url": desk.url, "session": SESSION, "item": "a7", "sha": "3" * 40}
+    path = prepush.queue_path({})
+    path.parent.mkdir(parents=True)
+    path.write_text('{"url": "cut sh\n[1, 2]\n{"item": "a7"}\n' + json.dumps(row) + "\n")
+    desk.on("POST", PUSHES, (201, {}))
+    client = prepush.Desk(prepush.load({"ASHIGARU_URL": desk.url, "ASHIGARU_API_KEY": "k"}), session=SESSION)
+    try:
+        prepush.replay(client, desk.url, SESSION, {})
+    finally:
+        client.close()
+    assert [s.body for s in desk.seen] == [{"sha": row["sha"], "result": "pass"}]
+    assert queued() == []
+    assert "dropped an unreadable queued push" in capsys.readouterr().err
