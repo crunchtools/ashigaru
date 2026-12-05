@@ -775,18 +775,11 @@ def advance(
 def board(conn: Conn, who: Who) -> Board:
     """`ashigaru status`, the board a person reads: each busy seat with its work, how long it has held
     it, its last check-in and its whole task; the free and missing seats by name; how many seats are
-    up and items open; NEEDS YOU: each manual seat idle on what it last said, Scott's blocked work,
-    and subjects held for his approval; and PRIME IS HANDLING (`prime`), the rows Prime acts on, until
-    a day without Prime acting brings one back to NEEDS YOU (`escalated`). A seat other than an admin
-    sees only its own question."""
+    up and items open; NEEDS YOU: Scott's blocked work and subjects held for his approval; and PRIME
+    IS HANDLING (`prime`), the rows Prime acts on, until a day without Prime acting brings one back to
+    NEEDS YOU (`escalated`)."""
     found = dispatch.status(conn)
-    needs, prime = (
-        [need for need in found[key] if need["why"] != "waiting" or who.admin or need["seat"] == who.name]
-        for key in ("needs_you", "prime")
-    )
-    return Board.model_validate(
-        {**found, "needs_you": needs, "prime": prime, "changes": changes.read(conn, who.name)}
-    )
+    return Board.model_validate({**found, "changes": changes.read(conn, who.name)})
 
 
 @router.get("/v1/changes", tags=["views"], responses=errors(401, 422))

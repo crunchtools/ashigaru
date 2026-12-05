@@ -122,7 +122,7 @@ VERTEX_SEAT = " - Vertex"
 """How a Vertex seat's name ends: its work is Red Hat work, private whatever lane the item says."""
 RED_HAT = "Red Hat work"
 """A Vertex-lane item Prime runs: private, but not Scott's manual work."""
-REMINDERS = frozenset({"waiting", "stale"})
+REMINDERS = frozenset({"stale"})
 """NEEDS YOU rows that only remind Scott of his own manual sessions: he works them as he has time,
 so the board leaves them out, at his word. The Seats page and the Working station show them."""
 HOSTS = {
@@ -150,7 +150,6 @@ SHIPPED = "Shipped Recently (24 Hours)"
 NEEDS_TITLE = {
     "blocked": "Blocked",
     "held": "Held for your approval",
-    "waiting": "A seat asked you a question",
     "outsider": "An outsider's subject",
     "stale": "Your seat went quiet",
     "silent": "A seat went silent",
@@ -165,7 +164,7 @@ NEEDS_TITLE = {
     "question": "A question for you",
 }
 BAD = frozenset({"blocked", "stale", "silent", "over-envelope", "checkpoint", "stuck"})
-AI = frozenset({"waiting", "question"})
+AI = frozenset({"question"})
 SPOKEN = ("question", "blocked_reason", "result", "next", "note")
 """An event's free-text fields: the history quotes them, unless the item is private."""
 FIELDS = ("state", "seat", "pr", "lane", "mode", "size")
@@ -666,7 +665,7 @@ def _need_href(need: Mapping[str, Any], row: Mapping[str, Any] | None) -> str:
 def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: set[str]) -> dict[str, Any]:
     """What a NEEDS YOU row says: nothing of Scott's own sessions, a held subject's title and source,
     else the task and why it waits."""
-    if need.get("seat") in owned or need["why"] == "waiting" or private(row or need):
+    if need.get("seat") in owned or private(row or need):
         seat = need.get("seat")
         return {"text": f"{_seat_label(seat)}: {PRIVATE.lower()}" if seat else PRIVATE_ITEM, "source": None}
     if row is not None and held(row):

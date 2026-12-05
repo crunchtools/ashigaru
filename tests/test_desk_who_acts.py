@@ -67,7 +67,6 @@ SCOTTS = [
     need("checkpoint"),
     need("held"),
     need("outsider"),
-    need("waiting", mode="manual"),
     need("stale", mode="manual"),
     need("stuck"),
     need("blocked", blocked_on="scott"),

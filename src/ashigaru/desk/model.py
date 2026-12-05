@@ -1018,8 +1018,8 @@ class BoardRow(BaseModel):
 
 
 class NeedsYou(BaseModel):
-    """Something only Scott can move: his blocked work, a subject held for approval, a manual seat
-    idle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),
+    """Something only Scott can move: his blocked work, a subject held for approval, a hold of his on
+    a seat silent for a day, a busy seat gone silent (`silent`),
     an outsider's subject the sweep found and did not store, or a writer's PR intake did not queue
     because it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a
     parent whose subject closed at the source while a child is open (`closed-upstream`: finish or close
@@ -1038,7 +1038,6 @@ class NeedsYou(BaseModel):
     why: Literal[
         "blocked",
         "held",
-        "waiting",
         "outsider",
         "stale",
         "silent",

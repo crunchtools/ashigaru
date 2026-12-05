@@ -46,7 +46,9 @@ def test_a_silent_turn_past_the_limit_ends_without_touching_updated_at(
 ) -> None:
     seat(conn, "dead", ago(minutes=30), turn="active")
     conn.execute("UPDATE seats SET turn_started_at = ? WHERE name = 'dead'", (ago(hours=4),))
-    assert reconciling(db) == {"turns": 1, "tasks": 0, "silent": 0, "lapsed": 0, "unacked": 0, "assigned": 0}
+    assert reconciling(db) == {
+        "turns": 1, "tasks": 0, "words": 0, "silent": 0, "lapsed": 0, "unacked": 0, "assigned": 0
+    }  # fmt: skip
     found = row(conn, "dead")
     assert found["turn"] == "idle" and found["turn_reconciled_at"]
     assert found["updated_at"] == ago(minutes=30), "a dead seat still goes missing on time"
@@ -88,7 +90,9 @@ def test_a_day_idle_drops_an_unheld_seats_task_and_keeps_a_hold(conn: sqlite3.Co
     seat(conn, "idle", ago(hours=25), task="old first prompt", waiting_on="anything else?")
     seat(conn, "held", ago(hours=25), task="Scott's work", owner=store.MANUAL_OWNER, status="busy")
     seat(conn, "recent", ago(hours=1), task="today's first prompt")
-    assert reconciling(db) == {"turns": 0, "tasks": 1, "silent": 1, "lapsed": 0, "unacked": 0, "assigned": 0}
+    assert reconciling(db) == {
+        "turns": 0, "tasks": 1, "words": 0, "silent": 1, "lapsed": 0, "unacked": 0, "assigned": 0
+    }  # fmt: skip
     assert (row(conn, "idle")["task"], row(conn, "idle")["waiting_on"]) == (None, None)
     assert row(conn, "held")["task"] == "Scott's work"
     assert row(conn, "recent")["task"] == "today's first prompt"
@@ -196,3 +200,31 @@ def test_a_silent_busy_seat_is_primes_once(
         silent[0]["text"].endswith(f"check the seat or wrap {work}") and "silent since" in silent[0]["text"]
     )
     assert not [need for need in board["needs_you"] if need["why"] == "stale"]
+
+
+@pytest.mark.parametrize(
+    ("ended", "kept"),
+    [(reconcile.WORDS_TTL + timedelta(minutes=5), False), (reconcile.WORDS_TTL - timedelta(minutes=5), True)],
+    ids=["past-the-ttl", "within-the-ttl"],
+)
+def test_last_words_are_wiped_words_ttl_after_the_turn_ended(
+    conn: sqlite3.Connection, db: Path, ended: timedelta, kept: bool
+) -> None:
+    """a2382: a seat's last words are transient for every seat: a write since (a lease check-in) does not
+    keep them, only the turn's end ages them."""
+    seat(conn, "vertex", ago(minutes=1), lane="vertex", waiting_on="Ship it?", said="Ship it?")
+    at = ago(seconds=ended.total_seconds())
+    conn.execute("UPDATE seats SET turn_ended_at = ?, said_at = ?", (at, at))
+    assert reconciling(db)["words"] == (0 if kept else 1)
+    found = row(conn, "vertex")
+    assert (found["waiting_on"], found["said"]) == (("Ship it?", "Ship it?") if kept else (None, None))
+    assert found["turn_ended_at"] == at
+
+
+def test_last_words_with_no_turn_end_age_from_when_they_were_said(conn: sqlite3.Connection, db: Path) -> None:
+    seat(conn, "old", ago(minutes=1), said="Done.")
+    seat(conn, "new", ago(hours=30), said="Done.")
+    conn.execute("UPDATE seats SET said_at = ? WHERE name = 'old'", (ago(hours=25),))
+    conn.execute("UPDATE seats SET said_at = ? WHERE name = 'new'", (ago(hours=1),))
+    assert reconciling(db)["words"] == 1
+    assert (row(conn, "old")["said"], row(conn, "new")["said"]) == (None, "Done.")

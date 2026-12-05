@@ -179,9 +179,7 @@ missing seat, the likely cause and fix:
 
 `ashigaru status`: the board Scott reads. Each busy seat (OUTCOME, MODE, SEAT,
 WORK, TIME, ACTIVE, whole TASK), one line of free and missing seats with `X of Y up,
-Z open`, then NEEDS YOU: manual seats idle with the question they last asked
-(`waiting_on`, from the seat's `stop` hook, dropped on a new turn or `/clear`),
-Scott's blocked manual work, auto items blocked on him (`--blocked-on scott`), open questions
+Z open`, then NEEDS YOU: Scott's blocked manual work, auto items blocked on him (`--blocked-on scott`), open questions
 for him (`update aN --question "..."`: never put a question in `--note`, which the seat's next
 report overwrites; it stays until he answers it on the Item page or `--clear question` withdraws
 it, and the work goes on meanwhile), his holds on seats silent for a day (`stale`: the
@@ -194,7 +192,7 @@ the seat, wrap the item), and a blocked auto item not waiting on Scott (unblock 
 records `prime`. A row left 24 hours moves to NEEDS YOU as "Prime hasn't acted". A stranded release version (CHANGELOG heads it, no tag
 past the hour) is no NEEDS YOU row but an auto item in Prime's lane (subject
 `owner/repo@version`): find why the release job did not tag it, then tag it or cut
-it again; the Desk closes the item itself once the tag appears. A
+it again; the Desk closes the item itself once the tag appears. A seat's last words (`waiting_on`, `said`) are wiped on a new turn, `/clear` or after 24 hours; an idle manual seat waits on no one for them. A
 turn whose `stop` hook never arrived is ended by the Desk after three hours of
 silence (`turn_reconciled_at`); a seat silent past its lease (60 minutes
 mid-turn, 10 idle) is `missing`, never picked, but keeps its session and work;

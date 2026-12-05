@@ -14,9 +14,8 @@ that fits:
    or a writer's own PR, `dispatch.writers_pr`), else Prime's, who triages;
 6. past its envelope: Scott's at the XL checkpoint, else Prime's;
 7. claimed by Prime (`claim`): Prime's, since the claim;
-8. held by a seat: for his manual work idle on its seat, Scott's when what it said last asks him
-   something (ends in a question mark), else nobody's: his own session at rest is his, not a wait
-   (a2299); else the seat's, since it took it;
+8. held by a seat: for his manual work idle on its seat, nobody's, whatever it said last: his own
+   session is his, not a wait (a2299, a2382); else the seat's, since it took it;
 9. review: the machine's while its PR's checks run, else Prime's, who lands it;
 10. queued: the seat's that finishes what it is `after`; Prime's with no lane or in Prime's lane;
     Scott's when manual (he hands it out); else the next free seat's in its lane.
@@ -24,7 +23,7 @@ that fits:
 A rule that fits with no owner (`NOBODY`) leaves the item off the board's WAITING.
 
 `waiting_since` is when the item entered that wait: the event that last set its state, unless the
-rule names a later stamp (the question, the lease, the claim, the seat's last word). `annotate` adds
+rule names a later stamp (the question, the lease, the claim). `annotate` adds
 `waiting_on`, `waiting_since` and `waiting_why` to rows from a handful of queries over only the rows
 given; `longest` groups rows by owner, the longest wait first, for the board.
 """
@@ -110,7 +109,7 @@ author's PR that names a closed item to it, and leaves it closed), or a PR whose
 under it. No open item shows them, so they wait on Prime to merge or close, since the later of the
 link and the last close, less those dropped by hand (`dismissed`)."""
 SEATS = """
-    SELECT name, turn, owner, waiting_on, updated_at FROM seats
+    SELECT name, turn, owner FROM seats
     WHERE name IN (SELECT value FROM json_each(:names))
 """
 
@@ -196,22 +195,8 @@ def _held(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:
     if name == PRIME_SEAT:
         return NOBODY
     if item["mode"] == Mode.MANUAL and seat and seat["turn"] == Turn.IDLE:
-        if asked(item, seat["waiting_on"]):
-            return Owner.SCOTT, f"{name} asked Scott", seat["updated_at"]
         return NOBODY
     return Owner.SEAT, f"{name} holds it", item.get("assigned_at")
-
-
-def asks(said: str | None) -> bool:
-    """True when a seat's last words (its `waiting_on`) end on a question: every idle seat reports
-    them, so only a question mark tells an ask from a session at rest."""
-    return (said or "").rstrip().rstrip("*_`)\"'").endswith("?")
-
-
-def asked(item: dict[str, Any], said: str | None) -> bool:
-    """An idle seat waits on Scott's answer: its item carries a question, or its last words ask one.
-    The one predicate for WAITING and NEEDS YOU (dispatch.status)."""
-    return bool(item.get("question")) or asks(said)
 
 
 def _review(item: dict[str, Any], facts: dict[str, Any]) -> Wait | None:

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Scott's own sessions never show under NEEDS YOU or Waiting on Scott (a2382). An idle manual seat whose last words ended in a question mark was listed as `waiting`, aged from the seat's last lease check-in, so a session idle for hours read two minutes old. It now waits on no one; the `waiting` NEEDS YOU kind is gone. A manual item that is blocked, or carries a `question`, shows as before.
+- A seat's last words (`waiting_on`, `said`) are transient for every seat (a2382): besides a new turn or `/clear`, seat reconcile wipes them 24 hours (`WORDS_TTL`) after the seat's turn ended, else after they were said, else after its last write.
+
 ### Fixed
 
 - A Desk release cut that ships more than one item no longer has its release PR refused (a2365). The cut dispatched `includes` as `Includes: aX, aY`, but sdlc accepts only bare item ids and refused the PR ("includes are not all aN"); it now sends `aX, aY`. The API's `includes` field still reads `Includes: aX, aY`.

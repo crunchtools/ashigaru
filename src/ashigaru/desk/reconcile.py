@@ -28,7 +28,9 @@ hook will ever end. Every EVERY seconds, and at startup, one run:
    brief never arrived;
 6. assigns, in each lane, the oldest ready auto item queued for ASSIGN_AFTER to a seat
    free that long (dispatch.auto_assign), unless the `autoassign` mark is `off`. The
-   seat's `next` delivers it. Like (5), it waits until the Desk has been up that long.
+   seat's `next` delivers it. Like (5), it waits until the Desk has been up that long;
+7. wipes any seat's last words (`waiting_on`, `said`) WORDS_TTL after its turn ended (else after it
+   last said them, else its last write): they are transient, for every seat, Vertex included (a2382).
 
 After each run the timer runs triage's pass (`triage_pass`): the obvious cases (triage.auto_pass) and
 the stop rule (triage.stop_rule), which flags an auto item a seat holds past its size's envelope for
@@ -59,6 +61,8 @@ HEARTBEAT = timedelta(minutes=10)
 """How long a seat with a live turn can go without a write: its statusline posts every 30 seconds."""
 SILENT = timedelta(minutes=60)
 """How long a busy seat may go without a write before it is flagged; ASHIGARU_SILENT_AFTER, in seconds."""
+WORDS_TTL = timedelta(hours=24)
+"""How long a seat's last words are kept after its turn ends."""
 ACTOR = "desk"
 LOG = logging.getLogger(__name__)
 
@@ -70,6 +74,11 @@ END_TURNS = """
 DROP_TASKS = """
     UPDATE seats SET task = NULL, waiting_on = NULL
     WHERE turn = 'idle' AND owner IS NULL AND task IS NOT NULL AND updated_at < :stale
+"""
+WIPE_WORDS = """
+    UPDATE seats SET waiting_on = NULL, said = NULL
+    WHERE (waiting_on IS NOT NULL OR said IS NOT NULL)
+      AND coalesce(turn_ended_at, said_at, updated_at) < :expired
 """
 FLAG_SILENT = """
     UPDATE seats SET silent_since = :now
@@ -110,9 +119,9 @@ def _up(started: datetime | None, now: datetime, span: timedelta) -> bool:
 
 
 def run(db_path: str, settings: Settings, started: datetime | None = None) -> dict[str, int]:
-    """One reconcile on its own connection: how many turns it ended, tasks it dropped, seats it flagged
-    silent, sessions it ended, claims it queued again and items it assigned. A silence is measured from
-    no earlier than `started`, when the Desk came up."""
+    """One reconcile on its own connection: how many turns it ended, tasks it dropped, last words it
+    wiped, seats it flagged silent, sessions it ended, claims it queued again and items it assigned. A
+    silence is measured from no earlier than `started`, when the Desk came up."""
     now = datetime.now(UTC)
     heard = now - HEARTBEAT
     quiet = now - settings.silent
@@ -140,6 +149,7 @@ def run(db_path: str, settings: Settings, started: datetime | None = None) -> di
                 else 0
             )
             dropped = conn.execute(DROP_TASKS, {"stale": _stamp(now - STALE_SEAT)}).rowcount
+            wiped = conn.execute(WIPE_WORDS, {"expired": _stamp(now - WORDS_TTL)}).rowcount
             flagged = (
                 conn.execute(FLAG_SILENT, {"now": _stamp(now), "quiet": _stamp(quiet)}).rowcount
                 if started is None or started <= quiet
@@ -148,15 +158,16 @@ def run(db_path: str, settings: Settings, started: datetime | None = None) -> di
             assigned = dispatch.auto_assign(conn, now) if _up(started, now, dispatch.ASSIGN_AFTER) else []
     finally:
         conn.close()
-    if ended or dropped or flagged or lapsed or unacked or assigned:
+    if ended or dropped or wiped or flagged or lapsed or unacked or assigned:
         LOG.info(
-            "seat reconcile: %d turns ended, %d tasks dropped, %d seats silent, %d sessions ended,"
-            " %d claims queued, %d items assigned",
-            ended, dropped, flagged, len(lapsed), len(unacked), len(assigned),
+            "seat reconcile: %d turns ended, %d tasks dropped, %d last words wiped, %d seats silent,"
+            " %d sessions ended, %d claims queued, %d items assigned",
+            ended, dropped, wiped, flagged, len(lapsed), len(unacked), len(assigned),
         )  # fmt: skip
     return {
         "turns": ended,
         "tasks": dropped,
+        "words": wiped,
         "silent": flagged,
         "lapsed": len(lapsed),
         "unacked": len(unacked),

@@ -101,20 +101,6 @@ RULES = [
     ),
     ("seat-holds", row(state="working", seat=MINE, assigned_at=LATER), {"seat": seat_row()}, "seat", LATER),
     (
-        "manual-seat-asks-scott",
-        row(state="working", seat=MINE, mode="manual"),
-        {"seat": seat_row(turn="idle", waiting_on="ok to merge?")},
-        "scott",
-        LATER,
-    ),
-    (
-        "manual-seat-asks-scott-in-markdown",
-        row(state="working", seat=MINE, mode="manual"),
-        {"seat": seat_row(turn="idle", waiting_on="Ship it as **1.2.0?**")},
-        "scott",
-        LATER,
-    ),
-    (
         "manual-question-on-an-idle-session",
         row(state="working", seat=MINE, mode="manual", question="which repo?", question_at=LATER),
         {"seat": seat_row(turn="idle", waiting_on="Done: PR is green.")},
@@ -157,9 +143,10 @@ def test_a_closed_or_cleared_item_waits_on_nobody(item: dict[str, Any]) -> None:
     assert waits.derive(item, {}) is None
 
 
-@pytest.mark.parametrize("said", ["Done: PR #12 is green.", None])
+@pytest.mark.parametrize("said", ["Done: PR #12 is green.", None, "ok to merge?", "Ship it as **1.2.0?**"])
 def test_scotts_own_idle_session_waits_on_nobody(said: str | None) -> None:
-    """a2299: every idle seat reports its last words, so a manual session at rest is Scott's, not a wait."""
+    """a2299, a2382: a manual session idle on its seat is Scott's own, not a wait, even when its last
+    words ask him something."""
     item = row(state="working", seat=MINE, mode="manual")
     found = waits.derive(item, {"since": SINCE, "seat": seat_row(turn="idle", waiting_on=said)})
     assert found == {"waiting_on": None, "waiting_since": None, "waiting_why": None}
@@ -270,11 +257,11 @@ def test_status_and_work_carry_the_wait_for_every_open_item(
     }
 
 
-def test_waiting_on_scott_drops_his_idle_sessions_and_keeps_what_asks_him(
+def test_waiting_on_scott_drops_his_idle_sessions_even_when_they_ask(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:
-    """a2299: an idle manual session is not under Waiting on Scott; a manual item with an open
-    question, a session whose last words ask him, and a manual item blocked are."""
+    """a2299, a2382: an idle manual session is not under Waiting on Scott, even when its last words ask
+    him something; a manual item with an open question and a manual item blocked are."""
     other, third = "Exedore 2 - Max", "Exedore 4 - Max"
     for name in (MINE, other, third):
         up_seat(conn, name, lane="exedore-max")
@@ -290,8 +277,8 @@ def test_waiting_on_scott_drops_his_idle_sessions_and_keeps_what_asks_him(
         store.update_item(conn, blocked, {"state": "blocked", "blocked_reason": "a key"}, JOSUI)
     board = dispatch.status(conn, settle=False)["waiting"]
     found = {group["owner"]: {item["id"] for item in group["items"]} for group in board}
-    assert found.get("scott") == {asking, questioned, blocked}
-    assert all(resting not in members for members in found.values()), "his own session at rest"
+    assert found.get("scott") == {questioned, blocked}
+    assert all(resting not in members and asking not in members for members in found.values())
     assert waiting(conn, resting) == (None, None)
 
 
@@ -467,3 +454,14 @@ def test_dismissing_needs_a_known_subject_an_admin_and_a_reason(
     for empty in ({"reason": ""}, {"reason": "  "}, {}):
         asked = client.post("/v1/subjects/o/r%237/dismiss", json=empty, headers=keys[JOSUI])
         assert asked.status_code == UNPROCESSABLE_ENTITY
+
+
+def test_an_idle_manual_seat_that_asked_is_not_in_needs_you(conn: sqlite3.Connection) -> None:
+    """a2382: Scott's own session idle on a question is his, not a NEEDS YOU row or a wait on him."""
+    up_seat(conn, MINE, lane="exedore-max")
+    held = dispatch.report_seat(conn, MINE, {"turn": "active", "task": "typed prompt"}, MINE)
+    dispatch.report_seat(conn, MINE, {"turn": "idle", "waiting_on": "ok to merge?"}, MINE)
+    board = dispatch.status(conn, settle=False)
+    assert [need for need in board["needs_you"] + board["prime"] if need.get("seat") == MINE] == []
+    [found] = waits.annotate(conn, [store.get_item(conn, held["item"])])
+    assert found["waiting_on"] is None
