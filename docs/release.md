@@ -21,7 +21,7 @@ How much to trust it differs per repository, so it is set per repository and is 
 
 With both mode topics set, `pr` wins. With several limits set, the lowest wins.
 
-**What the repository needs.** A `CHANGELOG.md` in [Keep a Changelog](https://keepachangelog.com/) form: a `## [Unreleased]` heading, and below it a `## [X.Y.Z]` heading for the version already released, whose tag `vX.Y.Z` exists. Changes add their entries under `[Unreleased]`; the code agent's pull requests already do where the repository's instructions ask for it.
+**What the repository needs.** A `CHANGELOG.md` in [Keep a Changelog](https://keepachangelog.com/) form: a `## [Unreleased]` heading, and below it a `## [X.Y.Z]` heading for the version already released, whose tag `vX.Y.Z` exists. Changes add their entries under `[Unreleased]`, or as `changelog.d/` fragments where the repository has one; the code agent's pull requests already do where the repository's instructions ask for it.
 
 **When a release is due.** `scripts/release.py` decides; nothing runs it on a schedule since the hourly sweep was retired, so a release is cut through sdlc's `write` job. One is due when:
 

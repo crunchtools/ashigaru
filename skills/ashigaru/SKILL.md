@@ -554,7 +554,7 @@ lease ends on its own when its release PR merges or closes: the bot's, on
 `ashigaru/release-6.26.0`, which the Desk links to the lease's item and opens
 no item for, or one titled with the version and `(a2100)`. Before taking the lease
 the CLI reads the repo and refuses, with the fix, a release sdlc's gates would
-refuse: nothing under Unreleased, a stale or missing `version-files` entry, or a
+refuse: nothing under Unreleased nor in changelog.d, a changelog.d fragment sdlc would refuse, a stale or missing `version-files` entry, or a
 copy of the version not listed there (Containerfile LABEL, server.json,
 `__version__`). Fix the repo first; `desk_release` skips this check.
 `ashigaru release crunchtools/trentina --end` ends it by hand; `--end merged`

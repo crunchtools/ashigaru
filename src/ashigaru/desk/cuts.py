@@ -10,10 +10,10 @@ off). Each pass, for a forge that cuts (forges.Cutting):
    `release-now` mark (repos separated by spaces or commas, set by Scott or Prime) skips the wait. A
    repo with a release in flight waits for it. The batch is every such item whose PR merged (the
    forge's own merge time, forges.Cutting.merged_since) since the repo's latest release. The version
-   is the next one the CHANGELOG's `[Unreleased]` entries call for, as scripts/release.py reads them
-   (`next_version`), and the default branch is preflighted with the CLI's own rules
-   (cli/preflight.py) before anything is taken. Then the lease is taken (releases.take), carrying the
-   newest item of the batch and listing the batch as what it ships, and ci.yml is dispatched with
+   is the next one the CHANGELOG's `[Unreleased]` entries and its changelog.d fragments call for, as
+   scripts/release.py reads them (`next_version`), and the default branch is preflighted with the CLI's
+   own rules (cli/preflight.py) before anything is taken. Then the lease is taken (releases.take),
+   carrying the newest item of the batch and listing the batch as what it ships, and ci.yml is dispatched with
    `version`, `item` and `includes` (the batch's bare ids, `aX, aY`), with a token the App mints for
    that dispatch alone: the App needs Actions: write (the adapter's DISPATCH). A refused dispatch
    ends the lease (`dispatch-failed`); the next cut first asks the forge whether it went through
@@ -172,12 +172,13 @@ def enabled(conn: sqlite3.Connection) -> bool:
     return mark is not None and mark["value"] == "on"
 
 
-def next_version(now: str, changelog: str | None) -> str:
-    """The version after `now` that the CHANGELOG's `[Unreleased]` entries call for, as
-    scripts/release.py bumps: BREAKING or `### Removed` is major (minor below 1.0.0); `### Added`,
-    `### Changed` or `### Deprecated` is minor; anything else is patch."""
+def next_version(now: str, changelog: str | None, fragments: str = "") -> str:
+    """The version after `now` that the CHANGELOG's `[Unreleased]` entries and the changelog.d
+    `fragments` (preflight.sections) call for, as scripts/release.py bumps: BREAKING or `### Removed`
+    is major (minor below 1.0.0); `### Added`, `### Changed` or `### Deprecated` is minor; anything
+    else is patch."""
     found = preflight.UNRELEASED.search(changelog or "")
-    body = found["body"] if found else ""
+    body = (found["body"] if found else "") + "\n" + fragments
     major, minor, patch = (int(part) for part in now.split("."))
     if BREAKING.search(body) and major:
         return f"{major + 1}.0.0"
@@ -259,8 +260,13 @@ def _version(read: Callable[[str], str | None], paths: tuple[str, ...]) -> tuple
     if stated is None:
         return "", ["the tree states no version"]
     now = stated[1]
-    version = next_version(now, read(preflight.CHANGELOG)) if preflight.SEMVER.fullmatch(now) else now
-    return version, preflight.refusals(read, version, inits(paths))
+    listed = [path for path in paths if path.startswith(f"{preflight.FRAGMENTS}/")]
+    entries = listed or None  # the forge lists files, so a changelog.d it lists is one with a file in it
+    fragments = preflight.sections(read, listed)
+    version = (
+        next_version(now, read(preflight.CHANGELOG), fragments) if preflight.SEMVER.fullmatch(now) else now
+    )
+    return version, preflight.refusals(read, version, inits(paths), held=(entries, []))
 
 
 def _cut(
