@@ -25,7 +25,7 @@
 
 {% if prime or waiting_prime %}
 <details class="attn prime">
-  <summary class="attn-head"><h2>Needs Prime</h2><span class="label">{{ prime|length + waiting_prime|length }} waiting</span></summary>
+  <summary class="attn-head"><h2>Needs Prime</h2><span class="label">{{ prime|length + waiting_prime|length }} waiting · Prime has to act</span></summary>
   <div class="attn-list">
     {% for n in prime %}
     <div class="ask{% if n.tone %} {{ n.tone }}{% endif %}{% if n.href %} linked{% endif %}">

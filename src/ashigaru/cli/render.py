@@ -32,6 +32,10 @@ CHANGED_SHOWN = 10
 """How many changed items the board shows."""
 WAITING_SHOWN = 5
 """How many items each WAITING group shows."""
+ACTS = {"scott": "Scott has to act", "prime": "Prime has to act"}
+"""What a WAITING group's owner has to do, said in its heading: waiting on Prime means Prime has to
+act, which the queue's waiting for a free seat is not (a2405)."""
+QUEUE_TITLE = "QUEUED, WAITING FOR A FREE SEAT"
 
 GITHUB_KEY = re.compile(r"^([\w.-]+)/([\w.-]+)#(\d+)$")
 RT_KEY = re.compile(r"^RT#(\d+)$")
@@ -315,11 +319,12 @@ def stranded(rows: list[dict[str, Any]] | None) -> str:
 
 
 def waiting(groups: list[dict[str, Any]] | None) -> str:
-    """WAITING ON SCOTT (3): each owner's longest waits first, five lines and `… N more`."""
+    """WAITING ON SCOTT (3): Scott has to act: each owner's longest waits first, five lines and
+    `… N more`."""
     parts = []
     for group in groups or ():
-        items = group["items"]
-        lines = [f"WAITING ON {group['owner'].upper()} ({len(items)})"]
+        items, acts = group["items"], ACTS.get(group["owner"])
+        lines = [f"WAITING ON {group['owner'].upper()} ({len(items)})" + (f": {acts}" if acts else "")]
         lines += map(waiting_line, items[:WAITING_SHOWN])
         if len(items) > WAITING_SHOWN:
             lines.append(f"  … {len(items) - WAITING_SHOWN} more")
@@ -365,7 +370,8 @@ def changes(found: dict[str, Any]) -> str:
 
 
 def queue(lists: dict[str, Any]) -> str:
-    return f"{table(lists['queued'], QUEUED)}\n\n{table(lists['proposed'], PROPOSED)}"
+    """The queue, under a title that says what it waits for, then the proposed children."""
+    return f"{QUEUE_TITLE}\n{table(lists['queued'], QUEUED)}\n\n{table(lists['proposed'], PROPOSED)}"
 
 
 def state(row: dict[str, Any]) -> str:

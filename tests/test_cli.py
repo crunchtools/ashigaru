@@ -374,10 +374,10 @@ def test_status_leads_with_who_everything_waits_on(
     desk.on("GET", "/v1/status", (200, board | {"waiting": groups}))
     assert main(["status"]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("WAITING ON SCOTT (7)\n  a0  ") and "reviewing  task 0" in out
+    assert out.startswith("WAITING ON SCOTT (7): Scott has to act\n  a0  ") and "reviewing  task 0" in out
     assert "a4" in out and "a5" not in out and "  … 2 more" in out
     assert "  crunchtools/x#12  " in out
-    assert out.index("WAITING ON PRIME (1)") < out.index("no seat is busy")
+    assert out.index("WAITING ON PRIME (1): Prime has to act") < out.index("no seat is busy")
     desk.on("GET", "/v1/status", (200, board))
     assert main(["status"]) == 0
     assert "WAITING" not in capsys.readouterr().out
@@ -518,6 +518,7 @@ def test_queue_shows_what_each_item_waits_on(desk: FakeDesk, capsys: pytest.Capt
     assert main(["queue"]) == 0
     out = capsys.readouterr().out
     assert "a1 working, a9 unknown" in out and "2026-12-01" in out
+    assert out.startswith("QUEUED, WAITING FOR A FREE SEAT\n")
 
 
 def test_outcomes(desk: FakeDesk, capsys: pytest.CaptureFixture[str]) -> None:
