@@ -478,13 +478,16 @@ def main(argv: list[str] | None = None) -> int:
             return prepush.run(args.stage or "", sys.stdin)
         return hooks.run(args.event, sys.stdin)
     try:
-        desk = Desk(load(), fenced=args.command != "pane")
+        config = load()
+        desk = Desk(config, fenced=args.command != "pane")
     except ConfigError as exc:
         print(f"ashigaru: {exc}", file=sys.stderr)
         return 2
     try:
         if args.command == "pane":
-            return pane.run(desk, load().seat, args.socket, args.target)
+            return pane.run(desk, config.seat, args.socket, args.target)
+        # Push rows a pre-push hook queued when the Desk did not answer, so a DONE after finds them.
+        prepush.replay(desk, config.url, os.environ.get(SESSION_ENV))
         return execute(args, desk)
     except (DeskError, Unreachable, commands.CommandError, TimeoutError) as exc:
         print(f"ashigaru: {exc}", file=sys.stderr)
