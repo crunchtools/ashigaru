@@ -1435,6 +1435,24 @@ def test_a_seat_page_shows_its_pane_and_keeps_it_watched(
     assert '<pre class="pane"' in shown and "❯ hello &lt;b&gt;</pre>" in shown
 
 
+def test_a_long_pane_line_scrolls_the_pane_not_the_page(signed: TestClient, conn: sqlite3.Connection) -> None:
+    """On a phone a pane line wider than the screen scrolls inside the pane, kept as a terminal
+    draws it; no ancestor grows to fit it. A grid item's min-width is auto, so the panel's column
+    has to be minmax(0, 1fr) or it widens to the longest line and the page scrolls sideways."""
+    from ashigaru.desk import panes
+
+    up_seat(conn, SEAT, lane=WORKING_LANE)
+    body(signed, seat_url(SEAT))
+    panes.shot(conn, SEAT, "│ " + "x" * 300 + " │\n")
+    page = body(signed, seat_url(SEAT))
+    assert re.search(r'<main id="live"[^>]*>\s*<div class="panel[^"]*">.*<pre class="pane"', page, re.S), page
+    css = signed.get("/ui/static/desk.css").text
+    rules = dict(re.findall(r"^(#live|\.panel|\.pane)\s*\{([^}]*)\}", css, re.M))
+    assert "min-width: 0" in rules["#live"]
+    assert "min-width: 0" in rules[".panel"] and "grid-template-columns: minmax(0, 1fr)" in rules[".panel"]
+    assert "overflow: auto" in rules[".pane"] and "white-space: pre" in rules[".pane"]
+
+
 def test_signed_out_a_seat_page_shows_no_pane_and_starts_no_watch(
     ui: TestClient, conn: sqlite3.Connection
 ) -> None:
