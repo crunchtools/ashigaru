@@ -3026,7 +3026,7 @@
         "type": "string"
       },
       "NeedsYou": {
-        "description": "Something only Scott can move: his blocked work, a subject held for approval, a manual seat\nidle on a question, a hold of his on a seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nparent whose subject closed at the source while a child is open (`closed-upstream`: finish or close\nits children), or an item shipped in a merged release whose subject reopened at the source\n(`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M\nor L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's\nenvelope (`over-envelope`: past 200% Prime is woken to decide), or an XL a seat\nholds past twice its envelope, still running (`checkpoint`: raise its size), or auto\nwork whose seat has been stalled for STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it).\n\nThe same rows make PRIME IS HANDLING, routed by who acts on them (dispatch.WHO_ACTS): Prime's are\n`unlinked`, `closed-upstream`, `reopened-shipped`, `over-envelope`, `silent`, a block that waits on\nPrime or a seat, and the approval of a writer's own PR that names no item. One of Prime's older than\nESCALATE_AFTER comes back to NEEDS YOU, `escalated`, saying Prime hasn't acted.",
+        "description": "Something only Scott can move: his blocked work, a subject held for approval, a hold of his on\na seat silent for a day, a busy seat gone silent (`silent`),\nan outsider's subject the sweep found and did not store, or a writer's PR intake did not queue\nbecause it names no item while a seat works in its repo (`unlinked`: link it with `update --pr`), or a\nparent whose subject closed at the source while a child is open (`closed-upstream`: finish or close\nits children), or an item shipped in a merged release whose subject reopened at the source\n(`reopened-shipped`: it stays closed; file a new issue that links to it), or an item triage sized M\nor L (`triage-approval`: approve it or resize it) or held (`triage-held`), or one past its size's\nenvelope (`over-envelope`: past 200% Prime is woken to decide), or an XL a seat\nholds past twice its envelope, still running (`checkpoint`: raise its size), or auto\nwork whose seat has been stalled for STUCK_AFTER (`stuck`: requeue it, ask Prime, or close it).\n\nThe same rows make PRIME IS HANDLING, routed by who acts on them (dispatch.WHO_ACTS): Prime's are\n`unlinked`, `closed-upstream`, `reopened-shipped`, `over-envelope`, `silent`, a block that waits on\nPrime or a seat, and the approval of a writer's own PR that names no item. One of Prime's older than\nESCALATE_AFTER comes back to NEEDS YOU, `escalated`, saying Prime hasn't acted.",
         "properties": {
           "blocked_on": {
             "anyOf": [
@@ -3200,7 +3200,6 @@
             "enum": [
               "blocked",
               "held",
-              "waiting",
               "outsider",
               "stale",
               "silent",
@@ -10579,7 +10578,7 @@
     },
     "/v1/status": {
       "get": {
-        "description": "`ashigaru status`, the board a person reads: each busy seat with its work, how long it has held\nit, its last check-in and its whole task; the free and missing seats by name; how many seats are\nup and items open; NEEDS YOU: each manual seat idle on what it last said, Scott's blocked work,\nand subjects held for his approval; and PRIME IS HANDLING (`prime`), the rows Prime acts on, until\na day without Prime acting brings one back to NEEDS YOU (`escalated`). A seat other than an admin\nsees only its own question.",
+        "description": "`ashigaru status`, the board a person reads: each busy seat with its work, how long it has held\nit, its last check-in and its whole task; the free and missing seats by name; how many seats are\nup and items open; NEEDS YOU: Scott's blocked work and subjects held for his approval; and PRIME\nIS HANDLING (`prime`), the rows Prime acts on, until a day without Prime acting brings one back to\nNEEDS YOU (`escalated`).",
         "operationId": "board_v1_status_get",
         "responses": {
           "200": {

@@ -315,7 +315,7 @@ def test_the_board_shows_busy_seats_in_full_and_free_ones_by_name(
     assert found["summary"] == {"up": TWO, "seats": 3, "open": 1}
 
 
-def test_needs_you_lists_a_waiting_manual_seat_then_manual_blocks_then_held_and_prime_gets_the_auto_block(
+def test_needs_you_lists_manual_blocks_then_held_never_an_asking_seat_and_prime_gets_the_auto_block(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     other = "Exedore 2 - Max"
@@ -334,18 +334,10 @@ def test_needs_you_lists_a_waiting_manual_seat_then_manual_blocks_then_held_and_
     ).json()["waiting_on"] == ("Keep slide 4?")
     found = board(client, keys)
     needs = found["needs_you"]
-    assert [(need["why"], need["work"]) for need in needs][1:] == [("blocked", blocked), ("held", held)]
+    assert [(need["why"], need["work"]) for need in needs] == [("blocked", blocked), ("held", held)]
     assert [(need["why"], need["work"]) for need in found["prime"]] == [("blocked", seats)]
     assert found["prime"][0]["escalated"] is False
-    waiting = needs[0]
-    assert (waiting["why"], waiting["seat"], waiting["mode"], waiting["text"]) == (
-        "waiting",
-        SEAT,
-        "manual",
-        "Keep slide 4?",
-    )
-    assert waiting["state"] == "working"
-    assert "crunchtools/x#7 by fatherlinux" in needs[2]["text"]
+    assert "crunchtools/x#7 by fatherlinux" in needs[1]["text"]
     client.patch(path, headers=keys[SEAT], json={"turn": "active"})
     assert [need["why"] for need in board(client, keys)["needs_you"]] == ["blocked", "held"]
     client.patch(path, headers=keys[SEAT], json={"turn": "idle", "waiting_on": "Done: slide 4 kept."})
@@ -373,17 +365,15 @@ def test_only_an_admin_and_the_seat_itself_read_what_it_is_waiting_on(
     def read(who: str) -> list[Any]:
         listed = {row["name"]: row for row in client.get("/v1/seats", headers=keys[who]).json()}
         rounds = {row["name"]: row for row in client.get("/v1/work", headers=keys[who]).json()["seats"]}
-        needs = client.get("/v1/status", headers=keys[who]).json()["needs_you"]
         return [
             listed[SEAT]["waiting_on"],
             client.get(path, headers=keys[who]).json()["waiting_on"],
             rounds[SEAT]["waiting_on"],
-            [need["text"] for need in needs if need["why"] == "waiting"],
         ]
 
-    shown = ["Keep slide 4?", "Keep slide 4?", "Keep slide 4?", ["Keep slide 4?"]]
+    shown = ["Keep slide 4?", "Keep slide 4?", "Keep slide 4?"]
     assert read(JOSUI) == shown and read(SEAT) == shown
-    assert read("Exedore 2 - Max") == read("ci") == [None, None, None, []]
+    assert read("Exedore 2 - Max") == read("ci") == [None, None, None]
 
 
 def test_prime_lists_blocked_work_no_seat_holds(client: TestClient, keys: Keys) -> None:

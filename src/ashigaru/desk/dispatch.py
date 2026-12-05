@@ -1769,16 +1769,15 @@ def _detail(work: dict[str, Any]) -> dict[str, Any]:
 
 
 def _held_seat(seat: dict[str, Any], state: str | None) -> dict[str, Any]:
-    """A NEEDS YOU row for a seat Scott holds that is idle: on a question it asked him (`waiting`), or
-    silent for STALE_SEAT (`stale`), a /clear that never fired, which only he can settle."""
-    stale = f"held, silent since {seat['updated_at']}: /clear the seat or wrap {seat['item']}"
+    """A NEEDS YOU row for a seat Scott holds that is idle and missing (`stale`): a /clear that never
+    fired, which only he can settle. One that is up is his own session at rest, never a row (a2382)."""
     return {
-        "why": "stale" if seat["missing"] else "waiting",
+        "why": "stale",
         "work": seat["item"],
         "seat": seat["name"],
         "mode": "manual",
         "state": state,
-        "text": stale if seat["missing"] else seat["waiting_on"],
+        "text": f"held, silent since {seat['updated_at']}: /clear the seat or wrap {seat['item']}",
     }
 
 
@@ -1867,9 +1866,7 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
             "since": row["updated_at"],
         }
         for row in roster
-        if row["owner"]
-        and row["turn"] == Turn.IDLE
-        and (row["missing"] or waits.asked(items.get(row["item"], {}), row["waiting_on"]))
+        if row["owner"] and row["turn"] == Turn.IDLE and row["missing"]
     ]
     listed = {row["seat"] for row in needs}
     needs += [_stuck_seat(row) for row in busy if row["health"] == Health.STUCK and row["seat"] not in listed]
