@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.5.2] - 2026-12-05
+
 ### Fixed
 
 - An item reopened after its seat was cleared counts as open again (a2405). Reopening kept the `cleared` wrap, and every open-item query reads a cleared item as closed, so an item reopened as blocked on Scott was missing from WAITING ON SCOTT and NEEDS YOU, and its open PR was listed as "open PR, its items closed". `update_item` now drops a cleared wrap, and the seat the `/clear` emptied unless the patch names one, when a patch moves the item to an open state; a migration repairs the items already reopened that way.
