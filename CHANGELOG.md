@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.5.1] - 2026-12-05
+
 ### Fixed
 
 - A seat's pane is readable on a phone (a2389). The item sheet's grid had no column template, and a grid item's `min-width` is `auto`, so the column grew to the pane's longest line: the page scrolled sideways, the pane's own scroll never engaged, and its text was cut off at both edges. `.panel` now has one `minmax(0, 1fr)` column, so a long line scrolls inside the pane (still `white-space: pre`) and nothing else scrolls sideways.
