@@ -154,6 +154,15 @@ constant time. Without the setting, or with the header missing or wrong, every `
 JS included, answers the same 404 as a path that does not exist, so the public vhost never shows the
 pages. The secret opens nothing under `/v1`, `/mcp` or `/webhook/`, and an API key opens nothing here.
 
+The public name also serves `/ui` behind Cloudflare Access. There the front header is not trusted on
+its own: with `ASHIGARU_ACCESS_TEAM` (the team domain) and `ASHIGARU_ACCESS_AUD` (the application's
+audience tag) set, a `/ui` request whose Host is `ASHIGARU_ACCESS_HOST`, or that carries
+`Cf-Access-Jwt-Assertion` at all, needs that header to hold an RS256 token signed by a key in
+`https://<team>/cdn-cgi/access/certs` (cached an hour, refetched for an unknown key id), with that
+audience, the team as issuer, and `exp` and `nbf` in date (30 s of skew). Anything else is 403, before
+the front header is looked at. The WireGuard name sends no token and is not checked. With the team or
+the audience unset there is no check.
+
 | Route | |
 |---|---|
 | `GET /ui` | the Board: NEEDS YOU, then the pipeline as six stations (Intake, Triage, Queued, Working, Review, Shipped Recently (24 Hours)), each card with its seat, a pill and a burn meter (full at twice its size's envelope, the tick at the envelope); shipped work carries the seal |
