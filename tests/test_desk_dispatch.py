@@ -615,6 +615,7 @@ def test_brief_ends_with_the_limits_a_hand_brief_carries() -> None:
     assert "Branch as `fix/a7-<short-slug>`" in text and "` (a7)`" in text and "`Ashigaru-Item: a7`" in text
     assert "never skip them" in text and "passed the push hook" in text
     assert "Sonnet subagents" in text
+    assert "add a fragment `changelog.d/a7.md`" in text
     assert "Report with `ashigaru report a7 <verb>`" in text
     assert '"DONE a7: <result, PR link>"' in text and '"BLOCKED a7: <what you need>"' in text
     assert '"Findings: none"' in text and '"Learned: none"' in text and "Filed" not in text

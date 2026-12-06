@@ -255,6 +255,26 @@ def test_a_refused_preflight_holds_the_repo_until_its_batch_changes(
     assert REPO not in json.loads((store.get_mark(conn, cuts.HELD) or {})["value"])
 
 
+def test_a_repo_with_only_changelog_fragments_is_cut(client: TestClient, conn: sqlite3.Connection) -> None:
+    work(client, conn, 11)
+    switch(conn)
+    forge = Forge(
+        {**FILES, "CHANGELOG.md": "## [Unreleased]\n\n## [1.2.0]\n", "changelog.d/a11.md": "Added\n- x\n"}
+    )
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([f"{REPO} 1.3.0"], []), (
+        "the fragment's section sets it"
+    )
+
+
+def test_a_stray_in_changelog_d_holds_the_repo(client: TestClient, conn: sqlite3.Connection) -> None:
+    work(client, conn, 11)
+    switch(conn)
+    forge = Forge({**FILES, "changelog.d/a11.txt": "Fixed\n- x\n"})
+    assert cuts.run(conn, forge, "token", AUTHORS) == ([], []) and forge.dispatched == []
+    held = json.loads((store.get_mark(conn, cuts.HELD) or {})["value"])[REPO]
+    assert "changelog.d/a11.txt is not a changelog fragment" in held["why"]
+
+
 def test_release_now_set_after_a_hold_reads_it_again(client: TestClient, conn: sqlite3.Connection) -> None:
     work(client, conn, 11)
     switch(conn)
@@ -340,6 +360,7 @@ def test_a_repo_not_in_the_registry_gets_no_ticket(client: TestClient, conn: sql
 )
 def test_the_version_is_the_one_the_changelog_calls_for(now: str, body: str, version: str) -> None:
     assert cuts.next_version(now, f"## [Unreleased]\n\n{body}\n\n## [{now}]\n") == version
+    assert cuts.next_version(now, f"## [Unreleased]\n\n## [{now}]\n", body) == version, "or a fragment does"
 
 
 def test_package_inits_match_from_the_root() -> None:

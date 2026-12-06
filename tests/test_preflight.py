@@ -186,3 +186,104 @@ def test_a_file_that_does_not_parse_is_named(tmp_path: Path, path: str, text: st
     write(tmp_path, {path: text, "CHANGELOG.md": LOG})
     [reason] = refused(tmp_path)
     assert reason.startswith(f"{path} does not parse (") and reason.endswith("fix it, then release")
+
+
+EMPTY = "# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-12-01\n\n- before\n"
+FIXED = "Fixed\n\n- a thing\n"
+
+
+def fragmented(root: Path, version: str = "1.3.0", hand_made: bool = False) -> list[str]:
+    inits = sorted({str(p.relative_to(root)) for g in preflight.PACKAGE_INITS for p in root.glob(g)})
+    return preflight.refusals(preflight.reader(root), version, inits, hand_made, preflight.listing(root))
+
+
+def test_fragments_alone_are_something_to_release(repo: Path) -> None:
+    write(repo, {"CHANGELOG.md": EMPTY, "changelog.d/a2409.md": FIXED, "changelog.d/README.md": "# How\n"})
+    assert fragmented(repo) == []
+
+
+def test_a_changelog_d_with_no_fragment_says_so(repo: Path) -> None:
+    write(repo, {"CHANGELOG.md": EMPTY, "changelog.d/README.md": "# How\n"})
+    assert fragmented(repo) == [
+        "CHANGELOG.md has nothing under `## [Unreleased]`, nor a changelog.d/*.md fragment: "
+        "add what this release ships there"
+    ]
+
+
+def test_a_repo_without_changelog_d_is_judged_as_before(repo: Path) -> None:
+    write(repo, {"CHANGELOG.md": EMPTY})
+    assert preflight.listing(repo) == (None, [])
+    assert fragmented(repo) == [
+        "CHANGELOG.md has nothing under `## [Unreleased]`: add what this release ships there"
+    ]
+    write(repo, {"CHANGELOG.md": LOG})
+    assert fragmented(repo) == []
+
+
+SHAPE = (
+    "A fragment's first line is its section (Added, Changed, Deprecated, Removed, Fixed, Security); "
+    "the lines after it are the entry"
+)
+
+
+@pytest.mark.parametrize(
+    ("files", "reason"),
+    [
+        ({"changelog.d/x.MD": FIXED},
+         "changelog.d/x.MD is not a changelog fragment, so no release would compile it: "
+         "name it changelog.d/<item-or-slug>.md"),
+        ({"changelog.d/deep/x.md": FIXED},
+         "changelog.d/deep/ is not a changelog fragment, so no release would compile it: "
+         "name it changelog.d/<item-or-slug>.md"),
+        ({"changelog.d/x.md": "Fixed\n\n## [Unreleased]\n\n- a thing\n"},
+         f"changelog.d/x.md holds a heading, '## [Unreleased]'; an entry holds none. {SHAPE}"),
+        ({"changelog.d/x.md": "Tweaked\n\n- a thing\n"},
+         f"changelog.d/x.md's first line is 'Tweaked'; it names the section, one of "
+         f"Added, Changed, Deprecated, Removed, Fixed, Security. {SHAPE}"),
+        ({"changelog.d/x.md": "### Fixed\n"},
+         f"changelog.d/x.md names Fixed and holds no entry under it. {SHAPE}"),
+    ],
+)  # fmt: skip
+def test_a_fragment_sdlc_would_refuse_is_refused_in_its_words(
+    repo: Path, files: dict[str, str], reason: str
+) -> None:
+    write(repo, files)
+    assert fragmented(repo) == [reason]
+
+
+def test_a_symlinked_fragment_is_refused_by_name_and_never_read(repo: Path) -> None:
+    write(repo, {"changelog.d/a.md": FIXED})
+    (repo / "changelog.d/b.md").symlink_to("/proc/self/environ")
+    assert fragmented(repo) == ["a changelog fragment is a file, never a symlink: changelog.d/b.md"]
+
+
+def test_a_symlinked_changelog_d_is_refused_by_name(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    elsewhere = write(tmp_path_factory.mktemp("elsewhere"), {"a.md": FIXED})
+    (repo / "changelog.d").symlink_to(elsewhere)
+    assert fragmented(repo) == ["a changelog fragment is a file, never a symlink: changelog.d"]
+
+
+def test_a_hand_made_release_branch_may_not_keep_a_fragment(repo: Path) -> None:
+    write(repo, {"changelog.d/a2409.md": FIXED})
+    assert fragmented(repo, "1.2.3", hand_made=True) == [
+        "this release still holds changelog.d/a2409.md, which would ship again in the next release: "
+        "compile them into its section and delete them"
+    ]
+
+
+def test_a_fragment_needs_an_unreleased_heading_to_go_under(repo: Path) -> None:
+    write(
+        repo,
+        {"CHANGELOG.md": "# Changelog\n\n## [1.2.3] - 2026-12-01\n\n- before\n", "changelog.d/a.md": FIXED},
+    )
+    assert fragmented(repo) == [
+        "CHANGELOG.md has no `## [Unreleased]` heading to compile changelog.d into: add one"
+    ]
+
+
+def test_sections_reads_each_fragment_as_the_section_it_compiles_to(repo: Path) -> None:
+    write(repo, {"changelog.d/a.md": "added\n\nnew thing\n", "changelog.d/b.md": "Nope\n- x\n"})
+    entries, _ = preflight.listing(repo)
+    assert preflight.sections(preflight.reader(repo), entries or []) == "### Added\n\nnew thing"

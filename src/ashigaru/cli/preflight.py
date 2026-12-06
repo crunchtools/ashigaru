@@ -8,8 +8,11 @@ one sentence each naming the fix:
 - a version that is not X.Y.Z, or not newer than the one the tree states;
 - a tree that states no version (pyproject.toml's `[project].version`, a hatch version file, or
   package.json's);
-- a CHANGELOG.md with nothing under `## [Unreleased]` (on a hand-made branch: no `## [<version>]`), or
-  whose newest release is not the version the tree states;
+- a CHANGELOG.md with nothing under `## [Unreleased]` and no changelog.d fragment (on a hand-made branch:
+  no `## [<version>]`), or whose newest release is not the version the tree states;
+- a changelog.d sdlc's `check` would refuse: a symlink, a stray (anything but `<slug>.md` and its README),
+  a fragment whose first line names no section, that holds no entry or holds a heading, or, on a
+  hand-made branch, any fragment left uncompiled;
 - a file `[tool.sdlc] version-files` lists that does not exist or does not carry the stated version;
 - a copy of the version `write` would leave behind because it is not listed: the root Containerfile's
   version LABEL, server.json's `version`, a package's literal `__version__` (`src/*/__init__.py`,
@@ -32,6 +35,8 @@ from typing import Any
 
 Read = Callable[[str], str | None]
 """A file's text at the tree read, by repo-relative path, or None when there is none."""
+Listing = tuple[list[str] | None, list[str]]
+"""(entries, linked): changelog.d's entries by repo path, None when there is none, and its symlinks."""
 
 SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 CHANGELOG = "CHANGELOG.md"
@@ -48,6 +53,11 @@ PACKAGE_INITS = ("src/*/__init__.py", "*/__init__.py")
 CONTAINERFILE = "Containerfile"
 SERVER_JSON = "server.json"
 GIT_TIMEOUT = 120
+FRAGMENTS = "changelog.d"
+"""Where a change's changelog entry lives in a repo that moved to fragments, one file per change, as
+sdlc's `_bump` compiles them (sdlc#360): the first line names the section, the rest is the entry."""
+KINDS = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
+HEADING_LINE = re.compile(r"^[ \t]*#{1,6}[ \t].*$", re.MULTILINE)
 
 
 class PreflightError(Exception):
@@ -124,16 +134,102 @@ def copies(read: Read, inits: list[str]) -> dict[str, set[str]]:
     return found
 
 
-def _changelog(log: str | None, version: str, now: str) -> list[str]:
-    """What the CHANGELOG holds against releasing `version` from a tree at `now`."""
+def fragment_paths(entries: list[str]) -> list[str]:
+    """The changelog fragments among changelog.d's `entries`, sorted: changelog.d/*.md but its README."""
+    return sorted(
+        path
+        for path in set(entries)
+        if (where := PurePosixPath(path)).parent == PurePosixPath(FRAGMENTS)
+        and where.suffix == ".md"
+        and where.name.lower() != "readme.md"
+    )
+
+
+def strays(entries: list[str]) -> list[str]:
+    """What under changelog.d is neither a fragment nor its README, so no release would compile it."""
+    taken = set(fragment_paths(entries))
+    return sorted(
+        p for p in set(entries)
+        if p.startswith(f"{FRAGMENTS}/") and p not in taken and p.lower() != f"{FRAGMENTS}/readme.md"
+    )  # fmt: skip
+
+
+def _kind(text: str) -> tuple[str | None, str]:
+    """(the section a fragment's first line names, None when it names none; what that line says)."""
+    lines = text.strip().splitlines()
+    named = lines[0].strip().lstrip("#").strip() if lines else ""
+    return next((k for k in KINDS if k.lower() == named.lower()), None), named
+
+
+def sections(read: Read, entries: list[str]) -> str:
+    """Each fragment among `entries` as the `### Section` and entry it compiles to, so its section
+    counts toward the version as Unreleased's do; one that names no section is left out."""
+    found = []
+    for path in fragment_paths(entries):
+        text = read(path) or ""
+        kind, _named = _kind(text)
+        if kind is not None:
+            found.append(f"### {kind}\n\n" + "\n".join(text.strip().splitlines()[1:]).strip())
+    return "\n\n".join(found)
+
+
+def _fragment(path: str, text: str) -> str | None:
+    """Why sdlc's `_bump.fragment` would refuse the fragment at `path`, or None when it compiles."""
+    lines = text.strip().splitlines()
+    kind, named = _kind(text)
+    if kind is None:
+        return f"{path}'s first line is {named!r}; it names the section, one of {', '.join(KINDS)}"
+    body = "\n".join(line.rstrip() for line in lines[1:]).strip("\n")
+    if not body.strip():
+        return f"{path} names {kind} and holds no entry under it"
+    if heading := HEADING_LINE.search(body):
+        return f"{path} holds a heading, {heading[0].strip()!r}; an entry holds none"
+    return None
+
+
+def _fragments(read: Read, entries: list[str], linked: list[str], hand_made: bool) -> list[str]:
+    """What changelog.d holds against the release, in the order sdlc's `check` says it, first only."""
+    if linked:
+        return [f"a changelog fragment is a file, never a symlink: {', '.join(linked)}"]
+    if stray := strays(entries):
+        return [
+            f"{', '.join(stray)} is not a changelog fragment, so no release would compile it: "
+            f"name it {FRAGMENTS}/<item-or-slug>.md"
+        ]
+    found = fragment_paths(entries)
+    if hand_made and found:
+        return [
+            f"this release still holds {', '.join(found)}, which would ship again in the next release: "
+            "compile them into its section and delete them"
+        ]
+    for path in found:
+        text = read(path)
+        why = f"{path} is not a file whose text can be read" if text is None else _fragment(path, text)
+        if why:
+            return [
+                f"{why}. A fragment's first line is its section ({', '.join(KINDS)}); "
+                "the lines after it are the entry"
+            ]
+    return []
+
+
+def _changelog(log: str | None, version: str, now: str, entries: list[str] | None = None) -> list[str]:
+    """What the CHANGELOG holds against releasing `version` from a tree at `now`, whose changelog.d
+    holds `entries` (None when it has none)."""
     if log is None:
         return [f"there is no {CHANGELOG}"]
     if version == now:
         heading = re.search(rf"^## \[{re.escape(version)}\]", log, re.MULTILINE)
         return [] if heading else [f"{CHANGELOG} has no `## [{version}]` section to release"]
     found, unreleased = [], UNRELEASED.search(log)
-    if unreleased is None or not unreleased["body"].strip():
-        found.append(f"{CHANGELOG} has nothing under `## [Unreleased]`: add what this release ships there")
+    fragments = fragment_paths(entries or [])
+    if unreleased is None and fragments:
+        found.append(f"{CHANGELOG} has no `## [Unreleased]` heading to compile {FRAGMENTS} into: add one")
+    elif unreleased is None or not unreleased["body"].strip() and not fragments:
+        nor = f", nor a {FRAGMENTS}/*.md fragment" if entries else ""
+        found.append(
+            f"{CHANGELOG} has nothing under `## [Unreleased]`{nor}: add what this release ships there"
+        )
     newest = RELEASED.search(log)
     if newest and newest["version"] != now:
         found.append(
@@ -174,10 +270,13 @@ def _copies(carried: dict[str, set[str]], listed: list[str], where: str, now: st
     return found
 
 
-def refusals(read: Read, version: str, inits: list[str], hand_made: bool = False) -> list[str]:
+def refusals(
+    read: Read, version: str, inits: list[str], hand_made: bool = False, held: Listing = (None, [])
+) -> list[str]:
     """Each reason sdlc's gates would refuse releasing `version` from the tree `read` reads, one
     sentence each naming the fix; [] when there is none. `inits` are the tree's PACKAGE_INITS;
-    `hand_made`, the tree is `chore/release-<version>`, whose release commit states `version` already."""
+    `hand_made`, the tree is `chore/release-<version>`, whose release commit states `version` already;
+    `held`, what changelog.d holds and which of it is a symlink (`listing`)."""
     if not SEMVER.fullmatch(version):
         return [f"{version} is not X.Y.Z"]
     try:
@@ -196,7 +295,9 @@ def refusals(read: Read, version: str, inits: list[str], hand_made: bool = False
             if version != now
             else f"{where} states {version} already: it is released, or name the next version"
         ]
-    return [*_changelog(read(CHANGELOG), version, now), *_listed(read, listed, now),
+    entries, linked = held
+    return [*_fragments(read, entries or [], linked, hand_made),
+            *_changelog(read(CHANGELOG), version, now, entries), *_listed(read, listed, now),
             *_copies(carried, listed, where, now)]  # fmt: skip
 
 
@@ -238,8 +339,22 @@ def reader(root: Path) -> Read:
     return read
 
 
+def listing(root: Path) -> Listing:
+    """(entries, linked): changelog.d's entries by repo path, a directory's with a trailing `/`, None
+    when there is no changelog.d; and changelog.d, or each entry in it, that is a symlink, which is
+    never followed, as sdlc's `check` refuses it by name."""
+    where = root / FRAGMENTS
+    if where.is_symlink():
+        return [], [FRAGMENTS]
+    if not where.is_dir():
+        return None, []
+    found = sorted(where.iterdir())
+    entries = [f"{FRAGMENTS}/{f.name}" + ("/" if f.is_dir() and not f.is_symlink() else "") for f in found]
+    return entries, [f"{FRAGMENTS}/{f.name}" for f in found if f.is_symlink()]
+
+
 def check(repo: str, version: str) -> list[str]:
     """`refusals` for releasing `version` of `repo`, read from GitHub (`tree`)."""
     with tree(repo, version) as (root, hand_made):
         inits = sorted({str(p.relative_to(root)) for glob in PACKAGE_INITS for p in root.glob(glob)})
-        return refusals(reader(root), version, inits, hand_made)
+        return refusals(reader(root), version, inits, hand_made, listing(root))
