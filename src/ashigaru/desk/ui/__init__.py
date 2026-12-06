@@ -48,7 +48,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from .. import auth, catalogue, ci, dispatch, health, machines, panes, releases, store, subjects
+from .. import auth, catalogue, ci, dispatch, health, machines, panes, releases, store, subjects, waits
 from .. import outcomes as served
 from ..model import (
     CLOSED,
@@ -147,6 +147,9 @@ WORKING = next(states for label, states, _ in STAGES if label == "Working")
 """The states of the Working station: Scott's sessions in them go to the Your sessions strip."""
 CARRIED = frozenset(state for label, states, _ in STAGES if label in HOT for state in states)
 """The states of the Working and Finished stations: a card there carries its item's wait on Prime."""
+PRIME_HELD = frozenset(WORKING) - {State.BLOCKED}
+"""The states in which an item no seat holds is Prime's own work (dispatch.prime_claim): its card names
+Prime, since Needs Prime does not list what a card shows (a2425)."""
 SHIPPED = "Shipped Recently (24 Hours)"
 """The board's last station: its done items carry the seal."""
 NEEDS_TITLE = {
@@ -500,9 +503,11 @@ def _card(
     conn: sqlite3.Connection,
 ) -> dict[str, Any]:
     """A station's card: the task (or Your session), the seat, one pill (blocked, past its estimate,
-    waiting on triage or another item, else its size), the light, the Now line and the burn meter, which
-    manual work never shows: Scott's own sessions have no envelope."""
+    waiting on triage or another item, Prime's own work, else its size), the light, the Now line and the
+    burn meter, which manual work never shows: Scott's own sessions have no envelope. Work under way on
+    no seat is Prime's, and its card says so in the seat's place."""
     manual = row.get("mode") == Mode.MANUAL or row.get("seat") in owned
+    prime = row["state"] in PRIME_HELD and not row.get("seat")
     meter = None if sealed or manual else _meter(row)
     state, triage = row["state"], (row.get("extra") or {}).get("triage", {})
     sized = {"text": f"{size_label(row['size'])} · {row['size']}", "tone": ""} if row.get("size") else None
@@ -516,6 +521,7 @@ def _card(
             state == State.QUEUED and bool(row.get("after")),
             {"text": f"waits on {', '.join(row.get('after') or [])}", "tone": "idle"},
         ),
+        (prime, {"text": "Prime", "tone": "ai"}),
     )
     pill = next((shown for applies, shown in pills if applies), sized)
     return {
@@ -526,6 +532,8 @@ def _card(
         if state == State.BLOCKED
         else _seat_label(row["seat"])
         if row.get("seat")
+        else waits.PRIME_SEAT
+        if prime
         else None,
         "pill": pill,
         "light": _light(conn, row, roster.get(row.get("seat") or "")),

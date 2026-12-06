@@ -272,6 +272,22 @@ def test_github_with_no_changelog_reads_none_and_another_error_raises(
         github.FORGE.releases(REPO, "token")
 
 
+def test_a_repo_the_forge_answers_404_for_has_no_releases_and_is_no_error(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers: dict[str, Any] = {"/contents/CHANGELOG.md": 404, f"/tags?per_page={github.PAGE}&page=1": 404}
+    fake_api(monkeypatch, answers)
+    assert github.FORGE.releases(REPO, "token") == Releases(None, frozenset())
+    seen(conn)
+    store.set_mark(conn, releases.UNTAGGED, json.dumps({REPO: {"2.0.0": "2026-01-01T00:00:00Z"}}), "test")
+    errors: list[str] = []
+    releases.check(conn, lambda repo: github.FORGE.releases(repo, "token"), datetime.now(UTC), errors)
+    assert errors == [] and store.json_mark(conn, releases.UNTAGGED) == {}, "gone, so nothing is untagged"
+    answers[f"/tags?per_page={github.PAGE}&page=1"] = 500
+    releases.check(conn, lambda repo: github.FORGE.releases(repo, "token"), datetime.now(UTC), errors)
+    assert errors == [f"releases of {REPO}: HTTPError"], "any other failure is still the run's error"
+
+
 def test_the_board_never_shows_it_under_needs_you(
     conn: sqlite3.Connection, client: Any, keys: dict[str, dict[str, str]]
 ) -> None:

@@ -1536,6 +1536,24 @@ def test_needs_prime_leaves_an_item_a_working_or_finished_card_shows(
     assert working in page and review in page, "the cards still show them"
 
 
+def test_a_working_card_no_seat_holds_names_prime(ui: TestClient, conn: sqlite3.Connection) -> None:
+    """a2442: work Prime holds itself, working on no seat, is a card Needs Prime does not repeat, so the
+    card names Prime in the seat's place and carries the Prime pill; a seat's card and a blocked one
+    keep theirs."""
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    mine = put(conn, task="Rebase the audit", lane=WORKING_LANE, state="working", mode="auto")
+    seated = put(conn, task="Wire the audit", lane=WORKING_LANE, state="working", mode="auto", seat=HOLDER)
+    stuck = put(conn, task="Merge the audit", lane=WORKING_LANE, state="blocked", mode="auto")
+    (working,) = [s for s in ui_module.board(conn)["stations"] if s["label"] == "Working"]
+    cards = {card["id"]: card for card in working["cards"]}
+    assert cards[mine]["seat"] == "Josui Prime" and cards[mine]["pill"] == {"text": "Prime", "tone": "ai"}
+    assert cards[seated]["seat"] == "Exedore 1 · Max"
+    assert cards[seated]["pill"] != cards[mine]["pill"]
+    assert cards[stuck]["seat"].startswith("Blocked on") and cards[stuck]["pill"]["tone"] == "bad"
+    page = body(ui, "/ui")
+    assert "<span>Josui Prime</span>" in page and '<span class="pill ai">Prime</span>' in page
+
+
 def test_a_release_pr_in_flight_is_not_under_needs_prime(ui: TestClient, conn: sqlite3.Connection) -> None:
     """a2425: the Desk's own release PR, its items closed while its lease is in flight, is not an open
     PR whose items closed: with nothing else waiting, Needs Prime does not show."""
