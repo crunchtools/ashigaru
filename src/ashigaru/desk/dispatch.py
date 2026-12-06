@@ -1027,9 +1027,9 @@ Never file an issue or a ticket in any tracker, and never comment on or label on
 Don't merge, tag, release or deploy; Josui Prime does that. Don't message other seats.
 Branch as `fix/{id}-<short-slug>` (feat/, docs/, chore/, refactor/ or test/ as fits). End every PR \
 title with ` ({id})` and every PR body with the line `Ashigaru-Item: {id}`.
-Release note: never edit CHANGELOG.md. Add `changelog.d/{id}.md`, its first line the section (Added, \
-Changed, Deprecated, Removed, Fixed or Security) and the rest the entry in plain words; the release \
-compiles it.
+Release note: never edit CHANGELOG.md; add a fragment `changelog.d/{id}.md`, its first line the \
+section (Added, Changed, Deprecated, Removed, Fixed or Security) and the rest the entry in plain \
+words; the release compiles it.
 Commit and push only through the sdlc hooks; never skip them (no --no-verify, no plain push around \
 them). A failing hook is part of the work: fix it, or report BLOCKED. Done means a PR titled ({id}) \
 whose head passed the push hook.
