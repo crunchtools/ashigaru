@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Every seat brief and the coding prompt now tell the worker to put its release note in `changelog.d/<item>.md` in every repo, not only one that already has a changelog.d, and never edit CHANGELOG.md, so a pull request cut before a release can no longer land its entry under the version that shipped (a2413, Scott 2026-12-05).
+
 ### Added
 
 - `ashigaru release` and the Desk's own cut accept sdlc's changelog fragments (a2409). A repo that moved to `changelog.d/<slug>.md` files, with nothing under `## [Unreleased]`, was refused "nothing under `## [Unreleased]`" before a lease was taken; now a fragment counts, its section moves the version as an Unreleased heading does, and a fragment sdlc's `check` would refuse is refused first in sdlc's own words: a stray file, a symlink, a first line naming no section, an empty entry or one holding a heading, or a fragment left on a hand-made release branch. A repo without `changelog.d` is judged as before. Seat briefs and the code agent's prompt now say to add a fragment instead of editing CHANGELOG.md in such a repo.
