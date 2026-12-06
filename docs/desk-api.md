@@ -158,10 +158,11 @@ The public name also serves `/ui` behind Cloudflare Access. There the front head
 its own: with `ASHIGARU_ACCESS_TEAM` (the team domain) and `ASHIGARU_ACCESS_AUD` (the application's
 audience tag) set, a `/ui` request whose Host is `ASHIGARU_ACCESS_HOST`, or that carries
 `Cf-Access-Jwt-Assertion` at all, needs that header to hold an RS256 token signed by a key in
-`https://<team>/cdn-cgi/access/certs` (cached an hour, refetched for an unknown key id), with that
+`https://<team>/cdn-cgi/access/certs` (cached an hour, refetched for an unknown key id at most once a
+minute), with that
 audience, the team as issuer, and `exp` and `nbf` in date (30 s of skew). Anything else is 403, before
-the front header is looked at. The WireGuard name sends no token and is not checked. With the team or
-the audience unset there is no check.
+the front header is looked at. The WireGuard name sends no token and is not checked. With all three
+settings unset there is no check; with only some set, serve refuses to start.
 
 | Route | |
 |---|---|

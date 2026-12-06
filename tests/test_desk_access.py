@@ -39,15 +39,16 @@ def token(key: rsa.RSAPrivateKey = KEY, kid: str = "k1", **claims: Any) -> str:
     return jwt.encode({k: v for k, v in body.items() if v is not None}, key, "RS256", headers={"kid": kid})
 
 
-class Keys:
+class Keys(jwt.PyJWKClient):
     """The team's JWKS endpoint, stubbed: what it serves, and how often it was fetched."""
 
     def __init__(self) -> None:
+        super().__init__(f"https://{TEAM}/cdn-cgi/access/certs", lifespan=access.KEYS_FOR)
         self.served = [jwk(KEY, "k1")]
         self.fetched = 0
         self.down = False
 
-    def __call__(self) -> dict[str, Any]:
+    def fetch_data(self) -> dict[str, Any]:
         self.fetched += 1
         if self.down:
             raise jwt.PyJWKClientConnectionError("down")
@@ -60,11 +61,17 @@ def keys() -> Keys:
 
 
 @pytest.fixture
-def ui(db: Path, conn: sqlite3.Connection, keys: Keys) -> Iterator[TestClient]:
+def checks(keys: Keys) -> access.Access:
+    made = access.Access(TEAM, AUD, PUBLIC)
+    made.keys = keys
+    return made
+
+
+@pytest.fixture
+def ui(db: Path, conn: sqlite3.Connection, checks: access.Access) -> Iterator[TestClient]:
     app = create_app(db)
     app.state.ui_front = FRONT
-    app.state.ui_access = access.configured(TEAM, AUD, PUBLIC)
-    app.state.ui_access.keys.fetch_data = keys
+    app.state.ui_access = checks
     with TestClient(app, base_url=f"https://{PUBLIC}") as client:
         client.headers["X-Ashigaru-Front"] = FRONT
         yield client
@@ -132,14 +139,27 @@ def test_keys_are_cached_and_refetched_for_an_unknown_kid(ui: TestClient, keys: 
     assert keys.fetched == once + 1
 
 
+def test_unknown_kids_refetch_the_keys_at_most_once_a_minute(
+    ui: TestClient, keys: Keys, checks: access.Access
+) -> None:
+    assert get(ui, sent=token(key=OTHER, kid="made-up-1")) == HTTPStatus.FORBIDDEN
+    fetched = keys.fetched
+    for kid in ("made-up-2", "made-up-3", "made-up-4"):
+        assert get(ui, sent=token(key=OTHER, kid=kid)) == HTTPStatus.FORBIDDEN
+    assert keys.fetched == fetched, "no refetch inside the window"
+    checks.refetched -= access.REFETCH
+    keys.served = [jwk(KEY, "k1"), jwk(OTHER, "k2")]
+    assert get(ui, sent=token(key=OTHER, kid="k2")) == HTTPStatus.OK
+    assert keys.fetched == fetched + 1
+
+
 def test_an_unreachable_jwks_refuses(ui: TestClient, keys: Keys) -> None:
     keys.down = True
     assert get(ui, sent=token()) == HTTPStatus.FORBIDDEN
 
 
 def test_without_team_or_audience_there_is_no_check(db: Path, conn: sqlite3.Connection) -> None:
-    assert access.configured("", AUD, PUBLIC) is None
-    assert access.configured(TEAM, " ", PUBLIC) is None
+    assert access.configured("", " ", "") is None
     app = create_app(db)
     app.state.ui_front = FRONT
     with TestClient(app) as client:
@@ -147,6 +167,13 @@ def test_without_team_or_audience_there_is_no_check(db: Path, conn: sqlite3.Conn
             client.get("/ui", headers={"Host": PUBLIC, "X-Ashigaru-Front": FRONT}).status_code
             == HTTPStatus.OK
         )
+
+
+@pytest.mark.parametrize(("team", "aud", "host"), [("", AUD, PUBLIC), (TEAM, " ", PUBLIC), (TEAM, AUD, "")])
+def test_a_partial_setting_refuses_to_start(team: str, aud: str, host: str) -> None:
+    """A check that silently skipped the public name would be worse than none."""
+    with pytest.raises(ValueError, match="together"):
+        access.configured(team, aud, host)
 
 
 def test_the_team_domain_is_normalised() -> None:

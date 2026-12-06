@@ -43,8 +43,9 @@ SETTINGS["ASHIGARU_UI_FRONT_SECRET"] = (
     "and with it unset /ui is 404 (serve)"
 )
 SETTINGS["ASHIGARU_ACCESS_TEAM"] = (
-    "the Cloudflare Access team domain in front of /ui on the public name; with the audience, a /ui "
-    "request to that name, or carrying Cf-Access-Jwt-Assertion, needs a valid Access token, else 403 (serve)"
+    "the Cloudflare Access team domain in front of /ui on the public name; with the audience and the host, "
+    "a /ui request to that name, or carrying Cf-Access-Jwt-Assertion, needs a valid Access token, else 403; "
+    "set all three or none (serve)"
 )
 SETTINGS["ASHIGARU_ACCESS_AUD"] = "the Cloudflare Access application's audience tag for /ui (serve)"
 SETTINGS["ASHIGARU_ACCESS_HOST"] = (
