@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.7.1] - 2026-12-06
+
+### Fixed
+
+- On the web board, work Prime holds itself on no seat now names Josui Prime on its Working card and carries a Prime pill, instead of looking idle while Needs Prime leaves it out. The release check reads a repository GitHub answers "not found" for (deleted, or out of reach) as one with no releases, so it no longer shows as the sweep's error on every run.
+- The Desk installs as an app again from the public address: the page asks the browser to send the Cloudflare Access sign-in with its manifest request, which Chrome otherwise fetches without cookies and Access turns away.
+
 ## [7.7.0] - 2026-12-06
 
 ### Security
