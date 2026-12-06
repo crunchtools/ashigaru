@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import stat
 import time
 from collections.abc import Iterator
@@ -2655,3 +2656,30 @@ def test_status_lists_an_item_once_when_a_wait_already_counts_it(
     assert main(["status"]) == 0
     out = capsys.readouterr().out
     assert "WAITING ON PRIME (1)" in out and "PRIME IS HANDLING" not in out
+
+
+def test_status_leaves_prime_a_busy_seats_item_to_its_row(
+    desk: FakeDesk, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """a2425: an item a busy seat shows, past its envelope, is not repeated under WAITING ON PRIME nor
+    PRIME IS HANDLING: the seat's row carries it, and Prime's count is the rows that need it."""
+    group = waiting_group("prime", 2)
+    late = group["items"][0]["id"]
+    busy = {
+        "seat": "Exedore 2 - Max", "mode": "auto", "work": late, "state": "working", "turn": "active",
+        "since": "2026-11-19T10:00:00Z", "active": "2026-11-19T10:01:00Z", "task": "task 0", "missing": False,
+    }  # fmt: skip
+    board = {
+        "busy": [busy],
+        "free": [],
+        "missing": [],
+        "needs_you": [],
+        "prime": [{"why": "silent", "work": late, "seat": "Exedore 2 - Max", "text": "quiet"}],
+        "summary": {"up": 1, "seats": 1, "open": 2},
+        "waiting": [group],
+    }
+    desk.on("GET", "/v1/status", (200, board))
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "WAITING ON PRIME (1)" in out and "PRIME IS HANDLING" not in out
+    assert len(re.findall(rf"\b{late}\b", out)) == 1, "the seat's row alone shows it"

@@ -145,6 +145,8 @@ STEP_OF = {state: i for i, (_, states, _) in enumerate(STAGES) for state in stat
 HOT = ("Working", "Finished")
 WORKING = next(states for label, states, _ in STAGES if label == "Working")
 """The states of the Working station: Scott's sessions in them go to the Your sessions strip."""
+CARRIED = frozenset(state for label, states, _ in STAGES if label in HOT for state in states)
+"""The states of the Working and Finished stations: a card there carries its item's wait on Prime."""
 SHIPPED = "Shipped Recently (24 Hours)"
 """The board's last station: its done items carry the seal."""
 NEEDS_TITLE = {
@@ -395,10 +397,17 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     held = [row for row in checked if row not in mine]
     summary = found["summary"]
     needs = [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)]
-    prime = [_need(conn, need, owned, PRIME_ACTS) for need in found.get("prime", [])]
-    # Every item once: a wait whose item a NEEDS row (Scott's or Prime's) already lists is not
-    # repeated, or an item past its envelope counted twice under Needs Prime.
-    waiting = _waiting(found.get("waiting", []), owned, {need["ident"] for need in needs + prime})
+    # Every item once: a Prime row whose item a Working or Finished card shows is not repeated, its
+    # card's pill and light carry it (a2425), save a blocked item's, whose row carries the ask; a wait
+    # whose item a NEEDS row (Scott's or Prime's) already lists is not repeated either, or an item past
+    # its envelope counted twice under Needs Prime.
+    carded = {row["id"] for row in held if row["state"] in CARRIED and row["state"] != State.BLOCKED}
+    prime = [
+        _need(conn, need, owned, PRIME_ACTS)
+        for need in found.get("prime", [])
+        if need.get("work") not in carded
+    ]
+    waiting = _waiting(found.get("waiting", []), owned, {need["ident"] for need in needs + prime}, carded)
     return {
         "needs": needs,
         "waiting_you": waiting["scott"],
@@ -418,16 +427,18 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def _waiting(
-    groups: list[Mapping[str, Any]], owned: set[str], listed: AbstractSet[str]
+    groups: list[Mapping[str, Any]], owned: set[str], listed: AbstractSet[str], carded: AbstractSet[str]
 ) -> dict[str, list[dict[str, Any]]]:
     """The waits that join NEEDS YOU (`scott`) and NEEDS PRIME (`prime`), longest first, skipping
-    any id a NEEDS row already lists. An open PR whose items closed (no state) is Prime's; a wait on a
-    seat or a machine is the Working column's, so it gets no row."""
+    any id a NEEDS row already lists, and a wait on Prime whose item a Working or Finished card shows
+    (`carded`). An open PR whose items closed (no state) is Prime's; a wait on a seat or a machine is
+    the Working column's, so it gets no row."""
     rows: dict[str, list[dict[str, Any]]] = {"scott": [], "prime": []}
     for group in groups:
         for item in group["items"]:
             owner = "prime" if item.get("state") is None else group["owner"]
-            if owner in rows and item["id"] not in listed:
+            shown = owner == "prime" and item["id"] in carded
+            if owner in rows and item["id"] not in listed and not shown:
                 rows[owner].append(_waiter(item, owned))
     return rows
 

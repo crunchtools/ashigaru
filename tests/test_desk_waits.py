@@ -407,6 +407,42 @@ def test_an_open_pr_whose_items_are_all_closed_waits_on_prime(
     assert "o/r#8" in [row["id"] for row in prime["items"]]
 
 
+def test_the_release_pr_of_a_lease_in_flight_is_not_stranded(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    """a2425: the Desk's own release PR, its items closed, waits on its lease's pipeline, not on Prime:
+    the one the lease claimed (o/r), or one linked to its item titled with its version (o/s). Once the
+    lease ends, a PR still open is stranded again."""
+    claimed, named, other = make(client), make(client), make(client)
+    with store.transaction(conn):
+        for done in (claimed, named, other):
+            store.update_item(conn, done, {"state": "done"}, JOSUI)
+    for key, repo, title in (("o/r#8", "O/r", "chore(release): 6.41.1"),
+                             ("o/s#9", "O/s", "chore(release): 6.41.1 (a1)"),
+                             ("o/r#10", "O/r", "a follow-up")):  # fmt: skip
+        conn.execute(
+            "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, title, source, seen_at)"
+            " VALUES (?, ?, 'story', 'open', 'abc', ?, 'test', ?)",
+            (key, repo, title, store.now()),
+        )
+    with store.transaction(conn):
+        for key, done in (("o/r#8", claimed), ("o/s#9", named), ("o/r#10", other)):
+            store.link_subject(conn, key, done, JOSUI)
+    for repo, done, pr in (("o/r", claimed, "o/r#8"), ("o/s", named, None)):
+        conn.execute(
+            "INSERT INTO releases (repo, version, item, started_at, started_by, pr)"
+            " VALUES (?, '6.41.1', ?, ?, 'test', ?)",
+            (repo, done, store.now(), pr),
+        )
+    assert [row["id"] for row in waits.stranded_prs(conn)] == ["o/r#10"]
+    prime = next(
+        group for group in dispatch.status(conn, settle=False)["waiting"] if group["owner"] == "prime"
+    )
+    assert [row["id"] for row in prime["items"]] == ["o/r#10"]
+    conn.execute("UPDATE releases SET ended_at = ?", (store.now(),))
+    assert {row["id"] for row in waits.stranded_prs(conn)} == {"o/r#10", "o/r#8", "o/s#9"}
+
+
 def stray(conn: sqlite3.Connection, key: str) -> None:
     conn.execute(
         "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, title, source, seen_at)"

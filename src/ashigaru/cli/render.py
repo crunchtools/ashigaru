@@ -332,6 +332,22 @@ def waiting(groups: list[dict[str, Any]] | None) -> str:
     return "\n\n".join(parts)
 
 
+def carried(busy: list[dict[str, Any]]) -> set[str]:
+    """The items the busy seats' rows show, whose BURN and ACTIVE carry a wait on Prime, save a blocked
+    item's, whose row under PRIME IS HANDLING says what it is blocked on."""
+    return {row["work"] for row in busy if row.get("work") and row.get("state") != "blocked"}
+
+
+def unshown(groups: list[dict[str, Any]] | None, shown: set[str]) -> list[dict[str, Any]]:
+    """The WAITING groups less each wait on Prime whose item `shown` names, and a group left empty."""
+    kept = []
+    for group in groups or ():
+        prime = group["owner"] == "prime"
+        if items := [item for item in group["items"] if not prime or item["id"] not in shown]:
+            kept.append({**group, "items": items})
+    return kept
+
+
 def status(board: dict[str, Any]) -> str:
     """WAITING first, then the busy seats, one line for the free and missing ones and the tally, then
     NEEDS YOU and PRIME IS HANDLING."""
@@ -340,13 +356,15 @@ def status(board: dict[str, Any]) -> str:
         seats.append(f"{len(board['missing'])} missing: {seat_names(board['missing'])}")
     seats += [tally(board["summary"]), swept(board.get("sweep"))]
     parts = [table(board["busy"], BOARD) if board["busy"] else "no seat is busy", "   ".join(seats)]
-    if lead := waiting(board.get("waiting")):
+    # Every item once: a wait on Prime, or a PRIME IS HANDLING row, whose item a busy seat's row shows
+    # is not listed again (a2425); nor is a NEEDS row whose item a WAITING group already counts.
+    busy = carried(board["busy"])
+    if lead := waiting(unshown(board.get("waiting"), busy)):
         parts.insert(0, lead)
-    # Every item once: a NEEDS row whose item a WAITING group already counts is not listed again.
     counted = {item["id"] for group in board.get("waiting") or () for item in group["items"]}
     if needs := [row for row in board["needs_you"] if row.get("work") not in counted]:
         parts.append(f"NEEDS YOU\n{_rows(needs, NEEDS)}")
-    if prime := [row for row in board.get("prime") or () if row.get("work") not in counted]:
+    if prime := [row for row in board.get("prime") or () if row.get("work") not in counted | busy]:
         parts.append(f"PRIME IS HANDLING\n{_rows(prime, NEEDS)}")
     if (found := board.get("changes")) and found["items"]:
         when = seen(found["seen_at"]) if found.get("seen_at") else "a first look: the last day"
