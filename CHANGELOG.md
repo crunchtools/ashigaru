@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.7.0] - 2026-12-06
+
+### Security
+
+- The Desk now checks the Cloudflare Access login token itself on every web board request that comes in over the public address, and refuses one with a missing, expired, forged or wrong-application token, instead of trusting a header that anyone fronting the server through their own Cloudflare account could send. The WireGuard address works as before, and with the new settings left unset nothing changes.
+
 ## [7.6.1] - 2026-12-06
 
 ### Fixed
