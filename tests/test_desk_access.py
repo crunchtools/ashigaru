@@ -1,0 +1,157 @@
+"""Cloudflare Access on /ui: on the public Host, or with a token sent anyway, only a token the team
+signed, for our audience and in date, gets past the front header; the WireGuard Host is untouched."""
+
+import json
+import sqlite3
+import time
+from collections.abc import Iterator
+from http import HTTPStatus
+from pathlib import Path
+from typing import Any
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+
+from ashigaru.desk.api import create_app
+from ashigaru.desk.ui import access
+
+FRONT = "front-secret-for-the-wg-vhost"
+TEAM = "morning-snowflake-6130.cloudflareaccess.com"
+AUD = "b0cbc41ccbea261c7b1cf96db5e5f5d68987fe03f7541e693443a585704a799f"
+PUBLIC = "ashigaru.crunchtools.com"
+WIREGUARD = "ashigaru.gloval.crunchtools.com"
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+OTHER = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+SHARED_SECRET = jwt.encode({"aud": AUD, "iss": f"https://{TEAM}", "exp": 2**33, "nbf": 0}, "k" * 32, "HS256")
+"""A token signed with a shared secret instead of the team's key: only RS256 is accepted."""
+
+
+def jwk(key: rsa.RSAPrivateKey, kid: str) -> dict[str, Any]:
+    return {**json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())), "kid": kid, "alg": "RS256"}
+
+
+def token(key: rsa.RSAPrivateKey = KEY, kid: str = "k1", **claims: Any) -> str:
+    now = int(time.time())
+    body = {"aud": [AUD], "iss": f"https://{TEAM}", "exp": now + 300, "nbf": now - 5, "iat": now - 5}
+    body.update(claims)
+    return jwt.encode({k: v for k, v in body.items() if v is not None}, key, "RS256", headers={"kid": kid})
+
+
+class Keys:
+    """The team's JWKS endpoint, stubbed: what it serves, and how often it was fetched."""
+
+    def __init__(self) -> None:
+        self.served = [jwk(KEY, "k1")]
+        self.fetched = 0
+        self.down = False
+
+    def __call__(self) -> dict[str, Any]:
+        self.fetched += 1
+        if self.down:
+            raise jwt.PyJWKClientConnectionError("down")
+        return {"keys": self.served}
+
+
+@pytest.fixture
+def keys() -> Keys:
+    return Keys()
+
+
+@pytest.fixture
+def ui(db: Path, conn: sqlite3.Connection, keys: Keys) -> Iterator[TestClient]:
+    app = create_app(db)
+    app.state.ui_front = FRONT
+    app.state.ui_access = access.configured(TEAM, AUD, PUBLIC)
+    app.state.ui_access.keys.fetch_data = keys
+    with TestClient(app, base_url=f"https://{PUBLIC}") as client:
+        client.headers["X-Ashigaru-Front"] = FRONT
+        yield client
+
+
+def get(ui: TestClient, host: str = PUBLIC, sent: str | None = None, path: str = "/ui") -> int:
+    headers = {"Host": host} | ({access.HEADER: sent} if sent is not None else {})
+    return ui.get(path, headers=headers).status_code
+
+
+def test_a_valid_token_on_the_public_host_is_served(ui: TestClient) -> None:
+    assert get(ui, sent=token()) == HTTPStatus.OK
+    assert get(ui, host=f"{PUBLIC.upper()}:443", sent=token()) == HTTPStatus.OK
+    assert get(ui, sent=token(), path="/ui/static/desk.css") == HTTPStatus.OK
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        pytest.param(None, id="missing"),
+        pytest.param("", id="empty"),
+        pytest.param("not-a-jwt", id="garbage"),
+        pytest.param(token(exp=int(time.time()) - 120), id="expired"),
+        pytest.param(token(nbf=int(time.time()) + 600), id="not-yet-valid"),
+        pytest.param(token(aud=["someone-elses-app"]), id="wrong-aud"),
+        pytest.param(token(iss="https://evil.cloudflareaccess.com"), id="wrong-iss"),
+        pytest.param(token(key=OTHER), id="badly-signed"),
+        pytest.param(token(key=OTHER, kid="k9"), id="unknown-kid"),
+        pytest.param(token(exp=None), id="no-exp"),
+        pytest.param(token(nbf=None), id="no-nbf"),
+        pytest.param(SHARED_SECRET, id="hs256"),
+    ],
+)  # fmt: skip
+def test_a_bad_token_on_the_public_host_is_403(ui: TestClient, sent: str | None) -> None:
+    for path in ("/ui", "/ui/seats", "/ui/static/desk.js", "/ui/signin"):
+        assert get(ui, sent=sent, path=path) == HTTPStatus.FORBIDDEN, path
+    assert ui.post("/ui/signin", headers={"Host": PUBLIC, "Origin": f"https://{PUBLIC}"}).status_code == (
+        HTTPStatus.FORBIDDEN
+    )
+
+
+def test_the_token_is_checked_before_the_front_header(ui: TestClient) -> None:
+    del ui.headers["X-Ashigaru-Front"]
+    assert get(ui) == HTTPStatus.FORBIDDEN
+    assert get(ui, sent=token()) == HTTPStatus.NOT_FOUND, "a valid token still needs the front secret"
+
+
+def test_the_wireguard_host_needs_no_token(ui: TestClient, keys: Keys) -> None:
+    assert get(ui, host=WIREGUARD) == HTTPStatus.OK
+    assert get(ui, host=WIREGUARD, path="/ui/seats") == HTTPStatus.OK
+    assert keys.fetched == 0, "no token, no key fetch"
+
+
+def test_a_token_sent_to_any_host_must_be_valid(ui: TestClient) -> None:
+    assert get(ui, host=WIREGUARD, sent=token()) == HTTPStatus.OK
+    assert get(ui, host=WIREGUARD, sent=token(key=OTHER)) == HTTPStatus.FORBIDDEN
+
+
+def test_keys_are_cached_and_refetched_for_an_unknown_kid(ui: TestClient, keys: Keys) -> None:
+    assert get(ui, sent=token()) == get(ui, sent=token()) == HTTPStatus.OK
+    once = keys.fetched
+    assert once == 1
+    keys.served = [jwk(KEY, "k1"), jwk(OTHER, "k2")]
+    assert get(ui, sent=token(key=OTHER, kid="k2")) == HTTPStatus.OK, "a rotated key is picked up"
+    assert keys.fetched == once + 1
+
+
+def test_an_unreachable_jwks_refuses(ui: TestClient, keys: Keys) -> None:
+    keys.down = True
+    assert get(ui, sent=token()) == HTTPStatus.FORBIDDEN
+
+
+def test_without_team_or_audience_there_is_no_check(db: Path, conn: sqlite3.Connection) -> None:
+    assert access.configured("", AUD, PUBLIC) is None
+    assert access.configured(TEAM, " ", PUBLIC) is None
+    app = create_app(db)
+    app.state.ui_front = FRONT
+    with TestClient(app) as client:
+        assert (
+            client.get("/ui", headers={"Host": PUBLIC, "X-Ashigaru-Front": FRONT}).status_code
+            == HTTPStatus.OK
+        )
+
+
+def test_the_team_domain_is_normalised() -> None:
+    checks = access.configured(f"https://{TEAM}/", AUD, f" {PUBLIC.upper()} ")
+    assert checks is not None
+    assert checks.issuer == f"https://{TEAM}"
+    assert checks.keys.uri == f"https://{TEAM}/cdn-cgi/access/certs"
+    assert checks.host == PUBLIC
