@@ -364,7 +364,8 @@ def status(board: dict[str, Any]) -> str:
     counted = {item["id"] for group in board.get("waiting") or () for item in group["items"]}
     if needs := [row for row in board["needs_you"] if row.get("work") not in counted]:
         parts.append(f"NEEDS YOU\n{_rows(needs, NEEDS)}")
-    if prime := [row for row in board.get("prime") or () if row.get("work") not in counted | busy]:
+    counted |= busy
+    if prime := [row for row in board.get("prime") or () if row.get("work") not in counted]:
         parts.append(f"PRIME IS HANDLING\n{_rows(prime, NEEDS)}")
     if (found := board.get("changes")) and found["items"]:
         when = seen(found["seen_at"]) if found.get("seen_at") else "a first look: the last day"
