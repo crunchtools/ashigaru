@@ -39,7 +39,7 @@ class Access:
     application, and a /ui request to `host` must carry one."""
 
     team: str
-    """The team domain, such as morning-snowflake-6130.cloudflareaccess.com."""
+    """The team domain, such as example-team.cloudflareaccess.com."""
     aud: str
     """The Access application's audience tag."""
     host: str
@@ -56,6 +56,7 @@ class Access:
 
     @property
     def issuer(self) -> str:
+        """The `iss` the team's tokens carry: its domain over https."""
         return f"https://{self.team}"
 
     def applies(self, request: Request) -> bool:

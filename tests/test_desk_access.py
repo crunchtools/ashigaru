@@ -18,10 +18,10 @@ from ashigaru.desk.api import create_app
 from ashigaru.desk.ui import access
 
 FRONT = "front-secret-for-the-wg-vhost"
-TEAM = "morning-snowflake-6130.cloudflareaccess.com"
-AUD = "b0cbc41ccbea261c7b1cf96db5e5f5d68987fe03f7541e693443a585704a799f"
-PUBLIC = "ashigaru.crunchtools.com"
-WIREGUARD = "ashigaru.gloval.crunchtools.com"
+TEAM = "example-team.cloudflareaccess.com"
+AUD = "0" * 64
+PUBLIC = "desk.example.com"
+WIREGUARD = "desk-wg.example.com"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 OTHER = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 SHARED_SECRET = jwt.encode({"aud": AUD, "iss": f"https://{TEAM}", "exp": 2**33, "nbf": 0}, "k" * 32, "HS256")
@@ -97,7 +97,7 @@ def test_a_valid_token_on_the_public_host_is_served(ui: TestClient) -> None:
         pytest.param(token(exp=int(time.time()) - 120), id="expired"),
         pytest.param(token(nbf=int(time.time()) + 600), id="not-yet-valid"),
         pytest.param(token(aud=["someone-elses-app"]), id="wrong-aud"),
-        pytest.param(token(iss="https://evil.cloudflareaccess.com"), id="wrong-iss"),
+        pytest.param(token(iss="https://other-team.cloudflareaccess.com"), id="wrong-iss"),
         pytest.param(token(key=OTHER), id="badly-signed"),
         pytest.param(token(key=OTHER, kid="k9"), id="unknown-kid"),
         pytest.param(token(exp=None), id="no-exp"),
@@ -151,6 +151,17 @@ def test_unknown_kids_refetch_the_keys_at_most_once_a_minute(
     keys.served = [jwk(KEY, "k1"), jwk(OTHER, "k2")]
     assert get(ui, sent=token(key=OTHER, kid="k2")) == HTTPStatus.OK
     assert keys.fetched == fetched + 1
+
+
+def test_a_failed_refetch_refuses_waits_and_keeps_the_cached_keys(ui: TestClient, keys: Keys) -> None:
+    assert get(ui, sent=token()) == HTTPStatus.OK
+    fetched, keys.down = keys.fetched, True
+    assert get(ui, sent=token(key=OTHER, kid="k2")) == HTTPStatus.FORBIDDEN
+    assert keys.fetched == fetched + 1
+    for kid in ("k3", "k4"):
+        assert get(ui, sent=token(key=OTHER, kid=kid)) == HTTPStatus.FORBIDDEN
+    assert keys.fetched == fetched + 1, "the failed refetch still starts the window"
+    assert get(ui, sent=token()) == HTTPStatus.OK, "the cached keys outlive the outage"
 
 
 def test_an_unreachable_jwks_refuses(ui: TestClient, keys: Keys) -> None:
