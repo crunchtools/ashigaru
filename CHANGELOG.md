@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.6.0] - 2026-12-06
+
 ### Changed
 
 - Every seat brief and the coding prompt now tell the worker to put its release note in `changelog.d/<item>.md` in every repo, not only one that already has a changelog.d, and never edit CHANGELOG.md, so a pull request cut before a release can no longer land its entry under the version that shipped (a2413, Scott 2026-12-05).
