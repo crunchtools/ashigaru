@@ -113,7 +113,7 @@ def test_the_maskable_icon_is_full_bleed_with_its_mark_inside_the_safe_zone() ->
 def test_the_head_links_the_manifest_the_favicon_and_the_worker(ui: TestClient) -> None:
     page = ui.get("/ui").text
     stamp = ui_module.STAMP
-    assert '<link rel="manifest" href="/ui/static/manifest.webmanifest">' in page
+    assert '<link rel="manifest" href="/ui/static/manifest.webmanifest" crossorigin="use-credentials">' in page
     assert f'<link rel="icon" href="/ui/static/icon.svg?v={stamp}" type="image/svg+xml">' in page
     assert f'data-sw="/ui/static/sw.js?v={stamp}"' in page
     assert ui.get("/ui/static/icon.svg").headers["content-type"].startswith("image/svg+xml")
