@@ -63,7 +63,9 @@ A delivery that fails is a warning in RT's log and never holds up the ticket.
 
 The Desk serves a read-only board for Scott at `/ui`, through a WireGuard-only vhost that sets
 `X-Ashigaru-Front` to the secret in `ASHIGARU_UI_FRONT_SECRET`. Without the setting, or without the
-header, `/ui` answers 404. [docs/desk-api.md](docs/desk-api.md#web-ui) has the routes and the check.
+header, `/ui` answers 404. On the public name, behind Cloudflare Access, the Desk also checks the Access
+token itself (`ASHIGARU_ACCESS_TEAM`, `ASHIGARU_ACCESS_AUD`, `ASHIGARU_ACCESS_HOST`) and answers 403
+without a valid one. [docs/desk-api.md](docs/desk-api.md#web-ui) has the routes and the check.
 
 ## Development
 

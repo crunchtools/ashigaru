@@ -42,6 +42,15 @@ SETTINGS["ASHIGARU_UI_FRONT_SECRET"] = (
     "the secret the WireGuard vhost sets in X-Ashigaru-Front; only a request carrying it sees /ui, "
     "and with it unset /ui is 404 (serve)"
 )
+SETTINGS["ASHIGARU_ACCESS_TEAM"] = (
+    "the Cloudflare Access team domain in front of /ui on the public name; with the audience and the host, "
+    "a /ui request to that name, or carrying Cf-Access-Jwt-Assertion, needs a valid Access token, else 403; "
+    "set all three or none (serve)"
+)
+SETTINGS["ASHIGARU_ACCESS_AUD"] = "the Cloudflare Access application's audience tag for /ui (serve)"
+SETTINGS["ASHIGARU_ACCESS_HOST"] = (
+    "the public host name whose /ui requests must carry an Access token; the WireGuard name is not it (serve)"
+)
 SETTINGS["ASHIGARU_WEBHOOK_SECRET"] = f"the {DEFAULT} webhook secret, kept for the first deploy (serve)"
 SETTINGS["ASHIGARU_WEBHOOK_SECRET_FILE"] = f"a file of {DEFAULT} webhook secrets, one per line (serve)"
 for _forge in FORGES:
@@ -240,6 +249,7 @@ def serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from .api import create_app
+    from .ui import access as ui_access
 
     tokens, adapters = forge_tokens(), forge_adapters()
     app = create_app(
@@ -250,6 +260,9 @@ def serve(args: argparse.Namespace) -> int:
         forge_authors=forge_authors(),
     )
     app.state.ui_front = setting("ASHIGARU_UI_FRONT_SECRET").strip() or None
+    app.state.ui_access = ui_access.configured(
+        setting("ASHIGARU_ACCESS_TEAM"), setting("ASHIGARU_ACCESS_AUD"), setting("ASHIGARU_ACCESS_HOST")
+    )
     app.state.forges = adapters
     app.state.sweeper = sweeper(args.db, tokens, adapters)
     app.state.reconciler = reconciler(args.db)
