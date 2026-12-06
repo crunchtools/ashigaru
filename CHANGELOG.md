@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.6.1] - 2026-12-06
+
+### Fixed
+
+- The Desk board lists every item and PR once: the release PR of a release in flight no longer shows under Needs Prime as an open PR whose items closed, and an item a Working or Finished card already shows (past its estimate, say) is not listed again under Needs Prime, on the web board or in `ashigaru status`, so the Needs Prime count is only what needs Prime.
+
 ## [7.6.0] - 2026-12-06
 
 ### Changed
