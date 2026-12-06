@@ -99,6 +99,14 @@ STRANDED_PRS = f"""
     FROM subjects s JOIN links k ON k.subject_key = s.subject_key JOIN items i ON i.id = k.item_id
     WHERE s.state = 'open' AND s.head_sha IS NOT NULL
       AND s.subject_key NOT IN (SELECT subject_key FROM dismissed)
+      AND NOT EXISTS (
+          SELECT 1 FROM releases r WHERE r.ended_at IS NULL AND (
+              r.pr = s.subject_key
+              OR r.repo = lower(s.repo) AND s.title LIKE '%' || r.version || '%' AND EXISTS (
+                  SELECT 1 FROM links l WHERE l.subject_key = s.subject_key AND l.item_id = r.item
+              )
+          )
+      )
     GROUP BY s.subject_key
     HAVING sum(i.state NOT IN ('done', 'wontdo', 'abandoned') AND coalesce(i.wrap, '') != 'cleared') = 0
     ORDER BY since, s.subject_key
@@ -107,7 +115,9 @@ STRANDED_PRS = f"""
 """Open PRs every item they link to is closed: a follow-up to finished work (intake links a trusted
 author's PR that names a closed item to it, and leaves it closed), or a PR whose own item was closed
 under it. No open item shows them, so they wait on Prime to merge or close, since the later of the
-link and the last close, less those dropped by hand (`dismissed`)."""
+link and the last close, less those dropped by hand (`dismissed`) and the release PR of a lease in
+flight: the lease's own (`pr`), or one in its repo linked to its item whose title carries its version,
+which the lease's pipeline merges (a2425)."""
 SEATS = """
     SELECT name, turn, owner FROM seats
     WHERE name IN (SELECT value FROM json_each(:names))

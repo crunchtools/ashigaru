@@ -187,7 +187,7 @@ def test_a_wait_needs_you_already_lists_is_not_repeated() -> None:
         {"owner": "scott", "items": [wait("a1"), wait("a2")]},
         {"owner": "seat", "items": [wait("a3"), wait("o/r#4", None)]},
     ]
-    found = ui_module._waiting(groups, set(), {"a1"})
+    found = ui_module._waiting(groups, set(), {"a1"}, set())
     assert [row["id"] for row in found["scott"]] == ["a2"]
     assert [row["id"] for row in found["prime"]] == ["o/r#4"]
 
@@ -1506,3 +1506,53 @@ def test_an_item_needs_prime_lists_is_counted_once(
     )
     folded = body(ui, "/ui").split("Needs Prime", 1)[1].split("</details>", 1)[0]
     assert "1 waiting" in folded
+
+
+def test_needs_prime_leaves_an_item_a_working_or_finished_card_shows(
+    ui: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a2425: an item past its estimate on a Working card, and one in Finished, are not repeated under
+    Needs Prime, as a NEEDS row or a wait: the card's pill carries it, so Needs Prime counts only what
+    needs Prime. A row whose item no card shows still lists."""
+    working = put(conn, task="Rebase the audit", lane="exedore-max", state="working", mode="auto")
+    review = put(conn, task="Merge the audit", lane="exedore-max", state="review", mode="auto")
+    queued = put(conn, task="Wire the audit", lane="exedore-max", state="queued", mode="auto")
+
+    def late(ident: str) -> dict[str, Any]:
+        return {"id": ident, "task": ident, "state": "working", "seat": None, "mode": "auto",
+                "waiting_since": "2026-01-01T00:00:00Z", "waiting_why": "past its envelope"}  # fmt: skip
+
+    needs = [{"why": "over-envelope", "work": ident, "mode": "auto", "seat": None, "text": "past it"}
+             for ident in (working, queued)]  # fmt: skip
+    waits = [{"owner": "prime", "items": [late(working), late(review)]}]
+    real = dispatch.status
+    monkeypatch.setattr(
+        dispatch, "status", lambda *a, **k: {**real(*a, **k), "prime": needs, "waiting": waits}
+    )
+    page = body(ui, "/ui")
+    folded = page.split("Needs Prime", 1)[1].split("</details>", 1)[0]
+    assert "1 waiting" in folded and queued in folded
+    assert working not in folded and review not in folded
+    assert working in page and review in page, "the cards still show them"
+
+
+def test_a_release_pr_in_flight_is_not_under_needs_prime(ui: TestClient, conn: sqlite3.Connection) -> None:
+    """a2425: the Desk's own release PR, its items closed while its lease is in flight, is not an open
+    PR whose items closed: with nothing else waiting, Needs Prime does not show."""
+    done = put(conn, task="Ship it", lane="exedore-max")
+    with store.transaction(conn):
+        store.update_item(conn, done, {"state": "done"}, "Josui Prime")
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, title, source, seen_at)"
+        " VALUES ('o/r#1027', 'o/r', 'story', 'open', 'abc', 'chore(release): 6.41.1', 'test', ?)",
+        (store.now(),),
+    )
+    with store.transaction(conn):
+        store.link_subject(conn, "o/r#1027", done, "Josui Prime")
+    conn.execute(
+        "INSERT INTO releases (repo, version, item, started_at, started_by, pr)"
+        " VALUES ('o/r', '6.41.1', ?, ?, 'test', 'o/r#1027')",
+        (done, store.now()),
+    )
+    page = body(ui, "/ui")
+    assert "Needs Prime" not in page and "o/r#1027" not in page
