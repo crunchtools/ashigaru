@@ -16,8 +16,18 @@ JOSUI, MINE, OTHER = "Josui Prime", "Exedore 1 - Max", "Exedore 2 - Max"
 PR, HEAD = "crunchtools/ashigaru#7", "a" * 40
 
 
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+
+
+@pytest.fixture(autouse=True)
+def one_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Desk's stamps all read one clock reading, so no test can straddle a second boundary."""
+    stamp = store.now()
+    monkeypatch.setattr(store, "now", lambda: stamp)
+
+
 def ago(**span: float) -> str:
-    return (datetime.now(UTC) - timedelta(**span)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (datetime.strptime(store.now(), STAMP).replace(tzinfo=UTC) - timedelta(**span)).strftime(STAMP)
 
 
 def seat(conn: sqlite3.Connection, name: str = MINE, **fields: Any) -> None:
