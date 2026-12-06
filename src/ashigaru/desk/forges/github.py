@@ -582,7 +582,8 @@ class GitHub:
 
     def releases(self, repo: str, token: Token) -> Releases:
         """CHANGELOG.md on the default branch (contents API; a 404 is none) and every tag, a page of
-        PAGE at a time. Read-only."""
+        PAGE at a time; a repo the forge answers 404 for (deleted, or out of the token's reach) has
+        neither. Read-only."""
         base = f"{API}/repos/{_valid(repo, token)}"
         try:
             found = _get(f"{base}/contents/CHANGELOG.md", token, SWEEP_TIMEOUT)
@@ -598,7 +599,12 @@ class GitHub:
         tags: set[str] = set()
         page = 1
         while True:
-            listed = _get(f"{base}/tags?per_page={PAGE}&page={page}", token, SWEEP_TIMEOUT)
+            try:
+                listed = _get(f"{base}/tags?per_page={PAGE}&page={page}", token, SWEEP_TIMEOUT)
+            except urllib.error.HTTPError as error:
+                if error.code != NOT_FOUND:
+                    raise
+                return Releases(None, frozenset())
             if not isinstance(listed, list):
                 raise ValueError("the tags are not a list")
             tags |= {name for tag in _items(listed) if isinstance(name := tag.get("name"), str)}
