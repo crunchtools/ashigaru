@@ -1,6 +1,6 @@
 """The Desk's web UI, phase 1: read-only Board, Item and Seats pages for Scott at /ui.
 
-Only the WireGuard-only vhost serves /ui: it sets `X-Ashigaru-Front` to a secret the Desk holds
+Each vhost that serves /ui sets `X-Ashigaru-Front` to a secret the Desk holds
 (ASHIGARU_UI_FRONT_SECRET), compared in constant time. Without the setting, or with the header
 missing or wrong, every /ui path, the CSS and JS included, answers the 404 an unknown path does, so a
 vhost that does not set it never shows the pages exist. /v1, /mcp and /webhook are untouched: their
@@ -64,7 +64,7 @@ from ..model import (
     Wrap,
     size_label,
 )
-from . import session
+from . import access, session
 
 HERE = Path(__file__).parent
 TEMPLATES = Environment(
@@ -234,14 +234,19 @@ def mount(app: Any) -> None:
     from . import actions  # its routes read this module's pages
 
     app.state.ui_front = None
+    app.state.ui_access = None
     app.include_router(router)
     app.include_router(actions.router)
     app.add_exception_handler(actions.Refused, actions.refused)
 
 
 def front(request: Request) -> str:
-    """Scott, for a request the WireGuard vhost fronted: its header matches the front secret. Anything
-    else is the 404 an unknown path answers."""
+    """Scott, for a request a vhost fronted: its header matches the front secret. Anything else is the
+    404 an unknown path answers. First, where Cloudflare Access applies (access.py), its token must be
+    valid, else 403."""
+    checks: access.Access | None = request.app.state.ui_access
+    if checks and checks.applies(request) and not checks.valid(request.headers.get(access.HEADER, "")):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Forbidden")
     secret: str | None = request.app.state.ui_front
     given = request.headers.get(HEADER, "")
     if not secret or not hmac.compare_digest(given.encode(), secret.encode()):
