@@ -329,7 +329,10 @@ def test_settling_holds_a_parent_with_a_release_owed_for_prime(
     assert upstream(client, keys) == [], "Prime's release in flight is not a row"
     link(conn, 40, parent)
     settle(conn, subject(40, state="merged", title=f"release 1.2.3 ({parent})", kind=Kind.STORY))
-    assert (store.get_item(conn, parent) or {})["state"] == "done", "the release PR closes it"
+    found = store.get_item(conn, parent) or {}
+    assert found["landed_at"] and found["state"] == "working", "the release PR lands it for Prime to close"
+    closed = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "done"})
+    assert closed.status_code == OK, closed.text
 
 
 # Sealed once shipped
@@ -343,7 +346,13 @@ def released(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> tuple[
     lease(client, keys, parent)
     link(conn, 40, parent)
     settle(conn, subject(40, state="merged", title=f"release 1.2.3 ({parent})", kind=Kind.STORY))
-    assert (store.get_item(conn, parent) or {})["state"] == "done"
+    assert (store.get_item(conn, parent) or {})["landed_at"], "the merged release only lands it"
+    with store.transaction(conn):  # the release merged just now, not in 2099: Prime's close follows it
+        conn.execute(
+            "UPDATE subjects SET source_updated_at = ? WHERE subject_key = ?", (store.now(), f"{REPO}#40")
+        )
+    closed = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "done"})
+    assert closed.status_code == OK, closed.text
     return parent, child
 
 
@@ -462,7 +471,7 @@ def items(conn: sqlite3.Connection) -> int:
     [{}, {"title": "chore: cut the next one"}, {"author_writes": False, "links": True}],
     ids=["branch-and-title", "branch", "linked-bot"],
 )
-def test_the_bots_release_pr_is_the_leases_and_its_merge_closes_the_item_done(
+def test_the_bots_release_pr_is_the_leases_and_its_merge_lands_the_item_for_prime(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, fields: dict[str, Any]
 ) -> None:
     item = made(client, state="queued")["id"]
@@ -477,7 +486,9 @@ def test_the_bots_release_pr_is_the_leases_and_its_merge_closes_the_item_done(
     deliver(conn, release_pr(40, state="merged", **fields))
     (ended,) = client.get("/v1/releases", params={"all": "true"}, headers=keys[JOSUI]).json()
     assert (ended["ended_why"], ended["pr"], ended["ended_by"]) == ("merged", f"{REPO}#40", "desk")
-    assert (store.get_item(conn, item) or {})["state"] == "done", "released, the item closes done"
+    found = store.get_item(conn, item) or {}
+    assert found["landed_at"] and found["state"] == "queued", "released, the item waits for Prime to close it"
+    assert found["verified_by"] is None
 
 
 def test_the_bots_release_pr_naming_the_leases_item_is_still_the_leases(
@@ -505,7 +516,8 @@ def test_a_release_pr_first_seen_merged_still_ends_the_lease(
     lease(client, keys, item)
     assert deliver(conn, release_pr(40, state="merged")) == item
     assert releases.in_flight(conn, REPO) is None
-    assert (store.get_item(conn, item) or {})["state"] == "done"
+    found = store.get_item(conn, item) or {}
+    assert found["landed_at"] and found["state"] == "queued"
 
 
 def test_a_closed_release_pr_ends_the_lease_unreleased(
@@ -581,7 +593,8 @@ def test_a_seats_pr_titled_with_the_release_is_its_items_and_leaves_the_lease(
         f"{REPO}#42"
     ), "a claimed PR is never replaced"
     deliver(conn, release_pr(42, state="merged"))
-    assert (store.get_item(conn, item) or {})["state"] == "done"
+    found = store.get_item(conn, item) or {}
+    assert found["landed_at"] and found["state"] == "queued", "the release merge lands it for Prime"
 
 
 def test_a_release_pr_with_no_lease_in_flight_is_intakes_as_ever(conn: sqlite3.Connection) -> None:

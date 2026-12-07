@@ -233,7 +233,8 @@ def test_a_red_pr_outranks_a_hung_check_and_the_flag_leads_otherwise() -> None:
     row = {"state": "working", "check_after": "2026-12-02T15:00:00Z", "next": "go", "machine": "machine: x"}
     assert outcomes.step(row, now) == "machine: x", "before overdue"
     assert outcomes.step(row | {"pr": "o/r#1"}, now, frozenset({"o/r#1"})) == "o/r#1 CI red"
-    assert outcomes.step(row | {"landed_at": now}, now) == "landed: wrap it"
+    assert outcomes.step(row | {"landed_at": now}, now) == "landed: Prime to close"
+    assert outcomes.step(row | {"landed_at": now, "seat": "Max 1"}, now) == "landed: wrap it"
     assert outcomes.step(row | {"state": "blocked"}, now) == "blocked"
 
 

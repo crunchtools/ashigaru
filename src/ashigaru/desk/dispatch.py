@@ -1440,20 +1440,29 @@ CLOSES_PR_ITEM = (State.DONE, State.WONTDO)
 def pr_open(
     conn: sqlite3.Connection, item: dict[str, Any], state: str | None, request: dict[str, Any]
 ) -> dict[str, Any]:
-    """The one guard on closing an open item (a move to done or wontdo, or a `cleared` wrap) whose PR
-    the Desk's mirror of the forge (`subjects`) still has open: merging or closing the PR comes first.
+    """The one guard on closing an open item (a move to done or wontdo, or a `cleared` wrap) whose PR,
+    or whose own subject (an issue or a PR, a2451), the Desk's mirror of the forge (`subjects`) still
+    has open: merging or closing it at the forge comes first. Read from the mirror, so no forge call. A
+    close as done whose subject the Desk closes at the source itself (writeback.finishes) passes.
     Conflict (pr-open) unless the request forces it with a non-empty `reason`; then the fields to write
     with the close, the reason appended to the item's note, so the override is on the record."""
-    pr = request.get("pr", item["pr"])
-    held = (subjects.get(conn, pr) or {}).get("state") == "open" if pr else False
-    if not held or state not in CLOSES_PR_ITEM or not store.is_open(item):
+    if state not in CLOSES_PR_ITEM or not store.is_open(item):
         return {}
+    subject = item["subject_key"]
+    finished = state == State.DONE and subject and writeback.finishes(subject)
+    named = dict.fromkeys(
+        key for key in (request.get("pr", item["pr"]), None if finished else subject) if key
+    )
+    held = [key for key in named if (subjects.get(conn, key) or {}).get("state") == "open"]
+    if not held:
+        return {}
+    which = " and ".join(held)
     reason = (request.get("reason") or "").strip()
     if not (request.get("force") and reason):
         raise store.Conflict(
-            f"{item['id']}: {pr} is still open; merge or close it first, or force with a reason", PR_OPEN
+            f"{item['id']}: {which} is still open; merge or close it first, or force with a reason", PR_OPEN
         )
-    closed = f"closed with {pr} open: {reason}"
+    closed = f"closed with {which} open: {reason}"
     return {"note": "\n".join(filter(None, (request.get("note", item["note"]), closed)))}
 
 
@@ -1858,10 +1867,11 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
     Now line (health.py), the free and missing seats by name, the tally, and NEEDS YOU: each manual seat
     idle on what it last said, then auto work stuck on its seat, then each other busy seat gone silent,
     then every blocked item, then subjects held for his approval, outsiders' subjects, and writers' PRs
-    that name no item (`unlinked`), each routed by who acts on it (`route`): Scott's stay NEEDS YOU,
-    Prime's are PRIME IS HANDLING (`prime`) until ESCALATE_AFTER. A version a CHANGELOG heads with no tag
-    is Prime's item, not his (releases.py). `settle` runs the subjects' hygiene first; the web board,
-    which polls, leaves that to the sweep and the webhooks."""
+    that name no item (`unlinked`), and PRs merged naming no open item, Prime's above all (`unlinked`
+    too, as unlinked Prime work: intake.unlinked_work), each routed by who acts on it (`route`): Scott's
+    stay NEEDS YOU, Prime's are PRIME IS HANDLING (`prime`) until ESCALATE_AFTER. A version a CHANGELOG
+    heads with no tag is Prime's item, not his (releases.py). `settle` runs the subjects' hygiene first;
+    the web board, which polls, leaves that to the sweep and the webhooks."""
     if settle:
         _settle(conn)
     roster = seats(conn)
@@ -1915,6 +1925,21 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
             "since": found["since"],
         }
         for found in intake.unlinked(conn, QUEUE_LIMIT)
+    ]
+    needs += [
+        {
+            "why": "unlinked",
+            "work": None,
+            "mode": None,
+            "state": None,
+            "text": (
+                f"unlinked Prime work: {found['subject_key']} by {found['author']} merged naming no open "
+                "item; create one for it, or dismiss it"
+            ),
+            "task": found["title"],
+            "since": found["since"],
+        }
+        for found in intake.unlinked_work(conn, QUEUE_LIMIT)
     ]
     scott, prime = route(needs)
     open_items = store.check(conn, limit=QUEUE_LIMIT)

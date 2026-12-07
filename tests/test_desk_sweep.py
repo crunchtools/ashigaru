@@ -188,7 +188,9 @@ def test_a_writers_pr_naming_an_item_becomes_its_pr(
     ]
     sweeping(db, FakeForge({77: subject(77)}, hits))
     assert item(conn, elsewhere)["pr"] == "crunchtools/x#9", "the first item named, in any repo"
-    assert item(conn, elsewhere)["state"] == "done"
+    assert item(conn, elsewhere)["state"] == "queued" and item(conn, elsewhere)["landed_at"], (
+        "Prime closes it"
+    )
     assert item(conn, story)["pr"] is None and item(conn, other)["pr"] is None
     assert item(conn, keyed)["pr"] == "crunchtools/x#10", "a repo-less item's repo is its subject's"
 
@@ -738,14 +740,15 @@ def test_a_hit_with_a_trailer_links_to_its_item_and_is_not_new(conn: sqlite3.Con
     assert (subjects.get(conn, "crunchtools/x#9") or {})["state"] == "open"
 
 
-def test_a_hit_for_a_merged_pr_with_a_trailer_settles_the_item_it_links(
+def test_a_hit_for_a_merged_pr_with_a_trailer_lands_the_item_it_links(
     conn: sqlite3.Connection, db: Path
 ) -> None:
     work = seated(conn, seat=None, state="queued", mode="auto")
     text = f"Ashigaru-Item: {work}"
     hit = Found(subject(9, closed=True, merged=True), "MEMBER", text)
     run = sweeping(db, FakeForge(hits=[hit]))
-    assert (item(conn, work)["pr"], item(conn, work)["state"], run["new"]) == ("crunchtools/x#9", "done", 0)
+    assert (item(conn, work)["pr"], item(conn, work)["state"], run["new"]) == ("crunchtools/x#9", "queued", 0)
+    assert item(conn, work)["landed_at"] and item(conn, work)["verified_by"] is None, "Prime closes it"
 
 
 def test_a_hit_for_a_pr_an_item_names_is_not_queued_again(conn: sqlite3.Connection, db: Path) -> None:

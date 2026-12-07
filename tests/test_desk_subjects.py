@@ -91,16 +91,20 @@ def test_a_seat_or_scott_keeps_the_item_and_only_hears_it_landed(
         assert (found["state"], found["verified_by"]) == (state, None) and found["landed_at"]
 
 
-def test_a_queued_manual_item_nobody_started_closes_with_its_subject(hooked: TestClient, keys: Keys) -> None:
+def test_a_queued_manual_item_nobody_started_closes_with_its_subject_and_lands_on_its_pr(
+    hooked: TestClient, keys: Keys
+) -> None:
     merged = create(hooked, keys, subject_key=PR, mode="manual")
     closed = create(hooked, keys, subject_key="crunchtools/ashigaru#192", mode="manual")
     linked = create(hooked, keys, mode="manual", pr="crunchtools/ashigaru#193")
     merge(hooked)
     pull(hooked, "closed", "d-close", number=192, state="closed")
     merge(hooked, "d-merge-193", number=193)
-    for item, state in ((merged, "done"), (closed, "wontdo"), (linked, "done")):
+    for item, state in ((merged, "done"), (closed, "wontdo")):
         found = get(hooked, keys, item)
         assert (found["state"], found["verified_by"]) == (state, "desk")
+    found = get(hooked, keys, linked)  # a PR the item only names is Prime's to close (a2451)
+    assert (found["state"], found["verified_by"]) == ("queued", None) and found["landed_at"]
 
 
 def test_an_older_delivery_never_moves_a_subject_back_and_merged_stays_merged(
@@ -115,29 +119,31 @@ def test_an_older_delivery_never_moves_a_subject_back_and_merged_stays_merged(
     assert (subject["state"], subject["title"]) == ("merged", "newer")
 
 
-def test_a_linked_pr_closes_its_story_only_on_merge(hooked: TestClient, keys: Keys) -> None:
+def test_a_linked_pr_lands_its_story_only_on_merge(hooked: TestClient, keys: Keys) -> None:
     story = create(hooked, keys, pr=f"https://github.com/{PR.replace('#', '/pull/')}")
     assert get(hooked, keys, story)["pr"] == PR
     pull(hooked, "closed", "d-close", state="closed")
-    assert get(hooked, keys, story)["state"] == "queued"
+    assert get(hooked, keys, story)["state"] == "queued" and get(hooked, keys, story)["landed_at"] is None
     merge(hooked)
-    assert get(hooked, keys, story)["state"] == "done"
+    found = get(hooked, keys, story)
+    assert (found["state"], found["verified_by"]) == ("queued", None) and found["landed_at"]
 
 
-def test_a_read_settles_an_item_linked_after_the_merge(hooked: TestClient, keys: Keys) -> None:
+def test_a_read_lands_an_item_linked_after_the_merge(hooked: TestClient, keys: Keys) -> None:
     merge(hooked)
     story = create(hooked, keys)
     hooked.patch(f"/v1/items/{story}", headers=keys[JOSUI], json={"pr": PR})
-    assert get(hooked, keys, story)["state"] == "queued"
+    assert get(hooked, keys, story)["landed_at"] is None
     assert hooked.get("/v1/status", headers=keys[SEAT]).status_code == OK
-    assert get(hooked, keys, story)["state"] == "done"
+    found = get(hooked, keys, story)
+    assert (found["state"], found["verified_by"]) == ("queued", None) and found["landed_at"]
 
 
 def events(conn: sqlite3.Connection) -> int:
     return int(conn.execute("SELECT count(*) FROM events").fetchone()[0])
 
 
-def test_a_story_whose_issue_is_open_and_whose_pr_merged_stays_done(
+def test_a_story_whose_issue_is_open_and_whose_pr_merged_stays_landed(
     hooked: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     issue = payload("issues", state="open", updated_at="2026-11-19T10:00:00Z")
@@ -145,11 +151,12 @@ def test_a_story_whose_issue_is_open_and_whose_pr_merged_stays_done(
     story = str((store.item_by_subject(conn, f"crunchtools/ashigaru#{issue['issue']['number']}") or {})["id"])
     hooked.patch(f"/v1/items/{story}", headers=keys[JOSUI], json={"pr": PR, "mode": "auto"})
     merge(hooked)
-    assert get(hooked, keys, story)["state"] == "done"
+    found = get(hooked, keys, story)
+    assert (found["state"], found["verified_by"]) == ("triage", None) and found["landed_at"]
     settled = events(conn)
     for _ in range(3):
         hooked.get("/v1/status", headers=keys[SEAT])
-    assert get(hooked, keys, story)["state"] == "done" and events(conn) == settled
+    assert get(hooked, keys, story)["state"] == "triage" and events(conn) == settled
 
 
 def test_a_read_with_nothing_due_writes_nothing(
@@ -210,12 +217,13 @@ def test_a_delivery_in_the_same_second_lands(hooked: TestClient, keys: Keys) -> 
     assert subject["title"] == "same second"
 
 
-def test_a_work_read_settles_too(hooked: TestClient, keys: Keys) -> None:
+def test_a_work_read_lands_too(hooked: TestClient, keys: Keys) -> None:
     merge(hooked)
     story = create(hooked, keys)
     hooked.patch(f"/v1/items/{story}", headers=keys[JOSUI], json={"pr": PR})
     assert hooked.get("/v1/work", headers=keys[SEAT]).status_code == OK
-    assert get(hooked, keys, story)["state"] == "done"
+    found = get(hooked, keys, story)
+    assert (found["state"], found["verified_by"]) == ("queued", None) and found["landed_at"]
 
 
 @pytest.mark.parametrize("pr", ["", "  ", None])
@@ -255,7 +263,7 @@ def test_a_seat_sets_the_pr_of_its_own_item_only(
     assert hooked.patch(f"/v1/items/{theirs}", headers=keys[SEAT], json={"pr": PR}).status_code == FORBIDDEN
 
 
-def test_an_item_with_two_closed_subjects_settles_by_the_merged_one(
+def test_an_item_with_two_closed_subjects_lands_by_the_merged_one(
     hooked: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     story = create(hooked, keys, subject_key="crunchtools/ashigaru#193", pr="crunchtools/ashigaru#194")
@@ -267,5 +275,6 @@ def test_an_item_with_two_closed_subjects_settles_by_the_merged_one(
         subjects.record(conn, closed, "webhook")
         subjects.record(conn, merged, "webhook")
     assert subjects.hygiene(conn) == [story]
-    found = get(hooked, keys, story)
-    assert (found["state"], found["result"]) == ("done", f"merged at {HEAD[:12]}")
+    found = get(hooked, keys, story)  # the merged one is its pr, so Prime closes it (a2451)
+    assert (found["state"], found["result"], found["verified_by"]) == ("queued", None, None)
+    assert found["landed_at"]

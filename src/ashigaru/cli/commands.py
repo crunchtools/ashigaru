@@ -216,9 +216,9 @@ def update(
     (working, review, blocked), result, next, learned, note, blocked_reason, blocked_on, memorized and
     check_after on its own open item. `blocked_on` (scott, prime or seat) says who a block waits on: a
     block that names nobody waits on Prime. An admin's `question` asks Scott something that no report
-    overwrites; clearing it withdraws it. A move to done or wontdo while the item's PR is open is
-    refused (409 pr-open) unless `force` and a `reason` are given; the reason joins the note. The MCP
-    tool is desk_update."""
+    overwrites; clearing it withdraws it. A move to done or wontdo while the item's PR or own subject
+    is open is refused (409 pr-open) unless `force` and a `reason` are given; the reason joins the
+    note. The MCP tool is desk_update."""
     body = {key: value for key, value in fields.items() if value is not None}
     body |= dict.fromkeys(clear)
     if not body:

@@ -144,7 +144,8 @@ def test_next_says_overdue_and_landed_before_the_items_own_next() -> None:
     now = "2026-11-19T16:00:00Z"
     row = {"state": "working", "check_after": "2026-11-19T15:00:00Z", "next": "keep going", "mode": "auto"}
     assert outcomes.step(row, now) == "overdue since 15:00"
-    assert outcomes.step(row | {"landed_at": now}, now) == "landed: wrap it"
+    assert outcomes.step(row | {"landed_at": now}, now) == "landed: Prime to close", "no seat"
+    assert outcomes.step(row | {"landed_at": now, "seat": "Max 1"}, now) == "landed: wrap it"
     assert outcomes.step(row | {"landed_at": now, "wrap": "clear-requested"}, now) == "landed: wrapping"
     assert outcomes.step(row | {"check_after": None}, now) == "keep going"
 
