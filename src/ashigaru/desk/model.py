@@ -316,6 +316,9 @@ class ItemPatch(_Fields):
     reason: str | None = Field(
         default=None, description="Why the item closes with its PR or own subject open; kept in its note."
     )
+    landed_at: None = Field(
+        default=None, description="Only null: clears a stale landed mark. The Desk sets it, on a merge."
+    )
 
 
 SEAT_FIELDS = frozenset(

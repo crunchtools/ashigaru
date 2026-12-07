@@ -720,6 +720,8 @@ ITEM_FILTERS = (
 ITEM_JSON = ("after", "extra")
 ITEM_BOOL = ("memorized",)
 TIMESTAMP_FOR_STATE = {State.ASSIGNED: "assigned_at", State.QUEUED: "queued_at"}
+REOPENING = frozenset({State.QUEUED, State.ASSIGNED, State.WORKING, State.BLOCKED})
+"""The open-work states a move to clears a landed item's landed_at (`_unlanded`)."""
 
 
 class Conflict(Exception):
@@ -1052,7 +1054,12 @@ def update_item(
     current = {key: value for key, value in found.items() if key != "version"}
     at, patch = fields.get("at") or now(), {key: value for key, value in fields.items() if key != "at"}
     _unknown(patch)
-    patch = _stamp(_blocking(current, _seated(current, _reopened(current, _asked(patch, actor, at)))), at)
+    patch = _stamp(
+        _blocking(
+            current, _seated(current, _unlanded(current, _reopened(current, _asked(patch, actor, at))))
+        ),
+        at,
+    )
     after = {**current, **patch, "id": item_id}
     _busy(conn, after)
     _seal(conn, current, patch)
@@ -1083,6 +1090,21 @@ def _reopened(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     if current["wrap"] != Wrap.CLEARED or state is None or state in CLOSED or "wrap" in patch:
         return patch
     return {"seat": None, **patch, "wrap": None}
+
+
+def _unlanded(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """A landed or closed item a patch moves back to open work (queued, assigned, working or blocked)
+    is no longer landed: its stale landed_at goes, or the board would still ask for a wrap of a seat
+    that is working it (a2466). A patch that sets landed_at itself keeps it."""
+    state = patch.get("state")
+    if (
+        not current["landed_at"]
+        or state not in REOPENING
+        or state == current["state"]
+        or "landed_at" in patch
+    ):
+        return patch
+    return {**patch, "landed_at": None}
 
 
 def _waits_on(mode: str | None) -> BlockedOn:

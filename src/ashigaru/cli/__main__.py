@@ -71,7 +71,7 @@ UPDATE_ONLY = (
 CLEARABLE = (
     "kind", "parent", "subject_key", "done_when", "summary", "ref", "repo", "lane", "note", "filed_by",
     "result", "next", "learned", "blocked_reason", "blocked_on", "question", "check_after", "verified_by",
-    "wrap", "after", "pr",
+    "wrap", "after", "pr", "landed_at",
 )  # fmt: skip
 
 

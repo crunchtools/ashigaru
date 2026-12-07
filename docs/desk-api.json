@@ -2457,6 +2457,11 @@
               }
             ]
           },
+          "landed_at": {
+            "description": "Only null: clears a stale landed mark. The Desk sets it, on a merge.",
+            "title": "Landed At",
+            "type": "null"
+          },
           "lane": {
             "anyOf": [
               {

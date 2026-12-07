@@ -824,6 +824,8 @@ def test_update_sets_and_clears(desk: FakeDesk) -> None:
     }  # fmt: skip
     assert main(["update", "a1", "--clear", "after"]) == 0
     assert desk.seen[-1].body == {"after": None}
+    assert main(["update", "a1", "--clear", "landed_at"]) == 0
+    assert desk.seen[-1].body == {"landed_at": None}
     assert main(["update", "a1"]) == 1
 
 

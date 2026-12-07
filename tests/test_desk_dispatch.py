@@ -898,6 +898,44 @@ def test_a_landed_item_waits_for_its_seat_to_be_idle(
     assert found is not None and found["wrap"] is None
 
 
+def test_a_landed_item_sent_back_to_work_is_no_longer_landed(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """a2466: a requeue, block, assign or reopen drops a stale landed_at, so the seat now working it is
+    never wrapped; a report that leaves the state where it was, or a patch that lands it, keeps it."""
+    seat(conn, MINE)
+    work = item(client, keys, lane="exedore-max")
+    for state in ("blocked", "queued"):
+        landed(conn, work)
+        assert client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json={"state": state}).status_code == OK
+        assert (store.get_item(conn, work) or {})["landed_at"] is None, state
+    landed(conn, work)
+    assert client.post(f"/v1/items/{work}/assign", headers=keys[JOSUI], json={"seat": MINE}).status_code == OK
+    assert (store.get_item(conn, work) or {})["landed_at"] is None, "assigned"
+    client.post(f"/v1/items/{work}/report", headers=keys[MINE], json={"verb": "WORKING", "text": "on it"})
+    landed(conn, work)
+    client.post(f"/v1/items/{work}/report", headers=keys[MINE], json={"verb": "WORKING", "text": "still"})
+    assert (store.get_item(conn, work) or {})["landed_at"], "working to working is no move"
+    store.update_item(conn, work, {"state": "done", "seat": None}, "test")
+    store.update_item(conn, work, {"state": "queued", "landed_at": store.now()}, "test")
+    assert (store.get_item(conn, work) or {})["landed_at"], "a patch that lands it keeps it"
+
+
+def test_prime_clears_a_landed_mark_and_only_clears_it(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    work = hold(client, keys, MINE, lane="exedore-max")
+    landed(conn, work)
+    path = f"/v1/items/{work}"
+    assert client.patch(path, headers=keys[MINE], json={"landed_at": None}).status_code == FORBIDDEN
+    stamp = {"landed_at": store.now()}
+    assert client.patch(path, headers=keys[JOSUI], json=stamp).status_code == UNPROCESSABLE_ENTITY
+    assert client.patch(path, headers=keys[JOSUI], json={"landed_at": None}).status_code == OK
+    found = store.get_item(conn, work)
+    assert found is not None and (found["landed_at"], found["state"]) == (None, "assigned")
+
+
 def test_scotts_item_never_wraps_itself(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
     seat(conn, MINE)
     work = hold(client, keys, MINE, mode="manual", lane="exedore-max")

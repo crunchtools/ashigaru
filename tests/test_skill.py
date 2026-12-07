@@ -145,6 +145,7 @@ MCP_ONLY = {
     "desk_update": {
         "seat": "an item is handed to a seat by assign, not patched in",
         "wrap": "the wrap stage moves only through wrap (`--clear wrap` is the CLI's way out)",
+        "landed_at": "only ever set null, which is the CLI's `--clear landed_at`",
     },
 }
 """Fields of a carried model the CLI deliberately has no flag for, by tool: a new one fails the test."""
