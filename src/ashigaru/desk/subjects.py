@@ -9,13 +9,14 @@ overwrites a newer one.
 A subject intake did not queue because a seat may have opened it carries `unlinked_at`
 (intake.unlinked lists those no item names); recording never touches it.
 
-Settling never touches what a person holds. A seat's item whose subject or PR
-merged is marked `landed_at` and waits for its wrap, and so does one triage holds for Scott, by its
-verdict or because the stop rule took it back: the hold is his, merged or not. Nor does it close
-Prime's (LANDS, a2451): a seatless item whose `pr` or linked PR (a release PR among them) merged, or a
-lane-prime item whose subject merged, is only marked landed, for Prime to close once its done_when is
-met. A seatless item nobody has started (auto, or manual still queued or proposed) is otherwise
-closed: done when its own subject merged (or, for an issue, closed), wontdo when its PR closed unmerged.
+Settling never touches what a person holds. A seat's item whose subject or PR merged is marked
+`landed_at` and waits for its wrap, unless its own `pr` is still open (a2468), and so does one triage
+holds for Scott, by its verdict or because the stop rule took it back: the hold is his, merged or not.
+Nor does it close Prime's (LANDS, a2451): a seatless item whose `pr` or linked PR (a release PR among
+them) merged, or a lane-prime item whose subject merged, is only marked landed, for Prime to close once
+its done_when is met. A seatless item nobody has started (auto, or manual still queued or proposed) is
+otherwise closed: done when its own subject merged (or, for an issue, closed), wontdo when its PR closed
+unmerged.
 One settling closed (by the event history, not by `verified_by`, which others
 may write) is queued again when its own subject reopens and nothing else it
 names is closed or merged. A manual item Scott has started is his and is only
@@ -75,6 +76,9 @@ LANDS = "s.state = 'merged' AND (i.lane IS 'prime' OR s.subject_key IS NOT i.sub
 """Prime's to close, never settling's (a2451): a merged PR the item names (its `pr`, or a linked one: a
 release PR too) rather than is, or any merge of a lane-prime item's. A done_when may have steps left
 after a merge, so the item is only marked landed, as a seat's is."""
+IN_FLIGHT = "EXISTS (SELECT 1 FROM subjects p WHERE p.subject_key = i.pr AND p.state = 'open')"
+"""The item's own `pr` is open: its work is still under way, so no other merged subject it names (an
+earlier PR it re-cut, a release PR) lands it (a2468)."""
 UNHELD = (State.PROPOSED, State.TRIAGE, State.QUEUED)
 CLOSED_HERE = """(
     SELECT e.actor || ' ' || e.source FROM events e
@@ -103,6 +107,7 @@ DUE = f"""
     WHERE (:key IS NULL OR s.subject_key = :key)
       AND (
           {OPEN} AND s.state = 'merged' AND (NOT ({PARKED}) OR {LANDS}) AND i.landed_at IS NULL
+              AND NOT {IN_FLIGHT}
           OR {OPEN} AND {PARKED} AND NOT ({LANDS})
               AND (s.state = 'merged' OR s.state = 'closed' AND s.subject_key = i.subject_key)
               AND NOT (i.source_closed_at IS NOT NULL AND {HELD})
@@ -115,7 +120,8 @@ DUE = f"""
     ORDER BY i.id, s.state = 'merged' DESC, s.subject_key
 """
 """Exactly the items a subject's state moves, so a read that finds none writes nothing: a seat's,
-Scott's or Prime's (LANDS) open item whose subject or PR merged and is not yet marked landed; any
+Scott's or Prime's (LANDS) open item whose subject or PR merged and is not yet marked landed, while its
+own `pr` is not open (IN_FLIGHT); any
 other PARKED item whose subject or PR merged, or whose own subject closed, unless it is already marked
 closed at the source and still HELD; a parent so marked whose own subject is open again; and one settling
 closed whose own subject is open again; the last two while nothing else it names is closed or

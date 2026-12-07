@@ -90,6 +90,32 @@ def test_a_seats_item_is_still_only_landed(hooked: TestClient, keys: Keys, conn:
     assert (found["state"], found["verified_by"]) == ("assigned", None) and found["landed_at"]
 
 
+def test_a_seats_item_whose_own_pr_is_open_is_not_landed_by_an_earlier_merged_pr(
+    conn: sqlite3.Connection,
+) -> None:
+    """a2468, a2448's shape: a seat holds the item, its `pr` is open, and the PR it carried before (re-cut
+    since) and a release PR naming it have merged. Neither lands it; its own PR merging does."""
+    up_seat(conn, SEAT, lane="exedore-max")
+    earlier, release, own = (
+        "crunchtools/trentina#1039",
+        "crunchtools/trentina#1040",
+        "crunchtools/trentina#1042",
+    )
+    put(conn, earlier)
+    put(conn, release)
+    put(conn, own, state="open")
+    item = named(conn, earlier, seat=SEAT, lane="exedore-max", state="working", pr=own)
+    with store.transaction(conn):
+        store.link_subject(conn, release, item, "test")
+        store.link_subject(conn, own, item, "test")
+    assert subjects.hygiene(conn) == []
+    assert (store.get_item(conn, item) or {})["landed_at"] is None
+    conn.execute("UPDATE subjects SET state = 'merged' WHERE subject_key = ?", (own,))
+    assert subjects.hygiene(conn) == [item]
+    found = store.get_item(conn, item) or {}
+    assert (found["state"], found["seat"]) == ("working", SEAT) and found["landed_at"]
+
+
 def test_a_landed_seatless_item_is_primes_to_close() -> None:
     landed = {"state": "queued", "landed_at": "x", "seat": None, "pr": None, "machine": None}
     assert outcomes.step(landed, "2026-11-19T10:00:00Z") == "landed: Prime to close"
