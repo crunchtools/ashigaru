@@ -2599,7 +2599,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the item closes with its PR open; kept in its note.",
+            "description": "Why the item closes with its PR or own subject open; kept in its note.",
             "title": "Reason"
           },
           "ref": {
@@ -5937,7 +5937,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the item closes with its PR open; kept in its note.",
+            "description": "Why the item closes with its PR or own subject open; kept in its note.",
             "title": "Reason"
           },
           "stage": {

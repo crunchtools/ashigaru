@@ -314,7 +314,7 @@ class ItemPatch(_Fields):
         default=None, description="Close with the PR or own subject open; needs `reason`."
     )
     reason: str | None = Field(
-        default=None, description="Why the item closes with its PR open; kept in its note."
+        default=None, description="Why the item closes with its PR or own subject open; kept in its note."
     )
 
 
@@ -394,7 +394,7 @@ class WrapUp(BaseModel):
     )
     force: bool = Field(False, description="Skip the CC-DONE and idle checks; with `reason`, an open PR.")
     reason: str | None = Field(
-        default=None, description="Why the item closes with its PR open; kept in its note."
+        default=None, description="Why the item closes with its PR or own subject open; kept in its note."
     )
 
 
