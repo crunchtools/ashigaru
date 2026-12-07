@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.0] - 2026-12-07
+
+### Changed
+
+- The Desk keeps the board in step with the work by rule. Work Prime holds, or that has no seat, is no longer closed on its own when a linked pull request or release merges: it is marked landed and reads "landed: Prime to close" until Prime closes it. Closing or wrapping an item as done or won't-do is refused while its pull request, or the issue or pull request it came from, is still open, unless forced with a reason (an RT ticket the Desk resolves itself is still closed by closing its item done). A pull request or release merged with no open item on the board now shows under Needs Prime as unlinked Prime work.
+
 ## [7.7.1] - 2026-12-06
 
 ### Fixed
