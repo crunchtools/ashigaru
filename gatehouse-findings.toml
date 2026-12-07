@@ -99,3 +99,11 @@ file = "src/ashigaru/desk/dispatch.py"
 evidence = "for row in rows:\n    if owner(conn, dict(row)) is None:\n        found: sqlite3.Row = row\n        return found"
 status = "not-a-bug"
 reason = "The rows are one lane's ready queue, a handful, and the walk stops at the first eligible one; each owner() is a lookup on the items_pr partial index. A ref is a URL or a key, normalised in Python, so the check cannot move into the SQL without duplicating subject_key there."
+
+[[findings]]
+agent = "general"
+category = "quality"
+file = "src/ashigaru/desk/store.py"
+evidence = "REOPENING = frozenset({State.QUEUED, State.ASSIGNED, State.WORKING, State.BLOCKED})\n\"\"\"The open-work states a move to clears a landed item's landed_at (`_unlanded`).\"\"\""
+status = "not-a-bug"
+reason = "Attribute docstrings after a constant are this module's convention (ITEM_DEFAULTS, LINK, VERSION); Sphinx and IDEs read them."

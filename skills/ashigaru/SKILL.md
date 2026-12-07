@@ -352,7 +352,8 @@ Set an item's fields; `--clear FIELD` nulls one. Prime uses it for
 `check_after`, closing an item done elsewhere, and requeueing:
 `ashigaru update a7 --check-after 2026-11-18T15:00Z`, `ashigaru update a7 --clear check_after`.
 Triage is an update too: `--size N` (points) and `--state queued` make an intake
-item ready.
+item ready. A move back to queued, assigned, working or blocked drops a stale landed mark on its
+own; `--clear landed_at` drops one by hand.
 
 ## `mark`
 
