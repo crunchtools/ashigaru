@@ -2364,7 +2364,7 @@
       },
       "ItemPatch": {
         "additionalProperties": false,
-        "description": "Only the fields sent change; null clears a field. Seats may send SEAT_FIELDS only. A move to done\nor wontdo while the item's PR is open is refused (pr-open) unless `force` comes with a `reason`,\nwhich is appended to the note; neither is stored.",
+        "description": "Only the fields sent change; null clears a field. Seats may send SEAT_FIELDS only. A move to done\nor wontdo while the item's PR or own subject is open is refused (pr-open) unless `force` comes\nwith a `reason`, which is appended to the note; neither is stored.",
         "properties": {
           "after": {
             "anyOf": [
@@ -2444,7 +2444,7 @@
                 "type": "null"
               }
             ],
-            "description": "Close with the PR open; needs `reason`.",
+            "description": "Close with the PR or own subject open; needs `reason`.",
             "title": "Force"
           },
           "kind": {
@@ -2599,7 +2599,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the item closes with its PR open; kept in its note.",
+            "description": "Why the item closes with its PR or own subject open; kept in its note.",
             "title": "Reason"
           },
           "ref": {
@@ -5908,7 +5908,7 @@
       },
       "WrapUp": {
         "additionalProperties": false,
-        "description": "`ashigaru wrap`, one meaning for the CLI and MCP. `wrapping` records that /cc seat was sent;\n`clear-requested` asks the seat's own /clear CLEAR_GRACE from now, as a CC-DONE does.\n`cleared` refuses until the item is memorized (CC-DONE) or `learned` is given, and its seat's turn\nis idle, unless `force`; then it clears the wrap and closes the item in `state`, freeing the seat.\nEven forced, it refuses while an up seat has started no session since taking the item. Closing as\ndone or wontdo while the item's PR is open is refused (pr-open) unless `force` comes with a `reason`.",
+        "description": "`ashigaru wrap`, one meaning for the CLI and MCP. `wrapping` records that /cc seat was sent;\n`clear-requested` asks the seat's own /clear CLEAR_GRACE from now, as a CC-DONE does.\n`cleared` refuses until the item is memorized (CC-DONE) or `learned` is given, and its seat's turn\nis idle, unless `force`; then it clears the wrap and closes the item in `state`, freeing the seat.\nEven forced, it refuses while an up seat has started no session since taking the item. Closing as\ndone or wontdo while the item's PR or own subject is open is refused (pr-open) unless `force`\ncomes with a `reason`.",
         "properties": {
           "force": {
             "default": false,
@@ -5937,7 +5937,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the item closes with its PR open; kept in its note.",
+            "description": "Why the item closes with its PR or own subject open; kept in its note.",
             "title": "Reason"
           },
           "stage": {
@@ -7682,7 +7682,7 @@
         ]
       },
       "patch": {
-        "description": "Only the fields sent change. A seat change takes the new seat and frees the old; a move to\nqueued or proposed frees the seat. A move to done or wontdo while the item's PR is open is 409\n`pr-open` unless `force` is sent with a non-empty `reason`, which is added to the note.",
+        "description": "Only the fields sent change. A seat change takes the new seat and frees the old; a move to\nqueued or proposed frees the seat. A move to done or wontdo while the item's PR or own subject is\nopen is 409 `pr-open` unless `force` is sent with a non-empty `reason`, which is added to the note.",
         "operationId": "patch_item_v1_items__item_id__patch",
         "parameters": [
           {
@@ -9247,7 +9247,7 @@
     },
     "/v1/items/{item_id}/wrap": {
       "post": {
-        "description": "Admin: `wrapping` records that /cc seat was sent. `cleared` (the default) refuses with 409\nuntil the item is memorized (CC-DONE) or `learned` is sent, and while its seat is mid-turn,\nunless `force`; then it clears the wrap and closes an open item in `state`, freeing the seat.\nForced or not, 409 while an up seat holding the item has started no session since it took it:\nthe /clear has not landed, and the item stays `wrapping`. A forced close without the clear ends\nthe seat's session. Closing as done or wontdo with the item's PR open is 409 `pr-open` unless `force`\ncomes with a non-empty `reason`, which is added to the note.",
+        "description": "Admin: `wrapping` records that /cc seat was sent. `cleared` (the default) refuses with 409\nuntil the item is memorized (CC-DONE) or `learned` is sent, and while its seat is mid-turn,\nunless `force`; then it clears the wrap and closes an open item in `state`, freeing the seat.\nForced or not, 409 while an up seat holding the item has started no session since it took it:\nthe /clear has not landed, and the item stays `wrapping`. A forced close without the clear ends\nthe seat's session. Closing as done or wontdo with the item's PR or own subject open is 409\n`pr-open` unless `force` comes with a non-empty `reason`, which is added to the note.",
         "operationId": "wrap_v1_items__item_id__wrap_post",
         "parameters": [
           {

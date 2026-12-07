@@ -1024,12 +1024,13 @@ def merged(conn: sqlite3.Connection, number: int, title: str = "fix") -> None:
         subjects.settle(conn, key)
 
 
-def test_a_clear_during_the_release_starts_the_new_session_and_the_release_closes_the_item(
+def test_a_clear_during_the_release_starts_the_new_session_and_the_release_lands_the_item(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     """a2406: the /clear its CC-DONE asked lands while the item's release is in flight, which the item
     may not close before. The new session starts anyway, so Prime's next item is its to report and push
-    on; the item leaves the seat open and closes done once its release merges. The ended session stays
+    on; the item leaves the seat open and is marked landed once its release merges, for Prime to close
+    (a2451). The ended session stays
     fenced."""
     seat(conn, MINE)
     switch(client, keys, "on")
@@ -1073,7 +1074,8 @@ def test_a_clear_during_the_release_starts_the_new_session_and_the_release_close
     merged(conn, 8, f"chore: release 1.2.3 ({work})")
     subjects.hygiene(conn)
     closed = store.get_item(conn, work)
-    assert closed is not None and closed["state"] == "done", "its release merged: settling closes it"
+    assert closed is not None and closed["landed_at"] and closed["verified_by"] is None
+    assert store.is_open(closed), "its release merged: settling marks it landed, Prime closes it"
 
 
 def test_a_restart_leaves_scotts_item_open_whatever_its_wrap(

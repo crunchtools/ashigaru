@@ -289,7 +289,7 @@ def desk_wrap(
     CC-DONE (or a `learned`) and an idle turn, unless `force`; then clears the wrap and closes the
     item in `state`, which frees the seat. Even forced, it refuses while an up seat has started no
     session since taking the item: the /clear has not landed. Closing as done or wontdo while the
-    item's PR is open is refused (409 pr-open) unless `force` comes with a `reason`."""
+    item's PR or own subject is open is refused (409 pr-open) unless `force` comes with a `reason`."""
     with desk() as (conn, who):
         return api.wrap(
             conn, api.admin(who), item_id, fields or WrapUp.model_validate({}), api.Guard(version=if_version)
@@ -355,8 +355,8 @@ def desk_update(
             "blocked), result, next, learned, note, blocked_reason, blocked_on (scott, prime or seat: "
             "who a block waits on), memorized and check_after. An admin's question asks Scott something "
             "that stays under NEEDS YOU, untouched by reports, until he answers or it is set null. A move to "
-            "done or wontdo while the item's PR is open is 409 pr-open unless force is true and reason "
-            "says why."
+            "done or wontdo while the item's PR or own subject is open is 409 pr-open unless force is "
+            "true and reason says why."
         ),
     ],
     if_version: IfVersion = None,

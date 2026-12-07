@@ -307,12 +307,14 @@ class ItemCreate(_Fields):
 
 class ItemPatch(_Fields):
     """Only the fields sent change; null clears a field. Seats may send SEAT_FIELDS only. A move to done
-    or wontdo while the item's PR is open is refused (pr-open) unless `force` comes with a `reason`,
-    which is appended to the note; neither is stored."""
+    or wontdo while the item's PR or own subject is open is refused (pr-open) unless `force` comes
+    with a `reason`, which is appended to the note; neither is stored."""
 
-    force: bool | None = Field(default=None, description="Close with the PR open; needs `reason`.")
+    force: bool | None = Field(
+        default=None, description="Close with the PR or own subject open; needs `reason`."
+    )
     reason: str | None = Field(
-        default=None, description="Why the item closes with its PR open; kept in its note."
+        default=None, description="Why the item closes with its PR or own subject open; kept in its note."
     )
 
 
@@ -380,7 +382,8 @@ class WrapUp(BaseModel):
     `cleared` refuses until the item is memorized (CC-DONE) or `learned` is given, and its seat's turn
     is idle, unless `force`; then it clears the wrap and closes the item in `state`, freeing the seat.
     Even forced, it refuses while an up seat has started no session since taking the item. Closing as
-    done or wontdo while the item's PR is open is refused (pr-open) unless `force` comes with a `reason`."""
+    done or wontdo while the item's PR or own subject is open is refused (pr-open) unless `force`
+    comes with a `reason`."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -391,7 +394,7 @@ class WrapUp(BaseModel):
     )
     force: bool = Field(False, description="Skip the CC-DONE and idle checks; with `reason`, an open PR.")
     reason: str | None = Field(
-        default=None, description="Why the item closes with its PR open; kept in its note."
+        default=None, description="Why the item closes with its PR or own subject open; kept in its note."
     )
 
 

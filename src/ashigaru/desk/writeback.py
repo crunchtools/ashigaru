@@ -29,7 +29,7 @@ from typing import Any
 from starlette.concurrency import run_in_threadpool
 
 from . import store, subjects
-from .forges import Forge, Token, Writer
+from .forges import FORGES, Forge, Token, Writer
 
 LOG = logging.getLogger(__name__)
 
@@ -49,6 +49,12 @@ FINISHING = """
 """Items closed done whose own subject is open and that the Desk has not closed at the source yet."""
 ACTOR = "desk"
 SOURCE = "writeback"
+
+
+def finishes(key: str) -> bool:
+    """A forge the Desk writes back to owns the subject, so closing its item done closes it at the
+    source (`finish_subject`)."""
+    return any(isinstance(forge, Writer) and forge.locate(key) for forge in FORGES.values())
 
 
 def failed(error: Exception) -> str:

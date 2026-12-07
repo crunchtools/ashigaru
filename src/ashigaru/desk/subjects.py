@@ -11,9 +11,11 @@ A subject intake did not queue because a seat may have opened it carries `unlink
 
 Settling never touches what a person holds. A seat's item whose subject or PR
 merged is marked `landed_at` and waits for its wrap, and so does one triage holds for Scott, by its
-verdict or because the stop rule took it back: the hold is his, merged or not. A seatless item nobody has
-started (auto, or manual still queued or proposed) is closed: done when its
-subject merged (or, for an issue, closed), wontdo when its PR closed unmerged.
+verdict or because the stop rule took it back: the hold is his, merged or not. Nor does it close
+Prime's (LANDS, a2451): a seatless item whose `pr` or linked PR (a release PR among them) merged, or a
+lane-prime item whose subject merged, is only marked landed, for Prime to close once its done_when is
+met. A seatless item nobody has started (auto, or manual still queued or proposed) is otherwise
+closed: done when its own subject merged (or, for an issue, closed), wontdo when its PR closed unmerged.
 One settling closed (by the event history, not by `verified_by`, which others
 may write) is queued again when its own subject reopens and nothing else it
 names is closed or merged. A manual item Scott has started is his and is only
@@ -38,7 +40,7 @@ from typing import Any
 
 from . import releases, store, waits
 from .forges import IntakeItem
-from .model import Kind, Mode, State, SubjectState
+from .model import Kind, Lane, Mode, State, SubjectState
 
 ACTOR = "desk"
 SOURCE = "subject"
@@ -69,6 +71,10 @@ PARKED = (
 one he has started (assigned, working, blocked, review) is his, and is only marked landed. One in
 triage is nobody's yet, so it settles too, unless triage holds it for Scott (HOLD): that one is his
 call too, its merge or not, and is only marked landed."""
+LANDS = "s.state = 'merged' AND (i.lane IS 'prime' OR s.subject_key IS NOT i.subject_key)"
+"""Prime's to close, never settling's (a2451): a merged PR the item names (its `pr`, or a linked one: a
+release PR too) rather than is, or any merge of a lane-prime item's. A done_when may have steps left
+after a merge, so the item is only marked landed, as a seat's is."""
 UNHELD = (State.PROPOSED, State.TRIAGE, State.QUEUED)
 CLOSED_HERE = """(
     SELECT e.actor || ' ' || e.source FROM events e
@@ -96,8 +102,8 @@ DUE = f"""
         OR i.id = (SELECT l.item_id FROM item_subjects l WHERE l.subject_key = s.subject_key)
     WHERE (:key IS NULL OR s.subject_key = :key)
       AND (
-          {OPEN} AND s.state = 'merged' AND NOT ({PARKED}) AND i.landed_at IS NULL
-          OR {OPEN} AND {PARKED}
+          {OPEN} AND s.state = 'merged' AND (NOT ({PARKED}) OR {LANDS}) AND i.landed_at IS NULL
+          OR {OPEN} AND {PARKED} AND NOT ({LANDS})
               AND (s.state = 'merged' OR s.state = 'closed' AND s.subject_key = i.subject_key)
               AND NOT (i.source_closed_at IS NOT NULL AND {HELD})
           OR {OPEN} AND i.source_closed_at IS NOT NULL
@@ -108,10 +114,10 @@ DUE = f"""
       )
     ORDER BY i.id, s.state = 'merged' DESC, s.subject_key
 """
-"""Exactly the items a subject's state moves, so a read that finds none writes nothing: a seat's or
-Scott's open item whose subject or PR merged and is not yet marked landed; a PARKED item whose
-subject or PR merged, or whose own subject closed, unless it is already marked closed at the source
-and still HELD; a parent so marked whose own subject is open again; and one settling
+"""Exactly the items a subject's state moves, so a read that finds none writes nothing: a seat's,
+Scott's or Prime's (LANDS) open item whose subject or PR merged and is not yet marked landed; any
+other PARKED item whose subject or PR merged, or whose own subject closed, unless it is already marked
+closed at the source and still HELD; a parent so marked whose own subject is open again; and one settling
 closed whose own subject is open again; the last two while nothing else it names is closed or
 merged. An item with two subjects due comes once per subject, its merged one first, and settles by
 that one."""
@@ -226,7 +232,7 @@ def transition(due: dict[str, Any]) -> dict[str, Any]:
     if due["due_state"] == SubjectState.OPEN:
         return {"source_closed_at": None}
     started = due["mode"] != Mode.AUTO and due["state"] not in UNHELD  # Scott's, under way
-    if due["seat"] is not None or started or _held(due):
+    if due["seat"] is not None or started or _held(due) or _lands(due):
         return {"landed_at": store.now()}
     if due["due_state"] == SubjectState.MERGED:
         state, why = State.DONE, f"merged at {(due['due_head'] or '')[:12]}".strip()
@@ -237,6 +243,12 @@ def transition(due: dict[str, Any]) -> dict[str, Any]:
     if due["due_held"]:
         return {"source_closed_at": store.now()}
     return {"state": state, "result": due["result"] or why, "verified_by": ACTOR}
+
+
+def _lands(due: dict[str, Any]) -> bool:
+    """LANDS, of a decoded DUE row."""
+    merged = due["due_state"] == SubjectState.MERGED
+    return merged and (due["lane"] == Lane.PRIME or due["due_subject"] != due["subject_key"])
 
 
 def _held(item: dict[str, Any]) -> bool:

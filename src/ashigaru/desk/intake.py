@@ -54,13 +54,15 @@ source's title, labels, state and ref as they were.
 """
 
 import dataclasses
+import json
 import re
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import releases, store, subjects
 from .forges import IntakeItem
-from .model import CLOSED, Kind, Lane, Mode, State, Wrap
+from .model import BOTS, CLOSED, Kind, Lane, Mode, State, Wrap
 
 ACTOR = "intake"
 SOURCE = "webhook"
@@ -82,6 +84,38 @@ UNLINKED = """
     LIMIT :limit
 """
 """Open PRs a writer opened that no item names: NEEDS YOU's to link."""
+MERGED_AT = "coalesce(s.source_updated_at, s.seen_at)"
+UNLINKED_WORK = f"""
+    SELECT s.subject_key, s.repo, s.title, s.author, {MERGED_AT} AS since FROM subjects s
+    WHERE s.kind = 'story' AND s.state = 'merged' AND {MERGED_AT} >= :since
+      AND s.subject_key NOT IN (SELECT subject_key FROM dismissed)
+      AND coalesce(s.author, '') NOT IN (SELECT value FROM json_each(:bots))
+      AND (
+          s.unlinked_at IS NOT NULL
+          OR EXISTS (SELECT 1 FROM item_subjects l WHERE l.subject_key = s.subject_key)
+          OR EXISTS (SELECT 1 FROM items i WHERE i.pr = s.subject_key)
+          OR s.author LIKE '%[bot]' AND EXISTS (
+              SELECT 1 FROM items i
+              WHERE i.subject_key = s.subject_key AND json_extract(i.extra, '$.trusted') = 1
+          )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM items i
+          WHERE (i.pr = s.subject_key OR i.id IN (
+              SELECT l.item_id FROM item_subjects l WHERE l.subject_key = s.subject_key
+          )) AND (i.closed_at IS NULL OR i.closed_at >= {MERGED_AT})
+      )
+    ORDER BY since, s.subject_key
+    LIMIT :limit
+"""
+"""Work Prime shipped with no open item on the board (a2451): a PR merged in the last UNLINKED_WORK_FOR
+that a writer opened naming no item, or that named only items closed before it merged, or the app's
+own (a release, a fix) that named none, less those dropped by hand (`dismissed`). A dependency bot's
+is nobody's (BOTS). The forge's last change to a merged PR stands for its merge."""
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+UNLINKED_WORK_FOR = timedelta(days=2)
+"""How long a merged PR that named no open item stays under NEEDS PRIME: a day there, then a day under
+NEEDS YOU once it escalates (dispatch.ESCALATE_AFTER)."""
 TOUCHED = """
     SELECT 1 FROM events WHERE item_id = :id AND actor NOT IN (:intake, 'desk') LIMIT 1
 """
@@ -271,6 +305,15 @@ def unlinked(conn: sqlite3.Connection, limit: int = -1) -> list[dict[str, Any]]:
     """The open PRs a writer opened that no item names, oldest first, at most `limit`
     (-1: all)."""
     return [dict(row) for row in conn.execute(UNLINKED, {"limit": limit})]
+
+
+def unlinked_work(conn: sqlite3.Connection, limit: int = -1) -> list[dict[str, Any]]:
+    """The PRs merged in the last UNLINKED_WORK_FOR, by the Desk's clock, that named no open item
+    (UNLINKED_WORK), oldest first, at most `limit` (-1: all)."""
+    now = datetime.strptime(store.now(), STAMP).replace(tzinfo=UTC)
+    since = (now - UNLINKED_WORK_FOR).strftime(STAMP)
+    found = conn.execute(UNLINKED_WORK, {"since": since, "bots": json.dumps(list(BOTS)), "limit": limit})
+    return [dict(row) for row in found]
 
 
 def _unlinked(item: IntakeItem) -> bool:

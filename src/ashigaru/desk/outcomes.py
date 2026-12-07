@@ -216,13 +216,13 @@ def _clock(stamp: str) -> str:
 
 
 def step(row: dict[str, Any], now: str, red: frozenset[str] = frozenset()) -> str | None:
-    """NEXT: the one next step. A blocker, else a landed PR to wrap (or wrapping on its seat), else a
-    PR in `red` (its CI failed), else its `machine` flag (machines.py), else an overdue check, else the
-    item's own next, else its result."""
+    """NEXT: the one next step. A blocker, else a landed PR to wrap (or wrapping on its seat; with no
+    seat, Prime's to close), else a PR in `red` (its CI failed), else its `machine` flag (machines.py),
+    else an overdue check, else the item's own next, else its result."""
     if row["state"] == State.BLOCKED:
         return f"blocked: {row['blocked_reason']}" if row.get("blocked_reason") else "blocked"
     if row.get("landed_at") and row["state"] not in CLOSED:
-        return "landed: wrapping" if row.get("wrap") else "landed: wrap it"
+        return _landed(row)
     if row.get("pr") in red:
         return f"{row['pr']} CI red"
     if row.get("machine"):
@@ -231,6 +231,13 @@ def step(row: dict[str, Any], now: str, red: frozenset[str] = frozenset()) -> st
     if after and after < now and row["state"] in (State.ASSIGNED, State.WORKING):
         return f"overdue since {_clock(after)}"
     return row.get("next") or row.get("result")
+
+
+def _landed(row: dict[str, Any]) -> str:
+    """NEXT of a landed item: its wrap, or with no seat to wrap, Prime's to close (a2451)."""
+    if row.get("wrap"):
+        return "landed: wrapping"
+    return "landed: wrap it" if row.get("seat") else "landed: Prime to close"
 
 
 def needs_you(row: dict[str, Any]) -> bool:
