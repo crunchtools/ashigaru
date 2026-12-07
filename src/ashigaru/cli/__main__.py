@@ -403,7 +403,7 @@ def parser() -> argparse.ArgumentParser:
         "--force",
         action="store_true",
         help="skip the idle and CC-DONE checks; not the clear, unless the seat is down; with --reason, "
-        "an open PR",
+        "an open PR or own subject",
     )
     wrap.add_argument("--reason", help="why the item closes with its PR or own subject open (needs --force)")
 
