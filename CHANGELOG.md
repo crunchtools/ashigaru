@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.1] - 2026-12-07
+
+### Fixed
+
+- An item sent back to open work (queued, assigned, working or blocked) no longer keeps an old "landed" mark, so the board stops asking to wrap a seat that is working it; Prime can also clear the mark by hand with `ashigaru update --clear landed_at`.
+
 ## [7.8.0] - 2026-12-07
 
 ### Changed
