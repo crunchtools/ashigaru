@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.2] - 2026-12-07
+
+### Fixed
+
+- The Desk no longer marks a seat's work as landed because an earlier pull request for it merged while the item's current pull request is still open; it lands when its own pull request merges.
+
 ## [7.8.1] - 2026-12-07
 
 ### Fixed
