@@ -78,9 +78,14 @@ CLEARABLE = (
 def _force_open_pr(command: argparse.ArgumentParser) -> None:
     """`--force --reason` on a close: the one way past 409 pr-open, the reason kept in the item's note."""
     command.add_argument(
-        "--force", action="store_true", default=None, help="close with its PR open; needs --reason"
+        "--force",
+        action="store_true",
+        default=None,
+        help="close with its PR or own subject open; needs --reason",
     )
-    command.add_argument("--reason", help="why the item closes with its PR open, kept in its note")
+    command.add_argument(
+        "--reason", help="why the item closes with its PR or own subject open, kept in its note"
+    )
 
 
 def _if_version(command: argparse.ArgumentParser) -> None:
@@ -400,7 +405,7 @@ def parser() -> argparse.ArgumentParser:
         help="skip the idle and CC-DONE checks; not the clear, unless the seat is down; with --reason, "
         "an open PR",
     )
-    wrap.add_argument("--reason", help="why the item closes with its PR open (needs --force)")
+    wrap.add_argument("--reason", help="why the item closes with its PR or own subject open (needs --force)")
 
     _dismiss_command(sub, common)
     _seat_commands(sub, common)
