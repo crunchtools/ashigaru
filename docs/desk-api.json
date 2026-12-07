@@ -2444,7 +2444,7 @@
                 "type": "null"
               }
             ],
-            "description": "Close with the PR open; needs `reason`.",
+            "description": "Close with the PR or own subject open; needs `reason`.",
             "title": "Force"
           },
           "kind": {

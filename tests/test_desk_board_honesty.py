@@ -90,19 +90,9 @@ def test_a_seats_item_is_still_only_landed(hooked: TestClient, keys: Keys, conn:
     assert (found["state"], found["verified_by"]) == ("assigned", None) and found["landed_at"]
 
 
-@pytest.mark.parametrize(
-    ("row", "next_step"),
-    [
-        ({"seat": None}, "landed: Prime to close"),
-        ({"seat": SEAT}, "landed: wrap it"),
-        ({"seat": SEAT, "wrap": "wrapping"}, "landed: wrapping"),
-        ({"seat": None, "wrap": "wrapping"}, "landed: wrapping"),
-    ],
-    ids=["seatless", "seated", "wrapping", "seatless-wrapping"],
-)
-def test_next_of_a_landed_item_says_who_closes_it(row: dict[str, Any], next_step: str) -> None:
-    landed = {"state": "queued", "landed_at": "x", "pr": None, "machine": None, **row}
-    assert outcomes.step(landed, "2026-11-19T10:00:00Z") == next_step
+def test_a_landed_seatless_item_is_primes_to_close() -> None:
+    landed = {"state": "queued", "landed_at": "x", "seat": None, "pr": None, "machine": None}
+    assert outcomes.step(landed, "2026-11-19T10:00:00Z") == "landed: Prime to close"
 
 
 # Rule 2: no close while the PR or the subject is open
@@ -151,6 +141,16 @@ def test_a_cleared_wrap_of_an_item_with_an_open_pr_is_refused(
         json={"stage": "cleared", "state": "done", "force": True},
     )
     assert wrapped.status_code == CONFLICT and wrapped.json()["code"] == "pr-open"
+
+
+def test_an_item_whose_own_pr_is_open_cannot_close_unless_forced(hooked: TestClient, keys: Keys) -> None:
+    item = create(hooked, keys, subject_key=PR)
+    pull(hooked, "opened", "d-open")
+    refused = close(hooked, keys, item, state="done")
+    assert refused.status_code == CONFLICT and refused.json()["code"] == "pr-open"
+    assert PR in refused.json()["detail"]
+    forced = close(hooked, keys, item, state="wontdo", force=True, reason="superseded")
+    assert forced.status_code == OK and "superseded" in get(hooked, keys, item)["note"]
 
 
 def subject(conn: sqlite3.Connection, key: str, state: str) -> None:

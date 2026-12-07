@@ -310,7 +310,9 @@ class ItemPatch(_Fields):
     or wontdo while the item's PR or own subject is open is refused (pr-open) unless `force` comes
     with a `reason`, which is appended to the note; neither is stored."""
 
-    force: bool | None = Field(default=None, description="Close with the PR open; needs `reason`.")
+    force: bool | None = Field(
+        default=None, description="Close with the PR or own subject open; needs `reason`."
+    )
     reason: str | None = Field(
         default=None, description="Why the item closes with its PR open; kept in its note."
     )
