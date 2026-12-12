@@ -422,7 +422,8 @@ def _settled(
 
 
 def stranded(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[str, str]]:
-    """Each version untagged for GRACE, the oldest first, as `{repo, version, since}`."""
+    """Each version untagged for GRACE whose release is not in flight (`_held`), the oldest first, as
+    `{repo, version, since}`."""
     return [
         {"repo": repo, "version": version, "since": first}
         for repo, version, first in _past_grace(
