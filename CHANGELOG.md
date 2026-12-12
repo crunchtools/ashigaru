@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.3] - 2026-12-12
+
+### Fixed
+
+- A merged pull request that names finished work, such as the release pull request sdlc opens for an item whose own pull request already landed, now counts as that item's work instead of raising an "A PR names no item" card for Prime.
+- The Desk no longer raises "A seat went silent" or a stale-hold card for Josui Prime's own conversation with Scott, which sits idle between his messages by design. Every worker seat keeps its silence alarm.
+- The Desk no longer files a "release has no tag" item for a version whose release is still in flight: it waits while the release is leased, and for three hours after its release PR merges while the landing run builds and tags it, and files only once the release has stalled.
+
 ## [7.8.2] - 2026-12-07
 
 ### Fixed
