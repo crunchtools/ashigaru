@@ -571,12 +571,14 @@ def test_an_action_from_the_item_page_returns_to_the_item_page(
 
 @pytest.fixture
 def untagged(conn: sqlite3.Connection, desk: dict[str, str]) -> dict[str, str]:
-    """Version 1.4.0 of o/r is untagged past its grace, and an item's release lease named it."""
+    """Version 1.4.0 of o/r is untagged past its grace, and an item's release lease named it, then ended
+    without merging: a release in flight holds its version."""
     first_seen = (datetime.now(UTC) - releases.GRACE - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
     item_id = desk["queued"]
     with store.transaction(conn):
         store.set_mark(conn, releases.UNTAGGED, json.dumps({"o/r": {"1.4.0": first_seen}}), "desk")
-        releases.start(conn, "o/r", "1.4.0", item_id, "Josui Prime")
+        lease = releases.start(conn, "o/r", "1.4.0", item_id, "Josui Prime")
+        releases.end(conn, lease["id"], "Josui Prime", "closed")
     return {"id": item_id, "repo": "o/r", "version": "1.4.0"}
 
 

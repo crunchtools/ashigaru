@@ -138,13 +138,70 @@ def test_its_task_names_the_release_that_leased_it(conn: sqlite3.Connection, db:
     seen(conn)
     with store.transaction(conn):
         parent = store.insert_item(conn, {"task": "ship it", "repo": REPO, "state": "done"}, "test")
-    releases.take(conn, {"repo": REPO, "version": "2.0.0", "item": parent}, "test")
+    lease = releases.take(conn, {"repo": REPO, "version": "2.0.0", "item": parent}, "test")
+    with store.transaction(conn):
+        releases.end(conn, lease["id"], "test", "closed")
     forge = ReleasingForge(shelves={REPO: Releases("## [2.0.0]\n", frozenset())})
     sweeping(db, forge)
     again(conn, db, forge)
     item = stranded(conn) or {}
     assert f"the release {parent} leased" in item["task"]
     assert item["extra"]["leased_by"] == parent
+
+
+def leased(conn: sqlite3.Connection, version: str = "2.0.0") -> dict[str, Any]:
+    with store.transaction(conn):
+        parent = store.insert_item(conn, {"task": "ship it", "repo": REPO, "state": "done"}, "test")
+    return releases.take(conn, {"repo": REPO, "version": version, "item": parent}, "test")
+
+
+def ended(conn: sqlite3.Connection, lease: dict[str, Any], why: str, ago: timedelta = timedelta()) -> None:
+    at = (datetime.now(UTC) - ago).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute("UPDATE releases SET ended_at = ?, ended_why = ? WHERE id = ?", (at, why, lease["id"]))
+
+
+def test_a_release_in_flight_holds_its_version_however_long_it_runs(
+    conn: sqlite3.Connection, db: Path
+) -> None:
+    seen(conn)
+    leased(conn)
+    forge = ReleasingForge(shelves={REPO: Releases("## [2.0.0]\n", frozenset())})
+    sweeping(db, forge)
+    again(conn, db, forge)
+    assert stranded(conn) is None, "its release PR is open or its run is building"
+    assert untagged_rows(conn, hours=24) == [], "nor does the Item page offer to release it"
+
+
+def test_a_release_just_merged_holds_its_version_while_it_lands(conn: sqlite3.Connection, db: Path) -> None:
+    seen(conn)
+    ended(conn, leased(conn), "merged", releases.LANDING - timedelta(minutes=5))
+    forge = ReleasingForge(shelves={REPO: Releases("## [2.0.0]\n", frozenset())})
+    sweeping(db, forge)
+    again(conn, db, forge)
+    assert stranded(conn) is None, "the landing run tags it"
+    conn.execute("UPDATE releases SET ended_at = '2000-01-01T00:00:00Z'")
+    again(conn, db, forge)
+    assert (stranded(conn) or {})["state"] == "queued", "merged LANDING ago and still untagged: stalled"
+
+
+@pytest.mark.parametrize("why", ["closed", "dispatch-failed"])
+def test_a_release_that_ended_unmerged_holds_nothing(conn: sqlite3.Connection, db: Path, why: str) -> None:
+    seen(conn)
+    ended(conn, leased(conn), why)
+    forge = ReleasingForge(shelves={REPO: Releases("## [2.0.0]\n", frozenset())})
+    sweeping(db, forge)
+    again(conn, db, forge)
+    assert (stranded(conn) or {})["state"] == "queued"
+
+
+def test_a_lease_holds_only_its_own_version(conn: sqlite3.Connection, db: Path) -> None:
+    seen(conn)
+    leased(conn, "v2.0.1")
+    forge = ReleasingForge(shelves={REPO: Releases("## [2.0.1]\n## [2.0.0]\n", frozenset())})
+    sweeping(db, forge)
+    again(conn, db, forge)
+    assert stranded(conn, "2.0.1") is None, "a lease names its version with or without the v"
+    assert (stranded(conn, "2.0.0") or {})["state"] == "queued"
 
 
 def test_it_checks_once_an_hour_and_keeps_when_it_first_saw_a_version(

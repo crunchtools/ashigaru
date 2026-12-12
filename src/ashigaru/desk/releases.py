@@ -26,10 +26,12 @@ version is merged but not released. Once every CHECK_EVERY, a sweep run reads ea
 in the last ACTIVE (a subject, or an item's repo) back from the forge: its default branch CHANGELOG.md
 and its tags. A version heading above the newest tagged one, with neither `v<version>` nor
 `<version>` as a tag, is untagged; a gap below a tagged release is history. Once it has been untagged
-for GRACE, so a tag the release job is about to push is not flagged, the check opens Prime's work
-item for it (`_strand`): auto, in the `prime` lane, size S, keyed `owner/repo@version` so there is
-one per version. A later check that finds the tag closes it done (`tagged`), and one that finds a
-newer version tagged instead closes it done too (`superseded`): there is nothing left to finish.
+for GRACE, so a tag the release job is about to push is not flagged, and no release of it is in flight
+(`_held`: its lease is held, or merged less than LANDING ago, its landing run still building), the check
+opens Prime's work item for it (`_strand`): auto, in the `prime` lane, size S, keyed
+`owner/repo@version` so there is one per version. A later check that finds the tag closes it done
+(`tagged`), and one that finds a newer version tagged instead closes it done too (`superseded`): there
+is nothing left to finish.
 
 What it found lives in the UNTAGGED mark, `{repo: {version: first seen}}`: a repo the forge could not
 read keeps what it had, and a repo no longer active is dropped. The forge is only read, never
@@ -56,6 +58,16 @@ CHECK_EVERY = timedelta(hours=1)
 """How often a sweep run checks: each check reads every active repo's CHANGELOG and tags."""
 GRACE = timedelta(hours=1)
 """How long a version may be untagged before Prime gets an item for it: the release job tags in minutes."""
+LANDING = timedelta(hours=3)
+"""How long after its lease ends merged a version may stay untagged: the landing run builds and tags it,
+which has taken an hour and a half."""
+HELD = """
+    SELECT 1 FROM releases
+    WHERE repo = :repo AND version IN (:version, 'v' || :version)
+      AND (ended_at IS NULL OR ended_why = 'merged' AND ended_at > :since)
+    LIMIT 1
+"""
+"""A release of the version in flight: its lease held, or ended merged since `:since`."""
 SIZE = 3
 """A stranded version's item is an S: find why the job did not tag, then tag it or cut it again."""
 SOURCE = "releases"
@@ -331,7 +343,7 @@ def check(conn: sqlite3.Connection, read: Read, started: datetime, errors: list[
         store.set_mark(conn, UNTAGGED, json.dumps(found, sort_keys=True), "desk")
         store.set_mark(conn, CHECKED, stamp, "desk")
         _settled(conn, found, tagged, errors)
-        for repo, version, _first in _past_grace(found, started):
+        for repo, version, _first in _past_grace(conn, found, started):
             _strand(conn, repo, version)
 
 
@@ -340,16 +352,26 @@ def key(repo: str, version: str) -> str:
     return f"{repo.lower()}@{version}"
 
 
-def _past_grace(found: dict[str, dict[str, str]], now: datetime) -> list[tuple[str, str, str]]:
-    """`(repo, version, first seen)` of each version untagged for GRACE, the oldest first."""
+def _past_grace(
+    conn: sqlite3.Connection, found: dict[str, dict[str, str]], now: datetime
+) -> list[tuple[str, str, str]]:
+    """`(repo, version, first seen)` of each version untagged for GRACE whose release is not in flight
+    (`_held`), the oldest first."""
     since = _stamp(now - GRACE)
     rows = [
         (first, repo, version)
         for repo, versions in found.items()
         for version, first in versions.items()
-        if first <= since
+        if first <= since and not _held(conn, repo, version, now)
     ]
     return [(repo, version, first) for first, repo, version in sorted(rows)]
+
+
+def _held(conn: sqlite3.Connection, repo: str, version: str, now: datetime) -> bool:
+    """A release of the version is in flight: its lease is held, or ended merged less than LANDING ago.
+    A lease that ended any other way (closed, dispatch-failed) holds nothing: that release stalled."""
+    params = {"repo": repo.lower(), "version": version, "since": _stamp(now - LANDING)}
+    return conn.execute(HELD, params).fetchone() is not None
 
 
 def _strand(conn: sqlite3.Connection, repo: str, version: str) -> None:
@@ -400,10 +422,13 @@ def _settled(
 
 
 def stranded(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[str, str]]:
-    """Each version untagged for GRACE, the oldest first, as `{repo, version, since}`."""
+    """Each version untagged for GRACE whose release is not in flight (`_held`), the oldest first, as
+    `{repo, version, since}`."""
     return [
         {"repo": repo, "version": version, "since": first}
-        for repo, version, first in _past_grace(store.json_mark(conn, UNTAGGED), now or datetime.now(UTC))
+        for repo, version, first in _past_grace(
+            conn, store.json_mark(conn, UNTAGGED), now or datetime.now(UTC)
+        )
     ]
 
 
