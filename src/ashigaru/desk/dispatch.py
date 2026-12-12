@@ -732,14 +732,18 @@ def _wrap_due(
     conn: sqlite3.Connection, name: str, own: Own | None, at: datetime
 ) -> tuple[dict[str, Any], str] | None:
     """The idle seat's auto item and what its wrap needs next, or None: `cc` for one landed and not yet
-    wrapped, `clear` for one whose CC-DONE asked the /clear CLEAR_GRACE ago, in the session that
-    took it (a /clear that has landed is the new session's to close: `_cleared`)."""
+    wrapped, `wrapped` for one whose CC-DONE came in before the Desk sent /cc seat (Prime's own wrap
+    sent it), `clear` for one whose CC-DONE asked the /clear CLEAR_GRACE ago, in the session that
+    took it (a /clear that has landed is the new session's to close: `_cleared`). A landed item a
+    previous session took is not this one's to wrap (a2519)."""
     found = _held_idle(conn, name, own)
     if found is None:
         return None
     seat, item = found
     if item["wrap"] is None and item["landed_at"] and item["state"] != State.ABANDONED:
-        return item, "cc"
+        if item["epoch"] is not None and item["epoch"] != seat["epoch"]:
+            return None
+        return item, "wrapped" if item["memorized"] else "cc"
     asked = item["extra"].get(CLEAR_REQUESTED)
     if (
         item["wrap"] == Wrap.CLEAR_REQUESTED
@@ -759,7 +763,10 @@ def self_wrap(
     `next` answers with the /cc seat brief; its CC-DONE asks the /clear (`clear_request`), and
     CLEAR_GRACE later the item comes back with `clear`, which `next` answers with `clear` for the hook
     to type /clear; the new session closes it (`_cleared`). Asked again until the /clear lands, so a
-    refused one is tried again. Reads first, so a seat with no wrap due costs no write lock."""
+    refused one is tried again. One whose CC-DONE is in already moves to `wrapping` with no brief:
+    Prime's wrap sent /cc seat and types the /clear, and a second /cc seat would wake the session
+    that /clear starts about an item no longer its own (a2519). Reads first, so a seat with no wrap
+    due costs no write lock."""
     when = at or datetime.now(UTC)
     found = _wrap_due(conn, name, own, when)
     if found is None:
@@ -768,10 +775,12 @@ def self_wrap(
         return {**found[0], "clear": True}
     with store.transaction(conn):
         found = _wrap_due(conn, name, own, when)
-        if found is None or found[1] != "cc":
+        if found is None or found[1] == "clear":
             return None
         item = found[0]
         store.update_item(conn, item["id"], {"wrap": Wrap.WRAPPING}, "desk", SELF_WRAP)
+        if found[1] == "wrapped":
+            return None
         return {**(store.get_item(conn, item["id"]) or item), "wrap_brief": True}
 
 
