@@ -981,6 +981,52 @@ def test_a_wrap_brief_for_a_client_that_has_gone_is_handed_back(
     assert next_item(client, keys, MINE).json()["brief"].startswith(f"[{work}] landed")
 
 
+def test_prime_wrapping_a_landed_item_sends_no_second_cc_seat_to_be_woken_after_the_clear(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """a2519: Prime sent /cc seat and recorded the CC-DONE before the seat's `next` asked; the Desk only
+    marks the wrap, so no /cc seat brief is left to wake the session Prime's /clear starts, which
+    is handed nothing about the item, and Prime's wrap closes it."""
+    seat(conn, MINE)
+    switch(client, keys, "on")
+    body = {"session_id": "s1", "source": "startup"}
+    epoch = client.post(f"/v1/seats/{MINE}/session", headers=keys[MINE], json=body).json()["epoch"]
+    own = {**keys[MINE], "X-Ashigaru-Epoch": str(epoch)}
+    work = item(client, keys, lane="exedore-max")
+    assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=own).json()["item"]["id"] == work
+    second = item(client, keys, lane="exedore-max")
+    landed(conn, work)
+    done = client.post(f"/v1/items/{work}/report", headers=keys[JOSUI], json={"verb": "CC-DONE"}).json()
+    assert (done["wrap"], done["memorized"]) == (None, True)
+    assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=own).status_code == NO_CONTENT
+    found = store.get_item(conn, work)
+    assert found is not None and (found["wrap"], found["seat"]) == ("wrapping", MINE)
+
+    body = {"session_id": "s2", "source": "clear"}
+    epoch = client.post(f"/v1/seats/{MINE}/session", headers=keys[MINE], json=body).json()["epoch"]
+    own = {**keys[MINE], "X-Ashigaru-Epoch": str(epoch)}
+    assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=own).status_code == NO_CONTENT
+    wrap = {"stage": "cleared", "state": "done"}
+    assert client.post(f"/v1/items/{work}/wrap", headers=keys[JOSUI], json=wrap).status_code == OK
+    assert client.post(f"/v1/seats/{MINE}/next?wait=0", headers=own).json()["item"]["id"] == second
+
+
+def test_a_landed_item_a_previous_session_took_is_not_wrapped_by_this_one(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """a2519: /cc seat goes only to the session that took the item."""
+    seat(conn, MINE)
+    switch(client, keys, "on")
+    work = item(client, keys, lane="exedore-max")
+    assert next_item(client, keys, MINE).json()["item"]["id"] == work
+    landed(conn, work)
+    conn.execute("UPDATE items SET epoch = 1 WHERE id = ?", (work,))
+    conn.execute("UPDATE seats SET epoch = 2, session_id = 's2' WHERE name = ?", (MINE,))
+    assert dispatch.self_wrap(conn, MINE) is None
+    found = store.get_item(conn, work)
+    assert found is not None and found["wrap"] is None
+
+
 def clear_due(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> str:
     """A seat whose landed item's CC-DONE asked its /clear CLEAR_GRACE ago, and a second item queued."""
     seat(conn, MINE)
