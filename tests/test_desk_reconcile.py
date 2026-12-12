@@ -228,3 +228,27 @@ def test_last_words_with_no_turn_end_age_from_when_they_were_said(conn: sqlite3.
     conn.execute("UPDATE seats SET said_at = ? WHERE name = 'new'", (ago(hours=1),))
     assert reconciling(db)["words"] == 1
     assert (row(conn, "old")["said"], row(conn, "new")["said"]) == (None, "Done.")
+
+
+def test_josui_primes_own_seat_is_never_flagged_silent_and_the_others_still_are(
+    conn: sqlite3.Connection, db: Path
+) -> None:
+    seat(conn, JOSUI, ago(hours=12), status="busy", item="w1", owner=store.MANUAL_OWNER)
+    seat(conn, SEAT, ago(minutes=80), status="busy", item="w2")
+    assert reconciling(db)["silent"] == 1
+    assert row(conn, JOSUI)["silent_since"] is None and row(conn, SEAT)["silent_since"]
+
+
+def test_josui_primes_manual_session_is_never_a_silent_or_stale_row(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, db: Path
+) -> None:
+    dispatch.report_seat(conn, JOSUI, {"turn": "active", "task": "manual session"}, JOSUI)
+    dispatch.report_seat(conn, JOSUI, {"turn": "idle"}, JOSUI)
+    held = row(conn, JOSUI)["item"]
+    conn.execute(
+        "UPDATE seats SET updated_at = ?, silent_since = ?, lease_until = ? WHERE name = ?",
+        (ago(hours=25), ago(hours=24), ago(hours=25), JOSUI),
+    )  # flagged before Prime was exempt, and idle past STALE_SEAT
+    board = client.get("/v1/status", headers=keys[SEAT]).json()  # Prime's own request would renew its lease
+    rows = board["needs_you"] + board["prime"]
+    assert not [need for need in rows if need["work"] == held or need.get("seat") == JOSUI]
