@@ -15,7 +15,8 @@ hook will ever end. Every EVERY seconds, and at startup, one run:
    STALE_SEAT, as a /clear would have;
 3. flags a busy seat whose row has not been written for SILENT: `silent_since` says
    since when, and any write to the seat clears it. Like (1), it waits until the
-   Desk has been up for SILENT;
+   Desk has been up for SILENT. Josui Prime's seat is never flagged: it idles on
+   its own session between Scott's messages by design (a2516);
 4. ends the session of a seat whose lease ran out STALE_SEAT ago (dispatch.end_session):
    a new epoch fences the old session out, Josui's work it held goes back to the
    queue, and the seat is missing until a new session starts. A lease runs out LEASE
@@ -82,9 +83,10 @@ WIPE_WORDS = """
 """
 FLAG_SILENT = """
     UPDATE seats SET silent_since = :now
-    WHERE status = 'busy' AND silent_since IS NULL AND updated_at < :quiet
+    WHERE status = 'busy' AND silent_since IS NULL AND updated_at < :quiet AND name != :prime
 """
-"""Leaves `updated_at` alone, like the others: the flag is the Desk's, not a write by the seat."""
+"""Leaves `updated_at` alone, like the others: the flag is the Desk's, not a write by the seat. Prime's
+seat is quiet between Scott's messages by design, never silent."""
 LAPSED = """
     SELECT name FROM seats
     WHERE max(lease_until, :started) < :horizon
@@ -151,7 +153,9 @@ def run(db_path: str, settings: Settings, started: datetime | None = None) -> di
             dropped = conn.execute(DROP_TASKS, {"stale": _stamp(now - STALE_SEAT)}).rowcount
             wiped = conn.execute(WIPE_WORDS, {"expired": _stamp(now - WORDS_TTL)}).rowcount
             flagged = (
-                conn.execute(FLAG_SILENT, {"now": _stamp(now), "quiet": _stamp(quiet)}).rowcount
+                conn.execute(
+                    FLAG_SILENT, {"now": _stamp(now), "quiet": _stamp(quiet), "prime": dispatch.PRIME_SEAT}
+                ).rowcount
                 if started is None or started <= quiet
                 else 0
             )

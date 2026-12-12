@@ -1865,7 +1865,8 @@ def _settle(conn: sqlite3.Connection) -> None:
 def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
     """`ashigaru status`, the board a person reads: each busy seat with its work in full, its light and
     Now line (health.py), the free and missing seats by name, the tally, and NEEDS YOU: each manual seat
-    idle on what it last said, then auto work stuck on its seat, then each other busy seat gone silent,
+    idle on what it last said, then auto work stuck on its seat, then each other busy seat gone silent
+    (never Josui Prime's, idle on its own session between Scott's messages by design: a2516),
     then every blocked item, then subjects held for his approval, outsiders' subjects, and writers' PRs
     that name no item (`unlinked`), and PRs merged naming no open item, Prime's above all (`unlinked`
     too, as unlinked Prime work: intake.unlinked_work), each routed by who acts on it (`route`): Scott's
@@ -1891,7 +1892,7 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
             "since": row["updated_at"],
         }
         for row in roster
-        if row["owner"] and row["turn"] == Turn.IDLE and row["missing"]
+        if row["owner"] and row["turn"] == Turn.IDLE and row["missing"] and row["name"] != PRIME_SEAT
     ]
     listed = {row["seat"] for row in needs}
     needs += [_stuck_seat(row) for row in busy if row["health"] == Health.STUCK and row["seat"] not in listed]
@@ -1899,7 +1900,7 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
     needs += [
         _silent_seat(row, found)
         for row, found in zip(working, busy, strict=True)
-        if row["silent_since"] and row["name"] not in listed
+        if row["silent_since"] and row["name"] not in listed | {PRIME_SEAT}
     ]
     blocked = [store.decode(item) for item in conn.execute(NEEDS_YOU, {"limit": QUEUE_LIMIT})]
     served.attach(conn, catalogue.annotate(conn, blocked))
