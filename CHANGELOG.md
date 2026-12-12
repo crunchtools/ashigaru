@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.4] - 2026-12-12
+
+### Fixed
+
+- A worker that Prime has just wrapped up and cleared is no longer woken in its fresh session about the job it finished. When Prime wraps a finished job itself, the Desk no longer sends the worker a second wrap-up request, which used to arrive after the clear and fail.
+
 ## [7.8.3] - 2026-12-12
 
 ### Fixed
