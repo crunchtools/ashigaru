@@ -103,15 +103,20 @@ UNLINKED_WORK = f"""
           SELECT 1 FROM items i
           WHERE (i.pr = s.subject_key OR i.id IN (
               SELECT l.item_id FROM item_subjects l WHERE l.subject_key = s.subject_key
-          )) AND (i.closed_at IS NULL OR i.closed_at >= {MERGED_AT})
+          )) AND (
+              i.closed_at IS NULL OR i.closed_at >= {MERGED_AT}
+              OR coalesce(i.subject_key, '') != s.subject_key
+          )
       )
     ORDER BY since, s.subject_key
     LIMIT :limit
 """
 """Work Prime shipped with no open item on the board (a2451): a PR merged in the last UNLINKED_WORK_FOR
-that a writer opened naming no item, or that named only items closed before it merged, or the app's
-own (a release, a fix) that named none, less those dropped by hand (`dismissed`). A dependency bot's
-is nobody's (BOTS). The forge's last change to a merged PR stands for its merge."""
+that a writer opened naming no item, or whose own item (a stranger's, a bot's) closed before it
+merged, or the app's own (a release, a fix) that named none, less those dropped by hand (`dismissed`).
+A PR linked to an item it named is that item's work, open or closed (a2515): sdlc's release PR names
+an item the Desk closed when the item's own PR landed. A dependency bot's is nobody's (BOTS). The
+forge's last change to a merged PR stands for its merge."""
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 UNLINKED_WORK_FOR = timedelta(days=2)
 """How long a merged PR that named no open item stays under NEEDS PRIME: a day there, then a day under

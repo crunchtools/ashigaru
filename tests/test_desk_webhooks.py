@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 
 import common
 from ashigaru.desk import __main__ as desk_main
-from ashigaru.desk import ci, dispatch, intake, store, webhooks
+from ashigaru.desk import ci, dispatch, intake, store, subjects, webhooks
 from ashigaru.desk.api import create_app
 from ashigaru.desk.forges import FORGES, CIUpdate, github
 from ashigaru.desk.model import Verdict
@@ -1413,6 +1413,23 @@ def test_a_trusted_follow_up_naming_a_closed_item_is_linked_not_queued(
     assert (found["state"], found["pr"]) == ("done", pr)
     assert intake.by_pr(conn, PR_KEY) == work
     assert [event["patch"] for event in store.events(conn, work)][-1] == {"linked": PR_KEY}
+
+
+@pytest.mark.parametrize("repo", [REPO, "crunchtools/rhel10-bootc-workstation"])
+def test_the_apps_release_pr_naming_a_closed_item_merges_as_its_work_not_unlinked(
+    trusting_the_bot: TestClient, conn: sqlite3.Connection, repo: str
+) -> None:
+    """`sdlc release --item aN` after aN's own PR landed and closed it (a2515): linked, still closed."""
+    work = seated(conn, seat=None, state="done", closed_at="2026-01-01T00:00:00Z", repo=repo, pr=f"{repo}#7")
+    title, body, ref = f"chore: release 0.33.6 ({work})", f"Ashigaru-Item: {work}", "ashigaru/release-0.33.6"
+    deliver(trusting_the_bot, "pull_request", seat_pr(by=BOT, body=body, ref=ref, title=title), "d-1")
+    merged = seat_pr("closed", by=BOT, body=body, ref=ref, title=title, state="closed", merged=True)
+    deliver(trusting_the_bot, "pull_request", merged, "d-2")
+    found = store.get_item(conn, work) or {}
+    assert all_items(conn) == [work] and (found["state"], found["pr"]) == ("done", f"{repo}#7")
+    assert intake.by_pr(conn, PR_KEY) == work
+    assert (subjects.get(conn, PR_KEY) or {})["state"] == "merged"
+    assert intake.unlinked_work(conn) == []
 
 
 def test_an_open_item_beats_a_closed_one_named_first(trusting: TestClient, conn: sqlite3.Connection) -> None:
