@@ -263,12 +263,28 @@ def test_an_open_unlinked_pr_is_not_work_yet(
     assert shown(conn) == [] and [row["subject_key"] for row in intake.unlinked(conn)] == [PR]
 
 
-def test_a_pr_linked_only_to_an_item_closed_before_the_merge_shows(
+def test_a_pr_that_named_an_item_closed_before_the_merge_is_its_work_not_unlinked(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """sdlc's release PR names an item the Desk closed when the item's own PR landed (a2515)."""
+    clock(monkeypatch, at(0.5))
+    put(conn, PR, title="chore: release 0.33.6 (a1)")
+    put(conn, OTHER, author="ashigaru-crunchtools-com[bot]")
+    named(conn, PR, state="done", closed_at=at(-1))
+    named(conn, OTHER, state="done", closed_at=at(-1))
+    assert shown(conn) == []
+
+
+def test_a_pr_whose_own_item_closed_before_the_merge_shows(
     conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock(monkeypatch, at(0.5))
     put(conn, PR)
-    named(conn, PR, state="done", closed_at=at(-1))
+    with store.transaction(conn):
+        store.insert_item(
+            conn, {"task": "t", "state": "wontdo", "closed_at": at(-1), "subject_key": PR}, "test"
+        )
+    assert intake.by_pr(conn, PR) is not None
     assert shown(conn) == [PR]
 
 
