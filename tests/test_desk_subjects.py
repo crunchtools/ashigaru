@@ -114,6 +114,28 @@ def test_a_blocked_item_whose_pr_merged_stays_unlanded_across_settles(
     assert conn.execute(subjects.DUE, due).fetchone() is None
 
 
+def test_a_blocked_seatless_auto_item_is_untouched_when_its_subject_merges_or_closes(
+    hooked: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """a2581: blocked is never PARKED, so settling neither closes nor lands a seatless auto item."""
+    merged = create(hooked, keys, subject_key=PR, state="blocked")
+    closed = create(hooked, keys, subject_key="crunchtools/ashigaru#192", state="blocked")
+    merge(hooked)
+    pull(hooked, "closed", "d-close", number=192, state="closed")
+    with store.transaction(conn):
+        assert subjects.settle(conn) == []
+    for item in (merged, closed):
+        found = get(hooked, keys, item)
+        assert (found["state"], found["result"], found["verified_by"], found["landed_at"]) == (
+            "blocked",
+            None,
+            None,
+            None,
+        )
+    due = {"key": None, "actor": subjects.ACTOR, "source": subjects.SOURCE}
+    assert conn.execute(subjects.DUE, due).fetchone() is None
+
+
 def test_a_queued_manual_item_nobody_started_closes_with_its_subject_and_lands_on_its_pr(
     hooked: TestClient, keys: Keys
 ) -> None:
