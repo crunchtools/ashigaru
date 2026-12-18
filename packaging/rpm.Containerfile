@@ -8,6 +8,8 @@
 # copied tree, where build.sh takes it from `git archive`.
 # Each target's build root, pinned by digest so the image a check judged is the
 # one it names (constitution S2); TARGET picks one, and Renovate moves the pins.
+# rpm.yml builds each release on these same lines, so keep the `FROM <image>@sha256:...
+# AS root-<target>` shape it reads.
 # The roots come from sdlc's daily mirror of registry.fedoraproject.org/fedora
 # and quay.io/centos/centos (same digests): upstream drops an old digest soon
 # after a retag, which broke every pull request until the pin moved (a2570).

@@ -45,6 +45,56 @@ def test_every_target_is_an_sdlc_check_on_a_digest_pinned_root() -> None:
     assert containerfile.rstrip().endswith("RUN bash /packaging/smoke-in-container.sh")
 
 
+def _build_root(cwd: Path, dist: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    """Run rpm.yml's Build root step as Actions would, in cwd."""
+    step = next(s for s in WORKFLOW["jobs"]["build"]["steps"] if s.get("id") == "root")
+    out = tmp_path / f"output-{dist}"
+    out.write_text("")
+    return subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=cwd,
+        env={"PATH": "/usr/bin:/bin", "DIST": dist, "GITHUB_OUTPUT": str(out)},
+    )
+
+
+def test_release_roots_are_the_containerfile_pins(tmp_path: Path) -> None:
+    """A release builds on the root its pull requests were checked on: rpm.yml names no image of
+    its own (Renovate's App may not write workflows) and reads each from rpm.Containerfile."""
+    build = WORKFLOW["jobs"]["build"]
+    assert build["strategy"]["matrix"] == {"dist": ["fc43", "fc45", "el10"]}
+    assert "image:" not in (ROOT / ".github" / "workflows" / "rpm.yml").read_text()
+    containerfile = (ROOT / "packaging" / "rpm.Containerfile").read_text()
+    for dist in build["strategy"]["matrix"]["dist"]:
+        result = _build_root(ROOT, dist, tmp_path)
+        assert result.returncode == 0, result.stderr
+        image = (tmp_path / f"output-{dist}").read_text().removeprefix("image=").strip()
+        assert re.fullmatch(r"quay\.io/crunchtools/\S+@sha256:[0-9a-f]{64}", image), image
+        assert f"FROM {image} AS root-{dist}\n" in containerfile
+    for step in build["steps"]:
+        if "packaging/build.sh" in step.get("run", "") or "packaging/smoke.sh" in step.get("run", ""):
+            assert step["env"]["IMAGE"] == "${{ steps.root.outputs.image }}"
+
+
+def test_a_root_pinned_by_tag_alone_fails_the_build(tmp_path: Path) -> None:
+    (tmp_path / "packaging").mkdir()
+    (tmp_path / "packaging" / "rpm.Containerfile").write_text(
+        "FROM quay.io/crunchtools/fedora:43 AS root-fc43\n"
+    )
+    result = _build_root(tmp_path, "fc43", tmp_path)
+    assert result.returncode == 1 and "pins no root-fc43 by digest" in result.stdout
+    assert (tmp_path / "output-fc43").read_text() == ""
+
+
+def test_a_build_only_dispatch_attaches_nothing() -> None:
+    build_only = WORKFLOW[True]["workflow_dispatch"]["inputs"]["build_only"]
+    assert build_only["type"] == "boolean" and build_only["default"] is False
+    assert WORKFLOW["jobs"]["publish"]["if"] == "!inputs.build_only"
+    assert "build_only" not in WORKFLOW["jobs"]["build"]["if"]
+
+
 def test_actions_are_pinned_by_commit_and_event_values_go_through_env() -> None:
     for job in WORKFLOW["jobs"].values():
         for step in job["steps"]:

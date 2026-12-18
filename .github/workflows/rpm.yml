@@ -9,7 +9,8 @@
 # then a second fresh container installs the RPMs and runs every command they
 # ship with --help (packaging/smoke.sh); on a release `ashigaru` must be one.
 # The release gets the RPMs and their SHA256SUMS, which claude-bump.yml reads
-# to move the seat image (crunchtools/claude) to the release.
+# to move the seat image (crunchtools/claude) to the release. A dispatch with
+# build-only builds and smoke-tests a tag and attaches nothing.
 # Pull requests are not built here: sdlc ci's rpm-fc43, rpm-fc45 and rpm-el10
 # checks (packaging/rpm.Containerfile) build and smoke-test them (a1790).
 # 2.x release tags are skipped: 2.x ships workflows, not a package.
@@ -29,6 +30,11 @@ on:
         description: "Release tag to rebuild and attach, e.g. v3.0.0"
         required: true
         type: string
+      build_only:
+        description: "Build and smoke-test only; attach nothing to the release"
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -43,19 +49,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Fedora roots come from sdlc's mirror, pinned to the digests
-        # packaging/rpm.Containerfile uses, so a release builds on the root
-        # its pull requests were checked on; move both together (a2587).
-        include:
-          - dist: fc43
-            image: quay.io/crunchtools/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51
-          - dist: fc45
-            image: quay.io/crunchtools/fedora:45@sha256:ec61e465dfe1564a25464c78f4ab08deea77f1fb21081bc9ad3b2ec0b43e5db3
-          - dist: el10
-            image: quay.io/centos/centos:stream10
+        # Each root is the one packaging/rpm.Containerfile pins at this tag (the
+        # Build root step), so a release builds on the root its pull requests
+        # were checked on. The pins live only there: Renovate moves Containerfile
+        # FROM lines, and its App may not write .github/workflows (a2589).
+        dist: [fc43, fc45, el10]
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      IMAGE: ${{ matrix.image }}
+      DIST: ${{ matrix.dist }}
     steps:
       - name: Check out the release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,10 +64,24 @@ jobs:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
           persist-credentials: false
 
+      - name: Build root
+        id: root
+        run: |
+          image=$(sed -n "s/^FROM \(\S*@sha256:[0-9a-f]\{64\}\) AS root-$DIST\$/\1/p" packaging/rpm.Containerfile)
+          if [ -z "$image" ]; then
+            echo "::error::packaging/rpm.Containerfile pins no root-$DIST by digest"
+            exit 1
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
       - name: Build
+        env:
+          IMAGE: ${{ steps.root.outputs.image }}
         run: packaging/build.sh "$IMAGE" rpms "$TAG"
 
       - name: Smoke-test in a fresh container
+        env:
+          IMAGE: ${{ steps.root.outputs.image }}
         run: packaging/smoke.sh "$IMAGE" rpms "${TAG:+require-cli}"
 
       - name: Keep the RPMs for the publish job
@@ -80,6 +95,7 @@ jobs:
   publish:
     name: Attach the RPMs to the release
     needs: build
+    if: "!inputs.build_only"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
