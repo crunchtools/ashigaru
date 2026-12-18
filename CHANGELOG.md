@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.5] - 2026-12-18
+
+### Fixed
+
+- Prime is now reminded of everything the board shows as waiting on Prime, including unlinked pull requests and unlinked Prime work, once it has sat unchanged for 20 minutes and again every 20 minutes after; before, those rows could sit for hours without ever waking Prime.
+
 ## [7.8.4] - 2026-12-12
 
 ### Fixed
