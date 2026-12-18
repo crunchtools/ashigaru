@@ -2,7 +2,7 @@
 # sdlc ci tests on the gate image's own Python, so this is the one run on the
 # newest ([tool.sdlc.ci.py315] in pyproject.toml). The interpreter is the
 # distro's, never a download; the dependencies are uv.lock's.
-FROM registry.fedoraproject.org/fedora:45@sha256:db14be5698ea04f1f9a4f4fb31945205a696a01f1466cf4a7e5f5a77ca3c7a82
+FROM quay.io/crunchtools/fedora:45@sha256:ec61e465dfe1564a25464c78f4ab08deea77f1fb21081bc9ad3b2ec0b43e5db3
 RUN dnf -y -q install python3 python3-pip git \
     && dnf clean all \
     && python3 -m pip install -q --no-cache-dir --root-user-action=ignore uv==0.13.7
