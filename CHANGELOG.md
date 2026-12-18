@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.6] - 2026-12-18
+
+### Fixed
+
+- The board no longer loses work handed to a seat whole, as an RT ticket is: it gets its Working (or Finished) card. A manual item blocked on Scott is under Needs you again, even when his own seat holds it.
+
 ## [7.8.5] - 2026-12-18
 
 ### Fixed
