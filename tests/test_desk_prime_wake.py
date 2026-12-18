@@ -216,3 +216,39 @@ def test_a_board_row_younger_than_the_remind_period_does_not_wake_prime(
     conn.execute("UPDATE items SET updated_at = ? WHERE id = ?", (ago(minutes=5), work))
     armed(conn)
     assert dispatch.prime_wake(conn) is None
+
+
+def ahead(**span: float) -> str:
+    return (datetime.now(UTC) + timedelta(**span)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_a_row_parked_by_check_after_reminds_prime_only_once_it_passes(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    """`_due` (a2590): a row blocked on Prime parked by check_after wakes nobody; once it passes, one wake."""
+    work = blocked(client, conn, "prime")
+    conn.execute("UPDATE items SET check_after = ? WHERE id = ?", (ahead(hours=1), work))
+    armed(conn)
+    assert dispatch.prime_wake(conn) is None
+    conn.execute("UPDATE items SET check_after = ? WHERE id = ?", (ago(minutes=1), work))
+    assert woke(conn).count(f"- {work}: ") == 1
+
+
+def test_an_item_parked_by_check_after_skips_the_round_until_it_passes(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    """`_stale` (a2590): an item queued in Prime's lane, parked, is no round's; once it passes, one line."""
+    work = make(client, lane="prime", mode="manual", check_after=ahead(days=1))
+    with store.transaction(conn):
+        store.update_item(conn, work, {"state": "queued"}, JOSUI)
+    conn.execute(
+        "UPDATE items SET updated_at = ?, queued_at = ? WHERE id = ?", (ago(hours=2), ago(hours=2), work)
+    )
+    conn.execute("UPDATE events SET at = ? WHERE item_id = ?", (ago(hours=2), work))
+    assert dispatch.prime_wake(conn) is None
+    conn.execute("UPDATE marks SET updated_at = ? WHERE name = ?", (ago(hours=2), dispatch.WAKE))
+    assert dispatch.prime_wake(conn) is None  # parked, and no auto work open
+    conn.execute("UPDATE items SET check_after = ? WHERE id = ?", (ago(minutes=1), work))
+    brief = woke(conn)
+    assert brief.count(f"- {work}: ") == 1
+    assert f"- {work}: waiting on Prime since" in brief
