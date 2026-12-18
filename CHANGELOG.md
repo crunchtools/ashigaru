@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.12] - 2026-12-18
+
+### Fixed
+
+- An item Prime has parked until a later date no longer wakes Prime before that date, whether it is blocked on Prime or queued in Prime's lane; once the date passes it wakes Prime once.
+
 ## [7.8.11] - 2026-12-18
 
 ### Changed
