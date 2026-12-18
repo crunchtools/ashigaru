@@ -1,6 +1,7 @@
 """What wakes Prime beyond a seat's or Scott's write: what the Desk itself did that Prime acts on. Each
 event wakes Prime once, naming the item, and the next ask is quiet again."""
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from http.client import CREATED
@@ -151,3 +152,67 @@ def test_an_item_waiting_on_prime_past_a_round_wakes_prime_again(
     conn.execute("UPDATE events SET at = ? WHERE item_id = ?", (ago(hours=2), work))
     conn.execute("UPDATE marks SET updated_at = ? WHERE name = ?", (ago(hours=2), dispatch.WAKE))
     assert f"- {work}: waiting on Prime since" in woke(conn)
+
+
+SUBJECT = """
+    INSERT INTO subjects (subject_key, repo, kind, state, title, author, source, source_updated_at, seen_at,
+        unlinked_at)
+    VALUES (?, 'crunchtools/ashigaru', 'story', ?, 't', 'fatherlinux', 'webhook', ?, ?, ?)
+"""
+
+
+def blocked(client: TestClient, conn: sqlite3.Connection, on: str, **fields: Any) -> str:
+    """An item blocked on `on` that has sat unchanged for half an hour."""
+    work = make(client, **fields)
+    with store.transaction(conn):
+        store.update_item(conn, work, {"state": "blocked", "blocked_reason": "r", "blocked_on": on}, JOSUI)
+    conn.execute("UPDATE items SET updated_at = ? WHERE id = ?", (ago(minutes=30), work))
+    return work
+
+
+def test_every_board_row_prime_acts_on_wakes_prime_once_per_remind_period(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    """The invariant (a2563): every row the board routes to Prime, unchanged for REMIND_EVERY, is in the
+    wake, and nothing the board leaves for Scott is. A row reminds Prime at most once per REMIND_EVERY."""
+    item = blocked(client, conn, "prime")
+    escalated = blocked(client, conn, "prime")
+    conn.execute("UPDATE items SET updated_at = ? WHERE id = ?", (ago(hours=30), escalated))
+    scotts = blocked(client, conn, "scott")
+    manual = blocked(client, conn, "prime", mode="manual")
+    half_hour = ago(minutes=30)
+    unlinked, work, outsider = "crunchtools/ashigaru#901", "crunchtools/nagios-agent#233", "crunchtools/x#5"
+    conn.execute(SUBJECT, (unlinked, "open", half_hour, half_hour, half_hour))
+    conn.execute(SUBJECT, (work, "merged", half_hour, half_hour, half_hour))
+    conn.execute(
+        "INSERT INTO sweeps (trigger, started_at, finished_at, outsiders) VALUES ('timer', ?, ?, ?)",
+        (half_hour, half_hour, json.dumps([{"subject_key": outsider, "ref": None, "author": "o"}])),
+    )
+    board = dispatch.status(conn, settle=False)
+    for_prime = {dispatch.row_key(row) for row in board["prime"]}
+    for_prime |= {dispatch.row_key(row) for row in board["needs_you"] if row["escalated"]}
+    for_scott = {dispatch.row_key(row) for row in board["needs_you"] if not row["escalated"]}
+    assert {item, escalated, unlinked, work} <= for_prime
+    assert {scotts, manual, outsider} <= for_scott  # outsiders are Scott's to queue or close
+    armed(conn)
+    brief = woke(conn)
+    for key in for_prime:
+        assert f"- {key}: " in brief
+    for key in for_scott:
+        assert key not in brief
+    reminded = store.json_mark(conn, dispatch.REMINDED)
+    conn.execute(
+        "UPDATE marks SET value = ? WHERE name = ?",
+        (json.dumps(dict.fromkeys(reminded, ago(minutes=21))), dispatch.REMINDED),
+    )
+    again = woke(conn)
+    assert all(f"- {key}: " in again for key in for_prime)
+
+
+def test_a_board_row_younger_than_the_remind_period_does_not_wake_prime(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = blocked(client, conn, "prime")
+    conn.execute("UPDATE items SET updated_at = ? WHERE id = ?", (ago(minutes=5), work))
+    armed(conn)
+    assert dispatch.prime_wake(conn) is None
