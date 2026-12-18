@@ -10,7 +10,8 @@ A subject intake did not queue because a seat may have opened it carries `unlink
 (intake.unlinked lists those no item names); recording never touches it.
 
 Settling never touches what a person holds. A seat's item whose subject or PR merged is marked
-`landed_at` and waits for its wrap, unless its own `pr` is still open (a2468), and so does one triage
+`landed_at` and waits for its wrap, unless its own `pr` is still open (a2468) or it is blocked: a move
+to blocked clears the mark (store._unlanded), and settling never puts it back (a2580). So does one triage
 holds for Scott, by its verdict or because the stop rule took it back: the hold is his, merged or not.
 Nor does it close Prime's (LANDS, a2451): a seatless item whose `pr` or linked PR (a release PR among
 them) merged, or a lane-prime item whose subject merged, is only marked landed, for Prime to close once
@@ -107,7 +108,7 @@ DUE = f"""
     WHERE (:key IS NULL OR s.subject_key = :key)
       AND (
           {OPEN} AND s.state = 'merged' AND (NOT ({PARKED}) OR {LANDS}) AND i.landed_at IS NULL
-              AND NOT {IN_FLIGHT}
+              AND i.state != 'blocked' AND NOT {IN_FLIGHT}
           OR {OPEN} AND {PARKED} AND NOT ({LANDS})
               AND (s.state = 'merged' OR s.state = 'closed' AND s.subject_key = i.subject_key)
               AND NOT (i.source_closed_at IS NOT NULL AND {HELD})
@@ -121,7 +122,7 @@ DUE = f"""
 """
 """Exactly the items a subject's state moves, so a read that finds none writes nothing: a seat's,
 Scott's or Prime's (LANDS) open item whose subject or PR merged and is not yet marked landed, while its
-own `pr` is not open (IN_FLIGHT); any
+own `pr` is not open (IN_FLIGHT) and it is not blocked (a2580); any
 other PARKED item whose subject or PR merged, or whose own subject closed, unless it is already marked
 closed at the source and still HELD; a parent so marked whose own subject is open again; and one settling
 closed whose own subject is open again; the last two while nothing else it names is closed or
