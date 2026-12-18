@@ -1099,12 +1099,13 @@ def _reopened(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
 def _unlanded(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     """A landed or closed item a patch moves back to open work (queued, assigned, working or blocked)
     is no longer landed: its stale landed_at goes, or the board would still ask for a wrap of a seat
-    that is working it (a2466). A patch that sets landed_at itself keeps it."""
+    that is working it (a2466). A block clears it even on an item already blocked (a2577); any other
+    patch that leaves the state where it was, or that sets landed_at itself, keeps it."""
     state = patch.get("state")
     if (
         not current["landed_at"]
         or state not in REOPENING
-        or state == current["state"]
+        or (state == current["state"] and state != State.BLOCKED)
         or "landed_at" in patch
     ):
         return patch

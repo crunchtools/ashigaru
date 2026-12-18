@@ -924,6 +924,24 @@ def test_a_landed_item_sent_back_to_work_is_no_longer_landed(
     assert (store.get_item(conn, work) or {})["landed_at"], "a patch that lands it keeps it"
 
 
+def test_blocking_a_landed_item_already_blocked_drops_its_landed_mark(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """a2577: an update to blocked on an item that is already blocked and landed is a block too, as
+    a2466's is from any other state; a patch that leaves it blocked without blocking it keeps the mark."""
+    seat(conn, MINE)
+    work = item(client, keys, lane="exedore-max")
+    assert client.post(f"/v1/items/{work}/assign", headers=keys[JOSUI], json={"seat": MINE}).status_code == OK
+    block = {"state": "blocked", "blocked_reason": "waits on the release"}
+    assert client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json=block).status_code == OK
+    landed(conn, work)
+    assert client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json={"note": "still"}).status_code == OK
+    assert (store.get_item(conn, work) or {})["landed_at"], "a note is no block"
+    assert client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json=block).status_code == OK
+    found = store.get_item(conn, work) or {}
+    assert (found["state"], found["landed_at"]) == ("blocked", None)
+
+
 def test_prime_clears_a_landed_mark_and_only_clears_it(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
