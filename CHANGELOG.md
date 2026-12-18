@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.11] - 2026-12-18
+
+### Changed
+
+- The Python 3.15 and Perl test images now start from our own mirrored copy of Fedora 45 instead of the public Fedora registry, so CI no longer stalls when that registry is down.
+- Release RPMs for Fedora 43 and 45 now build on our own mirrored, fixed copies of Fedora, the same ones the pull-request checks use, instead of the public Fedora registry, so a release no longer breaks when that registry is down or moves its images.
+- Release RPMs for CentOS Stream 10 now build on our own mirrored, fixed copy of CentOS, like Fedora 43 and 45, and every release build now takes its build images from the same place the pull-request checks do, so the two cannot drift and the automatic dependency updates keep both current. A release can also be test-built by hand without publishing anything to it.
+
 ## [7.8.10] - 2026-12-18
 
 ### Fixed
