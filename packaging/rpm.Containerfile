@@ -11,7 +11,7 @@
 ARG TARGET
 FROM registry.fedoraproject.org/fedora:43@sha256:169d84d08158fc0fec43bc161ee3ca66fefdc88a5840fa615ae759c84c2298aa AS root-fc43
 FROM registry.fedoraproject.org/fedora:45@sha256:1bd80cd53c142fe07d25dac925494e02fa7aec33534ea30440e74f85014359a1 AS root-fc45
-FROM quay.io/centos/centos:stream10@sha256:fa5985a9820c44fa81a329a8c0d5fbe2dcc38b82ae9baeb38e7eeaaee68b14fe AS root-el10
+FROM quay.io/centos/centos:stream10@sha256:cd6f26541b81c79888f35ef10f0df31add383717774d84f3b73cec3d742f1a01 AS root-el10
 
 FROM root-${TARGET} AS build
 COPY VERSION pyproject.toml LICENSE README.md /tree/
