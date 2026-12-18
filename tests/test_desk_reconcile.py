@@ -44,14 +44,15 @@ def reconciling(db: Path) -> dict[str, int]:
 def test_a_silent_turn_past_the_limit_ends_without_touching_updated_at(
     conn: sqlite3.Connection, db: Path
 ) -> None:
-    seat(conn, "dead", ago(minutes=30), turn="active")
+    written = ago(minutes=30)
+    seat(conn, "dead", written, turn="active")
     conn.execute("UPDATE seats SET turn_started_at = ? WHERE name = 'dead'", (ago(hours=4),))
     assert reconciling(db) == {
         "turns": 1, "tasks": 0, "words": 0, "silent": 0, "lapsed": 0, "unacked": 0, "assigned": 0
     }  # fmt: skip
     found = row(conn, "dead")
     assert found["turn"] == "idle" and found["turn_reconciled_at"]
-    assert found["updated_at"] == ago(minutes=30), "a dead seat still goes missing on time"
+    assert found["updated_at"] == written, "a dead seat still goes missing on time"
 
 
 @pytest.mark.parametrize(
@@ -180,8 +181,9 @@ def test_a_write_clears_silent_since_unless_it_sets_it(conn: sqlite3.Connection,
     assert row(conn, "quiet")["silent_since"]
     with store.transaction(conn):
         assert store.write_seat(conn, "quiet", {"context_used": 5})["silent_since"] is None
-        store.write_seat(conn, "quiet", {"silent_since": ago(minutes=1)})
-    assert row(conn, "quiet")["silent_since"] == ago(minutes=1)
+        since = ago(minutes=1)
+        store.write_seat(conn, "quiet", {"silent_since": since})
+    assert row(conn, "quiet")["silent_since"] == since
 
 
 def test_a_silent_busy_seat_is_primes_once(
