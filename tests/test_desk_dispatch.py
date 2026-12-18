@@ -182,16 +182,19 @@ def test_next_takes_the_oldest_ready_auto_item_in_the_seats_lane(
     assert next_item(client, keys, MINE).json()["item"]["id"] == ready
 
 
-def test_an_after_is_settled_once_its_predecessor_lands(
+def test_an_after_is_settled_once_its_predecessor_is_done_not_once_it_lands(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
+    """a2574: a2572 was claimed while a2570, its after, had landed but was blocked."""
     seat(conn, MINE)
     switch(client, keys, "on")
     blocker = item(client, keys, lane="dolza-max")
     waiting = item(client, keys, lane="exedore-max", after=[blocker])
-    assert client.post(f"/v1/items/{waiting}/claim", headers=keys[MINE]).status_code == CONFLICT
-    assert next_item(client, keys, MINE).status_code == NO_CONTENT
-    conn.execute("UPDATE items SET landed_at = ? WHERE id = ?", (store.now(), blocker))
+    for state in ("blocked", "review"):
+        conn.execute("UPDATE items SET state = ?, landed_at = ? WHERE id = ?", (state, store.now(), blocker))
+        assert client.post(f"/v1/items/{waiting}/claim", headers=keys[MINE]).status_code == CONFLICT, state
+        assert next_item(client, keys, MINE).status_code == NO_CONTENT, state
+    conn.execute("UPDATE items SET state = 'done' WHERE id = ?", (blocker,))
     assert next_item(client, keys, MINE).json()["item"]["id"] == waiting
 
 

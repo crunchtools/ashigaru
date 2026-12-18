@@ -565,8 +565,9 @@ LIST_ITEMS = f"""
 """
 
 OPEN = "coalesce(wrap, '') != 'cleared' AND state NOT IN ('done', 'wontdo', 'abandoned')"
-SETTLED = "SELECT id FROM items WHERE state = 'done' OR landed_at IS NOT NULL"
-"""The items an `after` waits on no longer: done, or landed (its PR merged) while its wrap is pending."""
+SETTLED = "SELECT id FROM items WHERE state = 'done'"
+"""The items an `after` waits on no longer: done. One merely landed is still open (its wrap pending,
+or blocked after its PR merged), so what comes after it still waits."""
 OPEN_CHILDREN = f"SELECT id FROM items WHERE parent = ? AND {OPEN} ORDER BY id"
 """A parent's open children: while there is one, nobody closes it (`update_item`)."""
 LATEST_RELEASES = """
