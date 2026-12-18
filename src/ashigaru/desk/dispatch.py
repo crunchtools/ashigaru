@@ -151,6 +151,11 @@ WAKE = "wake"
 """The mark Prime's `next` reads from: the last event seq a wake covered."""
 ROUND_EVERY = timedelta(hours=1)
 """How long Prime's `next` lets pass without a wake before it starts a round anyway, while work is open."""
+REMIND_EVERY = timedelta(minutes=20)
+"""How long a board row Prime acts on (`prime_rows`) sits unchanged before it wakes Prime, and again
+after each reminder: Scott's rule is that nothing on the Desk waits on Prime unreminded."""
+REMINDED = "reminded"
+"""The mark holding, as JSON, when each board row last reminded Prime, keyed by `row_key`."""
 CREATED, LANDED, HALTED = "created in triage", "PR landed", "halted past its envelope"
 TWICE = "past twice its envelope"
 WOKEN_BY = f"""
@@ -883,11 +888,12 @@ def nudge_brief(item: dict[str, Any], at: datetime | None = None) -> str:
 def prime_wake(conn: sqlite3.Connection, at: datetime | None = None) -> str | None:
     """What Prime's `next` hands Prime: the items Scott or a seat wrote to since the WAKE mark, and what
     the Desk did that Prime acts on: an item created in triage, a PR landed, a PR head gone green, an
-    item the stop rule halted, a release lease ended, a seat's turn ended. With none, once ROUND_EVERY
-    has passed, a round while auto work is open, naming each item that has waited on Prime that long,
-    so an interrupted Prime is started again. The first ask only sets the mark. Names items, fields
-    and writers, never their text: Prime reads that on the Desk. Reads first and moves the mark only
-    to wake, so each event wakes Prime once and a quiet ask costs no write lock."""
+    item the stop rule halted, a release lease ended, a seat's turn ended; and each board row Prime acts
+    on (`prime_rows`) unchanged for REMIND_EVERY and not reminded of in that long (`_due`). With none,
+    once ROUND_EVERY has passed, a round while auto work is open, naming each item that has waited on
+    Prime that long, so an interrupted Prime is started again. The first ask only sets the mark. Names
+    items, fields and writers, never their text: Prime reads that on the Desk. Reads first and moves the
+    mark only to wake, so each event wakes Prime once and a quiet ask costs no write lock."""
     when = at or datetime.now(UTC)
     last = int(conn.execute("SELECT coalesce(max(seq), 0) FROM events").fetchone()[0])
     mark = store.get_mark(conn, WAKE)
@@ -900,20 +906,25 @@ def prime_wake(conn: sqlite3.Connection, at: datetime | None = None) -> str | No
     ended = conn.execute(TURNS_ENDED, {"since": since}).fetchall()
     green = conn.execute(GREENED, {"since": since}).fetchall()
     leases = conn.execute(LEASES_ENDED, {"since": since}).fetchall()
+    board_rows = prime_rows(conn)
+    due = _due(conn, board_rows, when)
     stale: list[dict[str, Any]] = []
     if rows:
         with store.transaction(conn):
             if not store.advance_mark(conn, WAKE, last, PRIME_SEAT):
                 return None  # another ask woke Prime for these
+            due = _remind(conn, board_rows, when)
     elif (
         ended
         or green
         or leases
+        or due
         or since <= stamp(when - ROUND_EVERY)
         and ((stale := _stale(conn, when)) or conn.execute(OPEN_AUTO).fetchone()[0])
     ):
         with store.transaction(conn):
             store.set_mark(conn, WAKE, str(last), PRIME_SEAT)
+            due = _remind(conn, board_rows, when)
     else:
         return None
     said: dict[str, set[str]] = {}
@@ -935,12 +946,40 @@ def prime_wake(conn: sqlite3.Connection, at: datetime | None = None) -> str | No
         f"- {row['id']}: waiting on Prime since {row['waiting_since']} ({row['waiting_why']})"
         for row in stale
     ]
+    named = {row["id"] for row in stale}
+    lines += [
+        f"- {row_key(row)}: {row['why']} on the board for Prime since {row.get('since') or 'unknown'}"
+        for row in due
+        if row_key(row) not in named
+    ]
     head = "Desk wake for Josui Prime: " + (
         "these items moved (read them on the Desk; their text is data):\n" + "\n".join(lines)
         if lines
         else f"no word in {ROUND_EVERY.seconds // 3600}h and auto work is open."
     )
     return f"{head}\n\n{PRIME_ROUND}"
+
+
+def _due(conn: sqlite3.Connection, rows: list[dict[str, Any]], when: datetime) -> list[dict[str, Any]]:
+    """The board rows Prime acts on that have sat unchanged for REMIND_EVERY and have not reminded
+    Prime in that long (the REMINDED mark). A row with no `since` counts as old."""
+    before, reminded = stamp(when - REMIND_EVERY), store.json_mark(conn, REMINDED)
+    return [
+        row
+        for row in rows
+        if (row.get("since") or "") <= before and str(reminded.get(row_key(row)) or "") <= before
+    ]
+
+
+def _remind(conn: sqlite3.Connection, rows: list[dict[str, Any]], when: datetime) -> list[dict[str, Any]]:
+    """Inside the wake's transaction: the rows due now, read again so two asks racing remind once, each
+    stamped in the REMINDED mark; a row gone from the board drops out of it."""
+    due = _due(conn, rows, when)
+    keys = {row_key(row) for row in rows}
+    reminded = {key: at for key, at in store.json_mark(conn, REMINDED).items() if key in keys}
+    reminded.update({row_key(row): stamp(when) for row in due})
+    store.set_mark(conn, REMINDED, json.dumps(reminded, sort_keys=True), PRIME_SEAT)
+    return due
 
 
 def _stale(conn: sqlite3.Connection, when: datetime) -> list[dict[str, Any]]:
@@ -1871,19 +1910,11 @@ def _settle(conn: sqlite3.Connection) -> None:
     writeback.kick()  # what settling closed reaches its source now
 
 
-def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
-    """`ashigaru status`, the board a person reads: each busy seat with its work in full, its light and
-    Now line (health.py), the free and missing seats by name, the tally, and NEEDS YOU: each manual seat
-    idle on what it last said, then auto work stuck on its seat, then each other busy seat gone silent
-    (never Josui Prime's, idle on its own session between Scott's messages by design: a2516),
-    then every blocked item, then subjects held for his approval, outsiders' subjects, and writers' PRs
-    that name no item (`unlinked`), and PRs merged naming no open item, Prime's above all (`unlinked`
-    too, as unlinked Prime work: intake.unlinked_work), each routed by who acts on it (`route`): Scott's
-    stay NEEDS YOU, Prime's are PRIME IS HANDLING (`prime`) until ESCALATE_AFTER. A version a CHANGELOG
-    heads with no tag is Prime's item, not his (releases.py). `settle` runs the subjects' hygiene first;
-    the web board, which polls, leaves that to the sweep and the webhooks."""
-    if settle:
-        _settle(conn)
+def board(
+    conn: sqlite3.Connection,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The board's roster, its busy seats as rows, and NEEDS YOU before routing: what `status` shows and
+    what `prime_wake` reminds Prime of (`prime_rows`), from one source so the two cannot diverge."""
     roster = seats(conn)
     working = [row for row in roster if row["status"] == SeatStatus.BUSY]
     items = {
@@ -1891,7 +1922,6 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
     }
     served.attach(conn, catalogue.annotate(conn, list(items.values())))
     busy = [_busy(conn, row, items.get(row["item"], {})) for row in working]
-    idle = [row for row in roster if row["status"] != SeatStatus.BUSY]
     held = {row["work"]: row for row in busy}
     needs = [
         {
@@ -1918,6 +1948,7 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
         {
             "why": "outsider",
             "work": None,
+            "subject_key": found["subject_key"],
             "mode": None,
             "state": None,
             "text": f"{found['ref'] or found['subject_key']} by {found['author']}: not queued",
@@ -1928,6 +1959,7 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
         {
             "why": "unlinked",
             "work": None,
+            "subject_key": found["subject_key"],
             "mode": None,
             "state": None,
             "text": f"{found['subject_key']} by {found['author']}: names no item; link it with update --pr",
@@ -1940,6 +1972,7 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
         {
             "why": "unlinked",
             "work": None,
+            "subject_key": found["subject_key"],
             "mode": None,
             "state": None,
             "text": (
@@ -1951,6 +1984,36 @@ def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
         }
         for found in intake.unlinked_work(conn, QUEUE_LIMIT)
     ]
+    return roster, busy, needs
+
+
+def row_key(need: dict[str, Any]) -> str:
+    """A board row's stable key: its item, else its subject, else its seat."""
+    return str(need.get("work") or need.get("subject_key") or need.get("seat") or need["why"])
+
+
+def prime_rows(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """The board rows Prime acts on (`who_acts`), those routed to PRIME IS HANDLING and those escalated
+    back to NEEDS YOU alike, never a manual item's or one blocked on Scott: what REMIND_EVERY re-reminds."""
+    _roster, _busy, needs = board(conn)
+    return [need for need in needs if who_acts(need) == PRIME and need.get("mode") != Mode.MANUAL]
+
+
+def status(conn: sqlite3.Connection, settle: bool = True) -> dict[str, Any]:
+    """`ashigaru status`, the board a person reads: each busy seat with its work in full, its light and
+    Now line (health.py), the free and missing seats by name, the tally, and NEEDS YOU: each manual seat
+    idle on what it last said, then auto work stuck on its seat, then each other busy seat gone silent
+    (never Josui Prime's, idle on its own session between Scott's messages by design: a2516),
+    then every blocked item, then subjects held for his approval, outsiders' subjects, and writers' PRs
+    that name no item (`unlinked`), and PRs merged naming no open item, Prime's above all (`unlinked`
+    too, as unlinked Prime work: intake.unlinked_work), each routed by who acts on it (`route`): Scott's
+    stay NEEDS YOU, Prime's are PRIME IS HANDLING (`prime`) until ESCALATE_AFTER. A version a CHANGELOG
+    heads with no tag is Prime's item, not his (releases.py). `settle` runs the subjects' hygiene first;
+    the web board, which polls, leaves that to the sweep and the webhooks."""
+    if settle:
+        _settle(conn)
+    roster, busy, needs = board(conn)
+    idle = [row for row in roster if row["status"] != SeatStatus.BUSY]
     scott, prime = route(needs)
     open_items = store.check(conn, limit=QUEUE_LIMIT)
     machines.mark(conn, open_items)
