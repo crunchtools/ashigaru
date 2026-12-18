@@ -11,6 +11,7 @@ import json
 import logging
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -897,28 +898,30 @@ def nudge_brief(item: dict[str, Any], at: datetime | None = None) -> str:
 def _required_green(rows: list[sqlite3.Row], required: Required | None) -> list[sqlite3.Row]:
     """The GREENED rows whose head also passes every check its default branch requires; one not yet
     reported is pending. With no lookup (no forge) the rows as they are; a lookup that fails holds
-    the row, since a head nobody could verify is never green."""
+    the row, since a head nobody could verify is never green. The forge is read once per head,
+    machines.FETCHERS at a time."""
     if required is None:
         return rows
     now = time.monotonic()
     for held, since in list(_short.items()):
         if now - since >= HOLD_FOR:
             del _short[held]
-    green = []
-    for row in rows:
-        head = (row["repo"], row["sha"], row["received"])
-        if head in _short:
-            continue
-        try:
-            _, verdicts = required(row["repo"], row["sha"], None)
-        except (OSError, ValueError) as error:
-            LOG.warning("required checks of %s unread: %s", row["pr"], type(error).__name__)
-            verdicts = None
-        if verdicts is None or any(verdict in ci.NOT_GREEN for verdict in verdicts.values()):
-            _short[head] = now
-        else:
-            green.append(row)
-    return green
+    heads = list(dict.fromkeys((row["repo"], row["sha"], row["received"]) for row in rows))
+    asked = [head for head in heads if head not in _short]
+    passed: set[tuple[str, str, str]] = set()
+    with ThreadPoolExecutor(machines.FETCHERS) as pool:
+        reads = {head: pool.submit(required, head[0], head[1], None) for head in asked}
+        for head, read in reads.items():
+            try:
+                _, verdicts = read.result()
+            except (OSError, ValueError) as error:
+                LOG.warning("required checks of %s@%s unread", head[0], head[1][:12], exc_info=error)
+                verdicts = None
+            if verdicts is None or any(verdict in ci.NOT_GREEN for verdict in verdicts.values()):
+                _short[head] = now
+            else:
+                passed.add(head)
+    return [row for row in rows if (row["repo"], row["sha"], row["received"]) in passed]
 
 
 def prime_wake(

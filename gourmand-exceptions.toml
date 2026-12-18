@@ -73,6 +73,13 @@ classification = "gourmand_bug"
 
 [[exceptions]]
 check = "copy_paste_detection"
+path = "scripts/findings.py"
+item = "excerpt"
+justification = "matched against dispatch._required_green on statement shape alone: a list comprehension, a guard and a loop with a branch; a log excerpt and a forge lookup share no logic"
+classification = "gourmand_bug"
+
+[[exceptions]]
+check = "copy_paste_detection"
 path = "src/ashigaru/cli/render.py"
 item = "table"
 justification = "matched against seat_board, which builds the board's sections and calls table; table's column fitting shares only a run of assignments with it"
