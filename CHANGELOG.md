@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.8] - 2026-12-18
+
+### Added
+
+- A test now proves that when Prime marks an item as blocked on Scott from the command line, it shows up in Scott's section of both the status view and the board.
+
+### Fixed
+
+- The Ansible boundary tests skip in a test container without Ansible instead of failing, and still run wherever Ansible is installed.
+- A queued item now waits until every item it comes after is done. Before, a predecessor whose pull request had merged counted as finished even if it was still blocked or being wrapped up, so work could start on top of it too early.
+
 ## [7.8.7] - 2026-12-18
 
 ### Fixed
