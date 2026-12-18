@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.7] - 2026-12-18
+
+### Fixed
+
+- A reconcile test no longer fails at random when the clock ticks over a second mid-test.
+- An outcome a seat holds whole now shows everywhere work does: the status board, the work round, the open count, the longest waits and the machine marks, not just the web board.
+
 ## [7.8.6] - 2026-12-18
 
 ### Fixed
