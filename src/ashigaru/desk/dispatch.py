@@ -1995,7 +1995,7 @@ def row_key(need: dict[str, Any]) -> str:
 def prime_rows(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """The board rows Prime acts on (`who_acts`), those routed to PRIME IS HANDLING and those escalated
     back to NEEDS YOU alike, never a manual item's or one blocked on Scott: what REMIND_EVERY re-reminds."""
-    needs = board(conn)[2]
+    _roster, _busy, needs = board(conn)
     return [need for need in needs if who_acts(need) == PRIME and need.get("mode") != Mode.MANUAL]
 
 
