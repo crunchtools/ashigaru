@@ -962,13 +962,20 @@ def prime_wake(conn: sqlite3.Connection, at: datetime | None = None) -> str | No
 
 def _due(conn: sqlite3.Connection, rows: list[dict[str, Any]], when: datetime) -> list[dict[str, Any]]:
     """The board rows Prime acts on that have sat unchanged for REMIND_EVERY and have not reminded
-    Prime in that long (the REMINDED mark). A row with no `since` counts as old."""
+    Prime in that long (the REMINDED mark), none parked (`_parked`). A row with no `since` counts as old."""
     before, reminded = stamp(when - REMIND_EVERY), store.json_mark(conn, REMINDED)
     return [
         row
         for row in rows
-        if (row.get("since") or "") <= before and str(reminded.get(row_key(row)) or "") <= before
+        if (row.get("since") or "") <= before
+        and str(reminded.get(row_key(row)) or "") <= before
+        and not _parked(row, when)
     ]
+
+
+def _parked(row: dict[str, Any], when: datetime) -> bool:
+    """An item whose check_after is still ahead: Prime looks at it then, so it wakes nobody before."""
+    return (row.get("check_after") or "") > stamp(when)
 
 
 def _remind(conn: sqlite3.Connection, rows: list[dict[str, Any]], when: datetime) -> list[dict[str, Any]]:
@@ -983,14 +990,17 @@ def _remind(conn: sqlite3.Connection, rows: list[dict[str, Any]], when: datetime
 
 
 def _stale(conn: sqlite3.Connection, when: datetime) -> list[dict[str, Any]]:
-    """Open items that have waited on Prime for ROUND_EVERY or longer (waits.derive), oldest first."""
+    """Open items that have waited on Prime for ROUND_EVERY or longer (waits.derive), none parked
+    (`_parked`), oldest first."""
     rows = [store.decode(row) for row in conn.execute(f"SELECT * FROM items WHERE {store.OPEN}")]
     before = stamp(when - ROUND_EVERY)
     return sorted(
         (
             row
             for row in waits.annotate(conn, rows)
-            if row["waiting_on"] == waits.Owner.PRIME and (row["waiting_since"] or "") <= before
+            if row["waiting_on"] == waits.Owner.PRIME
+            and (row["waiting_since"] or "") <= before
+            and not _parked(row, when)
         ),
         key=lambda row: (row["waiting_since"] or "", row["id"]),
     )
