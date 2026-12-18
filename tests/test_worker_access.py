@@ -90,10 +90,15 @@ class DesktopKeysTest(unittest.TestCase):
                     )
 
 
-# ansible-core is a dev dependency: the project venv carries ansible-playbook.
-ANSIBLE_PLAYBOOK = Path(sys.executable).parent / "ansible-playbook"
+# ansible-core is a dev dependency: the project venv carries ansible-playbook. A bare
+# test container (python:3.12) has none, so the class skips there; under CI a missing
+# ansible-playbook runs anyway and fails, because a gate that could not run must stop.
+_VENV_PLAYBOOK = Path(sys.executable).parent / "ansible-playbook"
+_FOUND_PLAYBOOK = _VENV_PLAYBOOK if _VENV_PLAYBOOK.exists() else shutil.which("ansible-playbook")
+ANSIBLE_PLAYBOOK = _FOUND_PLAYBOOK or "ansible-playbook"
 
 
+@unittest.skipUnless(_FOUND_PLAYBOOK or os.environ.get("CI"), "ansible-playbook is not installed")
 class BoundaryThroughAnsibleTest(unittest.TestCase):
     """seat_host's boundary.yml and its seat_fence_ssh assert, run by Ansible with
     the Worker's ansible.cfg: the filter plugin loads and the asserts pass or fail
@@ -149,10 +154,6 @@ class BoundaryThroughAnsibleTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("still defines seat_fence_ssh: remove it", " ".join((r.stdout + r.stderr).split()))
         self.assertIn("a2171", r.stdout + r.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class SeatHostsTest(unittest.TestCase):
@@ -222,3 +223,7 @@ class SeatHostsTest(unittest.TestCase):
         block = next(b for b in re.split(r"\n(?=- name:)", tasks) if "seat_known_hosts" in b)
         self.assertIn("lineinfile", block)
         self.assertIn('path: "{{ seat_ssh_config_dir }}/known_hosts"', block)
+
+
+if __name__ == "__main__":
+    unittest.main()

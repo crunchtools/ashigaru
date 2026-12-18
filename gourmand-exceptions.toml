@@ -293,3 +293,13 @@ path = "src/ashigaru/desk/webhooks.py"
 item = "_judge_held"
 justification = "matched against 26 functions across 26 files on statement shape alone: a run of boolean assignments then guards, no shared logic; fails on main as well"
 classification = "gourmand_bug"
+
+# These tests run ansible-playbook for real. The project venv carries it (ansible-core
+# is a dev dependency) and they run there; a bare python:3.12 test container has no
+# Ansible at all, so the class skips rather than fails.
+[[exceptions]]
+check = "test_skip_evasion"
+path = "tests/test_worker_access.py"
+pattern = "skipUnless"
+justification = "skips only outside CI where ansible-playbook is not installed (bare python:3.12 container); under CI or wherever the dev venv or PATH has it the tests run, so a gate never passes them unrun"
+classification = "by_design"
