@@ -86,9 +86,32 @@ def test_a_seat_or_scott_keeps_the_item_and_only_hears_it_landed(
     assert get(hooked, keys, manual)["state"] == "blocked" and get(hooked, keys, manual)["landed_at"] is None
     merge(hooked)
     merge(hooked, "d-merge-192", number=192)
-    for item, state in ((held, "assigned"), (manual, "blocked")):
-        found = get(hooked, keys, item)
-        assert (found["state"], found["verified_by"]) == (state, None) and found["landed_at"]
+    found = get(hooked, keys, held)
+    assert (found["state"], found["verified_by"]) == ("assigned", None) and found["landed_at"]
+    found = get(hooked, keys, manual)  # blocked is never landed (a2580)
+    assert (found["state"], found["verified_by"], found["landed_at"]) == ("blocked", None, None)
+
+
+def test_a_blocked_item_whose_pr_merged_stays_unlanded_across_settles(
+    hooked: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """a2580: a move to blocked drops the landed mark (a2466), and no later settle puts it back."""
+    up_seat(conn, SEAT, lane="exedore-max")
+    work = create(hooked, keys, pr=PR)
+    assert hooked.post(f"/v1/items/{work}/assign", headers=keys[JOSUI], json={"seat": SEAT}).status_code == OK
+    merge(hooked)
+    assert get(hooked, keys, work)["landed_at"]
+    assert hooked.patch(f"/v1/items/{work}", headers=keys[JOSUI], json={"state": "blocked"}).status_code == OK
+    assert get(hooked, keys, work)["landed_at"] is None
+    for _ in range(3):
+        hooked.get("/v1/status", headers=keys[SEAT])
+        with store.transaction(conn):
+            subjects.settle(conn, PR)
+    merge(hooked, "d-merge-again")
+    found = get(hooked, keys, work)
+    assert (found["state"], found["seat"], found["landed_at"]) == ("blocked", SEAT, None)
+    due = {"key": None, "actor": subjects.ACTOR, "source": subjects.SOURCE}
+    assert conn.execute(subjects.DUE, due).fetchone() is None
 
 
 def test_a_queued_manual_item_nobody_started_closes_with_its_subject_and_lands_on_its_pr(
