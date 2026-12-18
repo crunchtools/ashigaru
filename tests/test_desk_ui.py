@@ -7,15 +7,19 @@ import re
 import sqlite3
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from html import unescape
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from conftest import up_seat
 from fastapi.testclient import TestClient
 
+from ashigaru.cli import __main__ as cli_main
+from ashigaru.cli.client import Desk
 from ashigaru.desk import auth, dispatch, releases, store
 from ashigaru.desk import ui as ui_module
 from ashigaru.desk.api import create_app
@@ -382,6 +386,53 @@ def test_a_manual_item_blocked_on_scott_needs_him(ui: TestClient, conn: sqlite3.
     loose = put(conn, task="Book the venue", state="blocked", mode="manual", blocked_reason="Pick a date")
     shown = needs_you(body(ui, "/ui"))
     assert f'href="/ui/items/{seated}"' in shown and f'href="/ui/items/{loose}"' in shown
+
+
+def test_prime_blocking_its_own_item_on_scott_from_the_cli_puts_it_under_needs_you(
+    ui: TestClient,
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`ashigaru update aN --state blocked --blocked-on scott`, run by Prime on auto work a seat holds,
+    reaches the Desk and makes the item Scott's: in status's needs_you, which the CLI prints as WAITING
+    ON SCOTT, and under Needs you on the board, where a block naming nobody would wait on Prime (a2573)."""
+    store.create_identity(conn, "Josui Prime", "admin")
+    _, token = auth.mint(conn, "Josui Prime")
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    work = put(
+        conn, task="Rotate the gateway key", state="working", mode="auto", lane=WORKING_LANE, seat=HOLDER
+    )
+
+    def forward(request: httpx.Request) -> httpx.Response:
+        answer = ui.request(request.method, request.url.path, params=request.url.params,
+                            content=request.content, headers=dict(request.headers))  # fmt: skip
+        return httpx.Response(answer.status_code, headers=answer.headers, content=answer.content)
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in ("ASHIGARU_API_KEY_FILE", "ASHIGARU_SEAT", "XDG_STATE_HOME", "CLAUDE_CODE_SESSION_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ASHIGARU_URL", "http://127.0.0.1")
+    monkeypatch.setenv("ASHIGARU_API_KEY", token)
+    monkeypatch.setattr(cli_main, "Desk", partial(Desk, transport=httpx.MockTransport(forward)))
+
+    reason = "Needs Scott to approve the key rotation"
+    assert (
+        cli_main.main(
+            ["update", work, "--state", "blocked", "--blocked-on", "scott", "--blocked-reason", reason]
+        )
+        == 0
+    )
+    assert (store.get_item(conn, work) or {})["blocked_on"] == "scott"
+    capsys.readouterr()
+    assert cli_main.main(["status", "--json"]) == 0
+    board = json.loads(capsys.readouterr().out)
+    assert [row["work"] for row in board["needs_you"]] == [work] and board["prime"] == []
+    assert cli_main.main(["status"]) == 0
+    scotts = capsys.readouterr().out.split("WAITING ON SCOTT", 1)[1].split("\n\n", 1)[0]
+    assert work in scotts and reason in scotts
+    assert f'href="/ui/items/{work}"' in needs_you(body(ui, "/ui"))
 
 
 def test_an_outcome_a_seat_works_has_a_working_card(ui: TestClient, conn: sqlite3.Connection) -> None:
