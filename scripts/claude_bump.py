@@ -24,7 +24,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -39,13 +38,16 @@ CONTAINERFILE = "Containerfile"
 BOOT_CHECK = "tests/image/boot-check.sh"
 GITHUB_API = "https://api.github.com"
 TAG = re.compile(r"v\d+\.\d+\.\d+")
-VERSION_ARG = re.compile(r"^ARG ASHIGARU_VERSION=(\S+)$", re.M)
-SHA_ARG = re.compile(r"^ARG ASHIGARU_SHA256=(\S+)$", re.M)
+VERSION_ARG = re.compile(r"^ARG ASHIGARU_VERSION=(?P<value>\S+)$", re.M)
+SHA_ARG = re.compile(r"^ARG ASHIGARU_SHA256=(?P<value>\S+)$", re.M)
 # The boot gate's two pins: the RPM's version and the package's own __version__.
+# Every pin's pattern names what it pins `value`; a boot pin names what precedes it `lead`.
 BOOT_PINS = (
-    re.compile(r"""^(test "\$\(rpm -q --qf '%\{VERSION\}' ashigaru\)" = )(\S+)$""", re.M),
+    re.compile(r"""^(?P<lead>test "\$\(rpm -q --qf '%\{VERSION\}' ashigaru\)" = )(?P<value>\S+)$""", re.M),
     re.compile(
-        r"""^(test "\$\(python3 -c 'import ashigaru; print\(ashigaru\.__version__\)'\)" = )(\S+)$""", re.M
+        r"""^(?P<lead>test "\$\(python3 -c 'import ashigaru; print\(ashigaru\.__version__\)'\)" = )"""
+        r"(?P<value>\S+)$",
+        re.M,
     ),
 )
 PERMISSIONS = {"contents": "write", "pull_requests": "write"}
@@ -63,6 +65,7 @@ def version_of(tag: str) -> str:
 
 
 def parts(version: str) -> tuple[int, int, int]:
+    """`7.8.8` as (7, 8, 8), so versions compare in release order."""
     major, minor, patch = version.split(".")
     return (int(major), int(minor), int(patch))
 
@@ -78,10 +81,11 @@ def fc45_sha(sums: str, version: str) -> str:
 
 
 def _one(pattern: re.Pattern[str], text: str, where: str) -> str:
-    found = pattern.findall(text)
+    """The `value` the pattern pins in `text`, which it must match exactly once."""
+    found = [match["value"] for match in pattern.finditer(text)]
     if len(found) != 1:
         raise ValueError(f"{where}: expected one match of {pattern.pattern!r}, found {len(found)}")
-    return found[0] if isinstance(found[0], str) else found[0][1]
+    return found[0]
 
 
 def bump(containerfile: str, boot_check: str, version: str, sha: str) -> tuple[str, str, str]:
@@ -99,7 +103,7 @@ def bump(containerfile: str, boot_check: str, version: str, sha: str) -> tuple[s
     containerfile = VERSION_ARG.sub(f"ARG ASHIGARU_VERSION={version}", containerfile)
     containerfile = SHA_ARG.sub(f"ARG ASHIGARU_SHA256={sha}", containerfile)
     for pin in BOOT_PINS:
-        boot_check = pin.sub(lambda m: m.group(1) + version, boot_check)
+        boot_check = pin.sub(lambda match: match["lead"] + version, boot_check)
     return containerfile, boot_check, old
 
 
@@ -113,17 +117,25 @@ def fragment(version: str, old: str) -> str:
 
 
 def openssl_sign(key_pem: str, signing_input: bytes) -> bytes:
-    """An RS256 signature by openssl, so the job installs nothing."""
-    with tempfile.TemporaryDirectory() as scratch:
-        key = Path(scratch) / "key.pem"
-        key.touch(mode=0o600)
-        key.write_text(key_pem)
+    """An RS256 signature by openssl, so the job installs nothing.
+
+    The key reaches openssl through a pipe, never a file: a PEM key is far
+    smaller than a pipe's buffer, so writing it all before openssl starts never
+    blocks.
+    """
+    read_end, write_end = os.pipe()
+    with os.fdopen(write_end, "w") as pipe:
+        pipe.write(key_pem)
+    try:
         return subprocess.run(
-            ["openssl", "dgst", "-sha256", "-sign", str(key)],
+            ["openssl", "dgst", "-sha256", "-sign", f"/dev/fd/{read_end}"],
             input=signing_input,
             capture_output=True,
             check=True,
+            pass_fds=(read_end,),
         ).stdout
+    finally:
+        os.close(read_end)
 
 
 def app_jwt(
@@ -181,24 +193,28 @@ def _read(repo: str, path: str, ref: str) -> str:
     return base64.b64decode(api(f"repos/{repo}/contents/{path}?ref={ref}")["content"]).decode()
 
 
+def _mode(repo: str, tree: str, path: str) -> str:
+    """The mode `path` has in `tree`, read one directory at a time; 100644 for a new file."""
+    *directories, name = path.split("/")
+    for directory in directories:
+        entries = api(f"repos/{repo}/git/trees/{tree}")["tree"]
+        tree = next((e["sha"] for e in entries if e["path"] == directory), "")
+        if not tree:
+            return "100644"
+    entries = api(f"repos/{repo}/git/trees/{tree}")["tree"]
+    return next((e["mode"] for e in entries if e["path"] == name), "100644")
+
+
 def _commit(repo: str, base: str, files: dict[str, str], message: str) -> str:
-    """One commit on `base` writing `files`, each keeping the mode it had (new ones 100644)."""
-    modes = {e["path"]: e["mode"] for e in api(f"repos/{repo}/git/trees/{base}?recursive=1")["tree"]}
-    tree = _post(
-        f"repos/{repo}/git/trees",
-        {
-            "base_tree": api(f"repos/{repo}/git/commits/{base}")["tree"]["sha"],
-            "tree": [
-                {"path": path, "mode": modes.get(path, "100644"), "type": "blob", "content": text}
-                for path, text in files.items()
-            ],
-        },
-    )
-    return str(
-        _post(f"repos/{repo}/git/commits", {"message": message, "tree": tree["sha"], "parents": [base]})[
-            "sha"
-        ]
-    )
+    """One commit on `base` writing `files`, each keeping the mode it had."""
+    root = api(f"repos/{repo}/git/commits/{base}")["tree"]["sha"]
+    entries = [
+        {"path": path, "mode": _mode(repo, root, path), "type": "blob", "content": text}
+        for path, text in files.items()
+    ]
+    tree = _post(f"repos/{repo}/git/trees", {"base_tree": root, "tree": entries})
+    commit = {"message": message, "tree": tree["sha"], "parents": [base]}
+    return str(_post(f"repos/{repo}/git/commits", commit)["sha"])
 
 
 def _point(repo: str, branch: str, sha: str) -> None:

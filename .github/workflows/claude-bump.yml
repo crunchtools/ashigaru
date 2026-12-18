@@ -7,7 +7,7 @@
 #
 # It is its own workflow so rpm.yml never holds the App key. This job does:
 # the Ashigaru App's, minted for crunchtools/claude alone and revoked after.
-# It runs no model and no code but scripts/ at the release tag. Its
+# It runs no model and no code but scripts/ on the default branch. Its
 # GITHUB_TOKEN only reads this repo's release. Actions are pinned by commit.
 # Event values reach the script through env:.
 
@@ -46,10 +46,12 @@ jobs:
     env:
       TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
     steps:
-      - name: Check out the release tag
+      # The script comes from the default branch, never the tag: the tag is
+      # only data here, so no code a release carries ever sees the key.
+      - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Fetch the release's SHA256SUMS

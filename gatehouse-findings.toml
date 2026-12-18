@@ -107,3 +107,11 @@ file = "src/ashigaru/desk/store.py"
 evidence = "REOPENING = frozenset({State.QUEUED, State.ASSIGNED, State.WORKING, State.BLOCKED})\n\"\"\"The open-work states a move to clears a landed item's landed_at (`_unlanded`).\"\"\""
 status = "not-a-bug"
 reason = "Attribute docstrings after a constant are this module's convention (ITEM_DEFAULTS, LINK, VERSION); Sphinx and IDEs read them."
+
+[[findings]]
+agent = "constitution"
+category = "constitution"
+file = ".github/workflows/claude-bump.yml"
+evidence = "ASHIGARU_APP_KEY: ${{ secrets.ASHIGARU_APP_KEY }}"
+status = "not-a-bug"
+reason = "P1 is about services; a GitHub Actions secret reaches a step only as an env value, which is how the fleet ci.yml's write job takes this same key. The script pops it from its environment before running gh, and hands it to openssl through a pipe, never a file."

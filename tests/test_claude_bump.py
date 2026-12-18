@@ -126,7 +126,14 @@ class FakeClaude:
         answers = {
             "": {"default_branch": "main"},
             "/git/ref/heads/main": {"object": {"sha": "base"}},
-            "/git/trees/base?recursive=1": {"tree": [{"path": p, "mode": "100644"} for p in self.files]},
+            "/git/trees/basetree": {
+                "tree": [
+                    {"path": "Containerfile", "mode": "100644", "sha": "cf"},
+                    {"path": "tests", "mode": "040000", "sha": "teststree"},
+                ]
+            },
+            "/git/trees/teststree": {"tree": [{"path": "image", "mode": "040000", "sha": "imagetree"}]},
+            "/git/trees/imagetree": {"tree": [{"path": "boot-check.sh", "mode": "100755", "sha": "bc"}]},
             "/git/commits/base": {"tree": {"sha": "basetree"}},
             "/git/matching-refs/heads/chore/ashigaru-7.8.8": branch,
             "/pulls?state=open&head=crunchtools:chore/ashigaru-7.8.8": pull,
@@ -158,6 +165,12 @@ def test_open_bump_writes_one_commit_on_a_new_branch_and_opens_the_pr(fake: Fake
     assert tree["base_tree"] == "basetree"
     written = {e["path"]: e["content"] for e in tree["tree"]}
     assert set(written) == {"Containerfile", "tests/image/boot-check.sh", "changelog.d/ashigaru-7.8.8.md"}
+    modes = {e["path"]: e["mode"] for e in tree["tree"]}
+    assert modes == {
+        "Containerfile": "100644",
+        "tests/image/boot-check.sh": "100755",
+        "changelog.d/ashigaru-7.8.8.md": "100644",
+    }
     assert f"ARG ASHIGARU_SHA256={NEW_SHA}" in written["Containerfile"]
     assert written["changelog.d/ashigaru-7.8.8.md"].startswith("Changed\n")
     assert "up from 7.8.7" in written["changelog.d/ashigaru-7.8.8.md"]
@@ -210,6 +223,8 @@ def test_the_bump_follows_a_release_rpm_run_and_holds_the_key_alone() -> None:
     keyed = [step for step in job["steps"] if "ASHIGARU_APP_KEY" in str(step.get("env", {}))]
     assert len(keyed) == 1 and keyed[0]["run"].startswith("python3 scripts/claude_bump.py")
     assert "claude-code-action" not in BUMP_TEXT and "anthropic" not in BUMP_TEXT.lower()
+    (checkout,) = [step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")]
+    assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}"
     for step in job["steps"]:
         if "uses" in step:
             assert re.search(r"@[0-9a-f]{40}$", step["uses"]), step["uses"]
