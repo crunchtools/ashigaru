@@ -43,11 +43,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Fedora roots come from sdlc's mirror, pinned to the digests
+        # packaging/rpm.Containerfile uses, so a release builds on the root
+        # its pull requests were checked on; move both together (a2587).
         include:
           - dist: fc43
-            image: registry.fedoraproject.org/fedora:43
+            image: quay.io/crunchtools/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51
           - dist: fc45
-            image: registry.fedoraproject.org/fedora:45
+            image: quay.io/crunchtools/fedora:45@sha256:ec61e465dfe1564a25464c78f4ab08deea77f1fb21081bc9ad3b2ec0b43e5db3
           - dist: el10
             image: quay.io/centos/centos:stream10
     env:
