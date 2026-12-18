@@ -1041,7 +1041,8 @@ async def _prime_next(request: Request, conn: Conn, wait: float) -> NextItem | R
     loop = asyncio.get_running_loop()
     until = loop.time() + wait
     while not await request.is_disconnected():
-        if (brief := await run_in_threadpool(dispatch.prime_wake, conn)) is not None:
+        brief = await run_in_threadpool(dispatch.prime_wake, conn, None, request.app.state.waiters.required)
+        if brief is not None:
             return NextItem(brief=brief)
         if loop.time() + NEXT_TICK > until:
             break

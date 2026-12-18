@@ -8,7 +8,9 @@ assign never writes over a seat's claim it did not read.
 
 import dataclasses
 import json
+import logging
 import sqlite3
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -36,6 +38,8 @@ from .model import (
     Wrap,
     subject_key,
 )
+
+LOG = logging.getLogger(__name__)
 
 PICK_SEAT = """
     SELECT name FROM seats
@@ -178,7 +182,8 @@ while its item was held, the stop rule marking an item past twice its envelope o
 triage."""
 NOT_GREEN = ", ".join(f"'{verdict}'" for verdict in sorted(ci.NOT_GREEN))
 GREENED = f"""
-    SELECT i.id, i.pr FROM (SELECT id, pr FROM items WHERE {store.OPEN} AND pr LIKE '%#%') i
+    SELECT i.id, i.pr, c.repo, c.sha, max(c.received_at) AS received
+    FROM (SELECT id, pr FROM items WHERE {store.OPEN} AND pr LIKE '%#%') i
     JOIN subjects s ON s.subject_key = i.pr
     JOIN ci_checks c ON c.repo = lower(substr(i.pr, 1, instr(i.pr, '#') - 1)) AND c.sha = lower(s.head_sha)
     GROUP BY i.id, i.pr
@@ -187,7 +192,11 @@ GREENED = f"""
 """
 """Open items whose PR head had a check land since the last wake and now passes every check the Desk
 holds for it (none is ci.NOT_GREEN): a PR waiting on CI is merged when CI says so, not at the
-next round."""
+next round. Only a candidate: `_required_green` holds it to what the branch requires."""
+HOLD_FOR = 60.0
+"""Seconds a head held short of its required checks is not asked of the forge again, unless a new
+check lands on it first: Prime's `next` asks every NEXT_TICK."""
+_short: dict[tuple[str, str, str], float] = {}
 LEASES_ENDED = """
     SELECT item, repo, version, ended_why FROM releases WHERE ended_at > :since ORDER BY ended_at, id
 """
@@ -885,7 +894,36 @@ def nudge_brief(item: dict[str, Any], at: datetime | None = None) -> str:
     )
 
 
-def prime_wake(conn: sqlite3.Connection, at: datetime | None = None) -> str | None:
+def _required_green(rows: list[sqlite3.Row], required: Required | None) -> list[sqlite3.Row]:
+    """The GREENED rows whose head also passes every check its default branch requires; one not yet
+    reported is pending. With no lookup (no forge) the rows as they are; a lookup that fails holds
+    the row, since a head nobody could verify is never green."""
+    if required is None:
+        return rows
+    now = time.monotonic()
+    for held, since in list(_short.items()):
+        if now - since >= HOLD_FOR:
+            del _short[held]
+    green = []
+    for row in rows:
+        head = (row["repo"], row["sha"], row["received"])
+        if head in _short:
+            continue
+        try:
+            _, verdicts = required(row["repo"], row["sha"], None)
+        except (OSError, ValueError) as error:
+            LOG.warning("required checks of %s unread: %s", row["pr"], type(error).__name__)
+            verdicts = None
+        if verdicts is None or any(verdict in ci.NOT_GREEN for verdict in verdicts.values()):
+            _short[head] = now
+        else:
+            green.append(row)
+    return green
+
+
+def prime_wake(
+    conn: sqlite3.Connection, at: datetime | None = None, required: Required | None = None
+) -> str | None:
     """What Prime's `next` hands Prime: the items Scott or a seat wrote to since the WAKE mark, and what
     the Desk did that Prime acts on: an item created in triage, a PR landed, a PR head gone green, an
     item the stop rule halted, a release lease ended, a seat's turn ended; and each board row Prime acts
@@ -893,7 +931,8 @@ def prime_wake(conn: sqlite3.Connection, at: datetime | None = None) -> str | No
     once ROUND_EVERY has passed, a round while auto work is open, naming each item that has waited on
     Prime that long, so an interrupted Prime is started again. The first ask only sets the mark. Names
     items, fields and writers, never their text: Prime reads that on the Desk. Reads first and moves the
-    mark only to wake, so each event wakes Prime once and a quiet ask costs no write lock."""
+    mark only to wake, so each event wakes Prime once and a quiet ask costs no write lock. `required`,
+    the forge's lookup, holds a green head until every check its branch requires has passed."""
     when = at or datetime.now(UTC)
     last = int(conn.execute("SELECT coalesce(max(seq), 0) FROM events").fetchone()[0])
     mark = store.get_mark(conn, WAKE)
@@ -904,7 +943,7 @@ def prime_wake(conn: sqlite3.Connection, at: datetime | None = None) -> str | No
     since = mark["updated_at"]
     rows = conn.execute(WOKEN_BY, {"since": int(mark["value"])}).fetchall()
     ended = conn.execute(TURNS_ENDED, {"since": since}).fetchall()
-    green = conn.execute(GREENED, {"since": since}).fetchall()
+    green = _required_green(conn.execute(GREENED, {"since": since}).fetchall(), required)
     leases = conn.execute(LEASES_ENDED, {"since": since}).fetchall()
     board_rows = prime_rows(conn)
     due = _due(conn, board_rows, when)
