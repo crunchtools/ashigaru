@@ -8,10 +8,13 @@
 # copied tree, where build.sh takes it from `git archive`.
 # Each target's build root, pinned by digest so the image a check judged is the
 # one it names (constitution S2); TARGET picks one, and Renovate moves the pins.
+# The roots come from sdlc's daily mirror of registry.fedoraproject.org/fedora
+# and quay.io/centos/centos (same digests): upstream drops an old digest soon
+# after a retag, which broke every pull request until the pin moved (a2570).
 ARG TARGET
-FROM registry.fedoraproject.org/fedora:43@sha256:169d84d08158fc0fec43bc161ee3ca66fefdc88a5840fa615ae759c84c2298aa AS root-fc43
-FROM registry.fedoraproject.org/fedora:45@sha256:1bd80cd53c142fe07d25dac925494e02fa7aec33534ea30440e74f85014359a1 AS root-fc45
-FROM quay.io/centos/centos:stream10@sha256:cd6f26541b81c79888f35ef10f0df31add383717774d84f3b73cec3d742f1a01 AS root-el10
+FROM quay.io/crunchtools/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51 AS root-fc43
+FROM quay.io/crunchtools/fedora:45@sha256:ec61e465dfe1564a25464c78f4ab08deea77f1fb21081bc9ad3b2ec0b43e5db3 AS root-fc45
+FROM quay.io/crunchtools/centos:stream10@sha256:cd6f26541b81c79888f35ef10f0df31add383717774d84f3b73cec3d742f1a01 AS root-el10
 
 FROM root-${TARGET} AS build
 COPY VERSION pyproject.toml LICENSE README.md /tree/
