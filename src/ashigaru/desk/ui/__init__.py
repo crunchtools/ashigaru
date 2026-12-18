@@ -400,11 +400,16 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     tally."""
     found, roster = dispatch.status(conn, settle=False), _roster(conn)
     owned = _owners(roster)
-    checked = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
+    # An outcome a seat holds is work under way too, though the check table leaves outcomes out (a2565).
+    work = [
+        *store.check(conn, limit=dispatch.QUEUE_LIMIT),
+        *store.check(conn, query=store.CHECK_SEATED_OUTCOMES),
+    ]
+    checked = catalogue.annotate(conn, work) + _shipped(conn)
     mine = [row for row in checked if row["state"] in WORKING and his_session(row, owned)]
     held = [row for row in checked if row not in mine]
     summary = found["summary"]
-    needs = [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need, owned)]
+    needs = [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need)]
     # Every item once: a Prime row whose item a Working or Finished card shows is not repeated, its
     # card's pill and light carry it (a2425), save a blocked item's, whose row carries the ask; a wait
     # whose item a NEEDS row (Scott's or Prime's) already lists is not repeated either, or an item past
@@ -467,11 +472,10 @@ def _waiter(item: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
     }
 
 
-def _reminder(need: Mapping[str, Any], owned: set[str]) -> bool:
-    """A row that only points Scott at his own manual work: a seat's question, a quiet hold, or his
-    own blocked manual item."""
-    manual = need.get("mode") == Mode.MANUAL or need.get("seat") in owned
-    return need["why"] in REMINDERS or (manual and need["why"] == "blocked")
+def _reminder(need: Mapping[str, Any]) -> bool:
+    """A row that only points Scott at his own manual work: a quiet hold. A blocked manual item is no
+    reminder: it waits on him, and no station shows it, his session being off the board (a2565)."""
+    return need["why"] in REMINDERS
 
 
 def _shipped(conn: sqlite3.Connection) -> list[dict[str, Any]]:

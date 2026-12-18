@@ -364,6 +364,42 @@ def test_scotts_sessions_stay_off_the_board(ui: TestClient, conn: sqlite3.Connec
     assert f'href="/ui/items/{fleet}"' in page.split('class="pipe"', 1)[1]
 
 
+def needs_you(page: str) -> str:
+    """The board's Needs you block alone."""
+    block = page.split("<h2>Needs you</h2>", 1)[1]
+    return block.split('class="attn prime"', 1)[0].split('class="pipe"', 1)[0]
+
+
+def test_a_manual_item_blocked_on_scott_needs_him(ui: TestClient, conn: sqlite3.Connection) -> None:
+    """A manual item blocked on Scott is under Needs you, held by his seat or by none, an RT ticket
+    assigned whole (an outcome, which no wait lists) too: no station carries his session, so leaving
+    its row out lost it from the board (a2565)."""
+    up_seat(conn, HOLDER, lane=WORKING_LANE)
+    seated = put(
+        conn, kind="outcome", task="Publish the host config", state="blocked", mode="manual",
+        lane=WORKING_LANE, seat=HOLDER, blocked_on="scott", blocked_reason="Waits for Scott to sign off",
+    )  # fmt: skip
+    loose = put(conn, task="Book the venue", state="blocked", mode="manual", blocked_reason="Pick a date")
+    shown = needs_you(body(ui, "/ui"))
+    assert f'href="/ui/items/{seated}"' in shown and f'href="/ui/items/{loose}"' in shown
+
+
+def test_an_outcome_a_seat_works_has_a_working_card(ui: TestClient, conn: sqlite3.Connection) -> None:
+    """An outcome assigned whole, as an RT ticket is, is work under way: the Working station carries
+    it, and Finished once it is in review. An unseated outcome is what work serves, not a card (a2565)."""
+    up_seat(conn, SEAT, lane=WORKING_LANE)
+    outcome = {"kind": "outcome", "state": "working", "mode": "auto"}
+    working = put(conn, **outcome, task="Wake covers Needs Prime", seat=SEAT)
+    served = put(conn, **outcome, task="Serve the fleet")
+    stations = body(ui, "/ui").split('class="pipe"', 1)[1]
+    assert f'href="/ui/items/{working}"' in stations.split("Finished", 1)[0]
+    assert f'href="/ui/items/{served}"' not in stations
+    with store.transaction(conn):
+        store.update_item(conn, working, {"state": "review"}, "Josui Prime", "test")
+    finished = body(ui, "/ui").split('class="pipe"', 1)[1].split("Finished", 1)[1]
+    assert f'href="/ui/items/{working}"' in finished
+
+
 def test_scotts_session_offers_only_wont_do(conn: sqlite3.Connection) -> None:
     """A session is his to run: the only button the Desk puts on it is Won't do. Work Prime runs on a
     seat keeps its full set."""
