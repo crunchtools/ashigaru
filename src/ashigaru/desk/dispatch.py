@@ -114,7 +114,7 @@ NEXT_READY = f"""
     ORDER BY lane != :lane, created_at, id
 """
 """What a free seat in the lane claims, in order: the oldest queued auto item, not being wrapped, whose
-`after` items are settled (done or landed), its own lane's before one the other Max lane lends it
+`after` items are done, its own lane's before one the other Max lane lends it
 (`LENDS`). `_next_ready` passes over one that would be a second seat on a PR (`one_seat`). A wrapping
 item `_ready` refuses must not head the lane, or no item behind it is claimed."""
 LENDS: dict[str, str] = {Lane.DOLZA_MAX: Lane.EXEDORE_MAX, Lane.EXEDORE_MAX: Lane.DOLZA_MAX}
@@ -350,7 +350,7 @@ def _lent(item: dict[str, Any], lane: str, when: datetime) -> bool:
 
 def _ready(conn: sqlite3.Connection, item: dict[str, Any]) -> None:
     """Raise Conflict unless the item is open, past triage, not being wrapped, and everything it waits
-    on is settled (done, or landed)."""
+    on is done."""
     if item["state"] in CLOSED or item["wrap"] == Wrap.CLEARED:
         raise store.Conflict(f"{item['id']} is closed")
     if item["state"] in UNREADY:
