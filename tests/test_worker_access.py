@@ -156,10 +156,6 @@ class BoundaryThroughAnsibleTest(unittest.TestCase):
         self.assertIn("a2171", r.stdout + r.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SeatHostsTest(unittest.TestCase):
     """A kind's add_hosts become its seats' AddHost lines (a2134): seats have no
     DNS, so a host they ssh to by name is in their /etc/hosts or nowhere."""
@@ -227,3 +223,7 @@ class SeatHostsTest(unittest.TestCase):
         block = next(b for b in re.split(r"\n(?=- name:)", tasks) if "seat_known_hosts" in b)
         self.assertIn("lineinfile", block)
         self.assertIn('path: "{{ seat_ssh_config_dir }}/known_hosts"', block)
+
+
+if __name__ == "__main__":
+    unittest.main()
