@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.10] - 2026-12-18
+
+### Fixed
+
+- The Desk no longer closes a blocked item on its own when the pull request or issue behind it merges or closes; a blocked item now waits for whoever is unblocking it.
+
 ## [7.8.9] - 2026-12-18
 
 ### Added
