@@ -39,3 +39,8 @@ classification = "gourmand_bug"
 path = "src/ashigaru/desk/triage.py"
 justification = "ruling() matches dispatch, store and sweep functions only in the Desk-wide shape of a guarded write: a state check that raises store.Conflict, a lookup, then a patch dict built from the parts. What it checks (triage state, a duplicate, the floor, the approval rule) and the patch it builds are its own; the parts it calls (_premises, _size, _routed, _review) are already factored out."
 classification = "gourmand_bug"
+
+[[locations]]
+path = "scripts/claude_bump.py"
+justification = "Its main() shares only the argparse preamble and a with-block with tools/desk_icons.py's main(); the logic is in fc45_sha, bump, app_token and open_bump, none of which duplicates another file."
+classification = "gourmand_bug"

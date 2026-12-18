@@ -1,0 +1,64 @@
+# Claude bump — move the seat image to each ashigaru release, as a pull request.
+#
+# When rpm.yml has attached a release's RPMs and SHA256SUMS, this opens the
+# crunchtools/claude pull request that bumps ASHIGARU_VERSION, ASHIGARU_SHA256
+# and the boot gate's pins (scripts/claude_bump.py); claude's own CI builds
+# and boots the image. A dispatch reruns it for a tag.
+#
+# It is its own workflow so rpm.yml never holds the App key. This job does:
+# the Ashigaru App's, minted for crunchtools/claude alone and revoked after.
+# It runs no model and no code but scripts/ at the release tag. Its
+# GITHUB_TOKEN only reads this repo's release. Actions are pinned by commit.
+# Event values reach the script through env:.
+
+name: Claude bump
+
+on:
+  workflow_run:
+    workflows: [RPM]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag whose RPM the seat image should carry, e.g. v7.8.8"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: claude-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Open the crunchtools/claude bump
+    # A release's RPM run, not a rebuild dispatched for an older tag; 2.x ships no RPM.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.workflow_run.event == 'release'
+         && github.event.workflow_run.conclusion == 'success'
+         && !startsWith(github.event.workflow_run.head_branch, 'v2.')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+          persist-credentials: false
+
+      - name: Fetch the release's SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP" --repo "$GITHUB_REPOSITORY"
+
+      - name: Open the pull request
+        env:
+          ASHIGARU_CLIENT_ID: ${{ vars.ASHIGARU_CLIENT_ID }}
+          ASHIGARU_APP_KEY: ${{ secrets.ASHIGARU_APP_KEY }}
+        run: python3 scripts/claude_bump.py --tag "$TAG" --sums "$RUNNER_TEMP/SHA256SUMS"
