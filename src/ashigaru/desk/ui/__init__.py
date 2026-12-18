@@ -400,12 +400,7 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     tally."""
     found, roster = dispatch.status(conn, settle=False), _roster(conn)
     owned = _owners(roster)
-    # An outcome a seat holds is work under way too, though the check table leaves outcomes out (a2565).
-    work = [
-        *store.check(conn, limit=dispatch.QUEUE_LIMIT),
-        *store.check(conn, query=store.CHECK_SEATED_OUTCOMES),
-    ]
-    checked = catalogue.annotate(conn, work) + _shipped(conn)
+    checked = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
     mine = [row for row in checked if row["state"] in WORKING and his_session(row, owned)]
     held = [row for row in checked if row not in mine]
     summary = found["summary"]

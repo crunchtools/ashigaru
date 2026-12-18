@@ -640,15 +640,14 @@ STATE_SINCE = """(
     SELECT max(e.at) FROM events e WHERE e.item_id = items.id AND json_type(e.patch, '$.state') IS NOT NULL
 ) AS since"""
 """When the item entered its state: the last event that set one."""
-CHECK_ACTIVE = f"SELECT *, {STATE_SINCE} FROM items WHERE kind != 'outcome' AND {OPEN} {CHECK_ORDER}"
-CHECK_ALL = f"SELECT *, {STATE_SINCE} FROM items WHERE kind != 'outcome' {CHECK_ORDER}"
-"""The check table: work, so never an outcome, which `outcomes` shows."""
-CHECK_SEATED_OUTCOMES = (
-    f"SELECT *, {STATE_SINCE} FROM items WHERE kind = 'outcome' AND seat IS NOT NULL AND {OPEN} {CHECK_ORDER}"
-)
-"""Open outcomes a seat holds: assigned whole, unsplit, they are work under way all the same (a2565)."""
-COUNT_OPEN = f"SELECT count(*) FROM items WHERE kind != 'outcome' AND {OPEN}"
-"""Open work: an outcome is what work serves, not work."""
+WORK = "(kind != 'outcome' OR seat IS NOT NULL)"
+"""Work: never an outcome, which `outcomes` shows, save one a seat holds whole, unsplit, which is
+work under way all the same (a2565, a2568)."""
+CHECK_ACTIVE = f"SELECT *, {STATE_SINCE} FROM items WHERE {WORK} AND {OPEN} {CHECK_ORDER}"
+CHECK_ALL = f"SELECT *, {STATE_SINCE} FROM items WHERE {WORK} {CHECK_ORDER}"
+"""The check table: work."""
+COUNT_OPEN = f"SELECT count(*) FROM items WHERE {WORK} AND {OPEN}"
+"""Open work: what the check table shows without `show_all`."""
 
 UPSERT_SEAT = """
     INSERT INTO seats (
@@ -1188,14 +1187,11 @@ def count_open(conn: sqlite3.Connection) -> int:
     return int(conn.execute(COUNT_OPEN).fetchone()[0])
 
 
-def check(
-    conn: sqlite3.Connection, show_all: bool = False, limit: int = -1, query: str | None = None
-) -> list[dict[str, Any]]:
+def check(conn: sqlite3.Connection, show_all: bool = False, limit: int = -1) -> list[dict[str, Any]]:
     """The check table's items, whole, with `since` (when each entered its state) and
     `result_or_blocker`: blocked first, then newest, at most `limit` rows (-1: all). Only open items
-    unless `show_all`: a closed item, or a cleared one, is history. A `query` reads other rows in the
-    same shape, as CHECK_SEATED_OUTCOMES does the outcomes the board carries as work (a2565)."""
-    query = query or (CHECK_ALL if show_all else CHECK_ACTIVE)
+    unless `show_all`: a closed item, or a cleared one, is history."""
+    query = CHECK_ALL if show_all else CHECK_ACTIVE
     return [
         {
             **item,

@@ -393,3 +393,22 @@ def test_status_settles_subjects_only_when_asked(
     assert settled == []
     dispatch.status(conn)
     assert settled == [conn]
+
+
+def test_an_outcome_a_seat_holds_whole_is_work_in_every_view(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """An outcome assigned whole, as an RT ticket is, is work under way: the check table, the work
+    round, the open count, the waits and the machine marks all carry it. An outcome no seat holds is
+    what work serves, and none of them does (a2568)."""
+    up_seat(conn, SEAT, lane="exedore-max")
+    seated = create(client, keys, kind="outcome", task="Wake covers Needs Prime", state="working", seat=SEAT)
+    served = create(client, keys, kind="outcome", task="Serve the fleet")["id"]
+    checked = {row["id"]: row for row in client.get("/v1/check", headers=keys[SEAT]).json()}
+    assert seated["id"] in checked and served not in checked and "machine" in checked[seated["id"]]
+    assert checked[seated["id"]]["waiting_on"] == "seat"
+    round_ = work(client, keys)
+    assert [row["id"] for row in round_["items"]] == [seated["id"]] and round_["summary"]["open"] == 1
+    found = board(client, keys)
+    waiting = [row["id"] for group in found["waiting"] for row in group["items"]]
+    assert waiting == [seated["id"]] and found["summary"]["open"] == 1
