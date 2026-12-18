@@ -11,7 +11,8 @@ A subject intake did not queue because a seat may have opened it carries `unlink
 
 Settling never touches what a person holds. A seat's item whose subject or PR merged is marked
 `landed_at` and waits for its wrap, unless its own `pr` is still open (a2468) or it is blocked: a move
-to blocked clears the mark (store._unlanded), and settling never puts it back (a2580). So does one triage
+to blocked clears the mark (store._unlanded), and settling never puts it back (a2580). A blocked item
+nobody holds is not settled either: settling never closes a blocked item (a2581). So does one triage
 holds for Scott, by its verdict or because the stop rule took it back: the hold is his, merged or not.
 Nor does it close Prime's (LANDS, a2451): a seatless item whose `pr` or linked PR (a release PR among
 them) merged, or a lane-prime item whose subject merged, is only marked landed, for Prime to close once
@@ -67,12 +68,14 @@ HOLD = "i.state = 'triage' AND json_extract(i.extra, '$.triage.awaiting') IS 'he
 """Triage holds the item for Scott: its verdict held it (triage._routed), or the stop rule took it
 back from its seat (dispatch.halt)."""
 PARKED = (
-    f"i.seat IS NULL AND (i.mode = 'auto' OR i.state IN ('proposed', 'triage', 'queued')) AND NOT ({HOLD})"
+    "i.seat IS NULL AND (i.mode = 'auto' OR i.state IN ('proposed', 'triage', 'queued'))"
+    f" AND i.state != 'blocked' AND NOT ({HOLD})"
 )
 """Nobody holds the item: settling closes it, as nobody would. A manual one waiting for Scott counts;
 one he has started (assigned, working, blocked, review) is his, and is only marked landed. One in
 triage is nobody's yet, so it settles too, unless triage holds it for Scott (HOLD): that one is his
-call too, its merge or not, and is only marked landed."""
+call too, its merge or not, and is only marked landed. A blocked one, auto or not, waits on someone
+and is never PARKED, so settling neither closes nor lands it (a2581)."""
 LANDS = "s.state = 'merged' AND (i.lane IS 'prime' OR s.subject_key IS NOT i.subject_key)"
 """Prime's to close, never settling's (a2451): a merged PR the item names (its `pr`, or a linked one: a
 release PR too) rather than is, or any merge of a lane-prime item's. A done_when may have steps left
