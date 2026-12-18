@@ -402,14 +402,18 @@ def test_the_other_max_lane_lends_an_item_queued_twenty_minutes(
     assert (store.get_item(conn, vertex) or {})["state"] == "queued"
 
 
-def test_a_landed_predecessor_lets_its_follower_go(client: TestClient, conn: sqlite3.Connection) -> None:
+def test_a_landed_predecessor_holds_its_follower_until_done(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
     seat(conn)
     free_for(conn, MINE, minutes=20)
     blocker = make(client, lane="dolza-max")
     waiting = make(client, after=[blocker])
     ready(conn, waiting, minutes=15)
     assert dispatch.auto_assign(conn) == []
-    conn.execute("UPDATE items SET landed_at = ? WHERE id = ?", (store.now(), blocker))
+    conn.execute("UPDATE items SET state = 'blocked', landed_at = ? WHERE id = ?", (store.now(), blocker))
+    assert dispatch.auto_assign(conn) == []
+    conn.execute("UPDATE items SET state = 'done' WHERE id = ?", (blocker,))
     assert dispatch.auto_assign(conn) == [(waiting, MINE)]
 
 
