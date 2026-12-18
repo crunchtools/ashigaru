@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.9] - 2026-12-18
+
+### Added
+
+- Every release now publishes a SHA256SUMS file next to its RPMs and opens the pull request that moves the seat image (crunchtools/claude) to the new version, with its checksum and boot-check pins, so seats no longer wait for a hand-made bump.
+
+### Changed
+
+- The pull-request RPM builds take their Fedora 43, Fedora 45 and CentOS Stream 10 build roots from the crunchtools mirror on quay.io, by the same digests, so an upstream retag that drops an old digest no longer breaks them.
+
+### Fixed
+
+- Blocking an item that is already blocked now drops a stale "landed" mark too, so the board stops asking for a wrap of a seat that is still on it.
+- A blocked item whose pull request has merged now stays blocked without being marked landed, so the board no longer asks for a wrap of work that is stuck.
+
 ## [7.8.8] - 2026-12-18
 
 ### Added
