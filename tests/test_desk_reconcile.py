@@ -151,11 +151,12 @@ def test_serve_reconciles_with_its_turn_limit(monkeypatch: pytest.MonkeyPatch, d
 def test_a_busy_seat_quiet_past_silent_is_flagged_without_touching_updated_at(
     conn: sqlite3.Connection, db: Path
 ) -> None:
-    seat(conn, "quiet", ago(minutes=80), status="busy", item="w1")
+    written = ago(minutes=80)  # once: a second boundary between two calls would fail the compare
+    seat(conn, "quiet", written, status="busy", item="w1")
     seat(conn, "heard", ago(minutes=5), status="busy", item="w2")
     assert reconciling(db)["silent"] == 1
     assert row(conn, "quiet")["silent_since"] and row(conn, "heard")["silent_since"] is None
-    assert row(conn, "quiet")["updated_at"] == ago(minutes=80)
+    assert row(conn, "quiet")["updated_at"] == written
     assert reconciling(db)["silent"] == 0, "flagged once"
 
 
