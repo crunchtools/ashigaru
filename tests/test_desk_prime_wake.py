@@ -11,6 +11,7 @@ from conftest import Keys, record, up_seat
 from fastapi.testclient import TestClient
 
 from ashigaru.desk import dispatch, store
+from ashigaru.desk.model import Verdict
 
 JOSUI, MINE = "Josui Prime", "Exedore 1 - Max"
 SHA = "a" * 40
@@ -98,6 +99,82 @@ def test_ci_going_green_on_an_items_pr_head_wakes_prime(client: TestClient, conn
     assert dispatch.prime_wake(conn) is None  # still pending: not green
     check("test", "success")
     assert f"- {work}: CI green on {PR}" in woke(conn)
+
+
+def test_ci_green_waits_for_a_required_check_that_has_not_reported(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = make(client)
+    conn.execute("UPDATE items SET pr = ? WHERE id = ?", (PR, work))
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, source, seen_at)"
+        " VALUES (?, 'crunchtools/ashigaru', 'story', 'open', ?, 'test', 'x')",
+        (PR, SHA),
+    )
+    armed(conn)
+    store.write_check(
+        conn,
+        {
+            "repo": "crunchtools/ashigaru",
+            "sha": SHA,
+            "key": "lint",
+            "name": "lint",
+            "verdict": "success",
+            "run": "1",
+            "url": None,
+            "source": "github",
+            "updated_at": ago(seconds=5),
+        },
+    )
+    verdicts = {"lint": Verdict.SUCCESS, "sdlc ci": Verdict.PENDING}  # never reported: pending
+    asked: list[tuple[str, str, str | None]] = []
+
+    def required(repo: str, sha: str, branch: str | None) -> tuple[str, dict[str, Verdict]]:
+        asked.append((repo, sha, branch))
+        return "main", dict(verdicts)
+
+    dispatch._short.clear()
+    assert dispatch.prime_wake(conn, required=required) is None  # every reported check passed
+    assert dispatch.prime_wake(conn, required=required) is None
+    assert asked == [("crunchtools/ashigaru", SHA, None)]  # held: not asked again every tick
+    verdicts["sdlc ci"] = Verdict.SUCCESS
+    dispatch._short.clear()  # as HOLD_FOR passing does, or a new check landing on the head
+    brief = dispatch.prime_wake(conn, required=required) or ""
+    assert f"- {work}: CI green on {PR}" in brief
+    assert dispatch.prime_wake(conn, required=required) is None
+
+
+def test_ci_green_is_held_when_the_required_checks_cannot_be_read(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = make(client)
+    conn.execute("UPDATE items SET pr = ? WHERE id = ?", (PR, work))
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, source, seen_at)"
+        " VALUES (?, 'crunchtools/ashigaru', 'story', 'open', ?, 'test', 'x')",
+        (PR, SHA),
+    )
+    armed(conn)
+    store.write_check(
+        conn,
+        {
+            "repo": "crunchtools/ashigaru",
+            "sha": SHA,
+            "key": "lint",
+            "name": "lint",
+            "verdict": "success",
+            "run": "1",
+            "url": None,
+            "source": "github",
+            "updated_at": ago(seconds=5),
+        },
+    )
+
+    def unreadable(repo: str, sha: str, branch: str | None) -> tuple[str, dict[str, Verdict]]:
+        raise OSError("forge down")
+
+    dispatch._short.clear()
+    assert dispatch.prime_wake(conn, required=unreadable) is None
 
 
 def test_the_stop_rule_halting_an_item_wakes_prime(client: TestClient, conn: sqlite3.Connection) -> None:
