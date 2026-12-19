@@ -189,13 +189,18 @@ GREENED = f"""
     JOIN subjects s ON s.subject_key = i.pr
     JOIN ci_checks c ON c.repo = lower(substr(i.pr, 1, instr(i.pr, '#') - 1)) AND c.sha = lower(s.head_sha)
     GROUP BY i.id, i.pr
-    HAVING max(c.received_at) > :since AND sum(c.verdict IN ({NOT_GREEN})) = 0
+    HAVING (max(c.received_at) > :since OR c.repo || '@' || c.sha IN (SELECT key FROM json_each(:held)))
+       AND sum(c.verdict IN ({NOT_GREEN})) = 0
     ORDER BY i.id
 """
 """Open items whose PR head, and in-flight release leases whose claimed release PR head (named by the
-lease's item), had a check land since the last wake and now passes every check the Desk holds for it
-(none is ci.NOT_GREEN): a PR waiting on CI is merged when CI says so, not at the next round. Only a
-candidate: `_required_green` holds it to what the branch requires."""
+lease's item), had a check land since the last wake, or was held short (HELD), and now passes every
+check the Desk holds for it (none is ci.NOT_GREEN): a PR waiting on CI is merged when CI says so, not at
+the next round. Only a candidate: `_required_green` holds it to what the branch requires."""
+HELD = "green-held"
+"""The mark holding, as JSON keyed by repo@sha, each head `_required_green` held short: it stays a
+GREENED candidate whatever the WAKE mark until it passes, its PR closes or its head moves, so a wake
+that moves the mark first does not lose it (a2598)."""
 HOLD_FOR = 60.0
 """Seconds a head held short of its required checks is not asked of the forge again, unless a new
 check lands on it first: Prime's `next` asks every NEXT_TICK."""
@@ -955,7 +960,15 @@ def prime_wake(
     since = mark["updated_at"]
     rows = conn.execute(WOKEN_BY, {"since": int(mark["value"])}).fetchall()
     ended = conn.execute(TURNS_ENDED, {"since": since}).fetchall()
-    green = _required_green(conn.execute(GREENED, {"since": since}).fetchall(), required)
+    held = store.json_mark(conn, HELD)
+    candidates = conn.execute(GREENED, {"since": since, "held": json.dumps(held)}).fetchall()
+    green = _required_green(candidates, required)
+    passed = {(row["repo"], row["sha"]) for row in green}
+    short = {
+        f"{row['repo']}@{row['sha']}": row["received"]
+        for row in candidates
+        if (row["repo"], row["sha"]) not in passed
+    }
     leases = conn.execute(LEASES_ENDED, {"since": since}).fetchall()
     board_rows = prime_rows(conn)
     due = _due(conn, board_rows, when)
@@ -964,6 +977,7 @@ def prime_wake(
         with store.transaction(conn):
             if not store.advance_mark(conn, WAKE, last, PRIME_SEAT):
                 return None  # another ask woke Prime for these
+            _hold(conn, held, short)
             due = _remind(conn, board_rows, when)
     elif (
         ended
@@ -975,8 +989,12 @@ def prime_wake(
     ):
         with store.transaction(conn):
             store.set_mark(conn, WAKE, str(last), PRIME_SEAT)
+            _hold(conn, held, short)
             due = _remind(conn, board_rows, when)
     else:
+        if short != held:
+            with store.transaction(conn):
+                _hold(conn, held, short)
         return None
     said: dict[str, set[str]] = {}
     for row in rows:
@@ -1009,6 +1027,13 @@ def prime_wake(
         else f"no word in {ROUND_EVERY.seconds // 3600}h and auto work is open."
     )
     return f"{head}\n\n{PRIME_ROUND}"
+
+
+def _hold(conn: sqlite3.Connection, held: dict[str, Any], short: dict[str, str]) -> None:
+    """Record the heads held short this ask in the HELD mark, when they changed: one that passed, closed
+    or moved drops out."""
+    if short != held:
+        store.set_mark(conn, HELD, json.dumps(short, sort_keys=True), PRIME_SEAT)
 
 
 def _due(conn: sqlite3.Connection, rows: list[dict[str, Any]], when: datetime) -> list[dict[str, Any]]:

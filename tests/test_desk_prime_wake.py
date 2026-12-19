@@ -144,6 +144,55 @@ def test_ci_green_waits_for_a_required_check_that_has_not_reported(
     assert dispatch.prime_wake(conn, required=required) is None
 
 
+def test_a_head_held_short_still_wakes_prime_once_after_another_wake_moves_the_mark(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work = make(client)
+    conn.execute("UPDATE items SET pr = ? WHERE id = ?", (PR, work))
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, source, seen_at)"
+        " VALUES (?, 'crunchtools/ashigaru', 'story', 'open', ?, 'test', 'x')",
+        (PR, SHA),
+    )
+    armed(conn)
+    store.write_check(
+        conn,
+        {
+            "repo": "crunchtools/ashigaru",
+            "sha": SHA,
+            "key": "sdlc ci",
+            "name": "sdlc ci",
+            "verdict": "success",
+            "run": "1",
+            "url": None,
+            "source": "github",
+            "updated_at": ago(seconds=5),
+        },
+    )
+    conn.execute("UPDATE ci_checks SET received_at = ?", (ago(seconds=5),))
+    verdicts = {"sdlc ci": Verdict.PENDING}  # the forge read just as the last check landed
+
+    def required(repo: str, sha: str, branch: str | None) -> tuple[str, dict[str, Verdict]]:
+        return "main", dict(verdicts)
+
+    dispatch._short.clear()
+    assert dispatch.prime_wake(conn, required=required) is None
+    with store.transaction(conn):
+        made = store.insert_item(conn, {"task": "t", "state": "triage"}, "intake", "webhook")
+    dispatch._short.clear()
+    brief = dispatch.prime_wake(conn, required=required) or ""
+    assert f"- {made} by intake: {dispatch.CREATED}" in brief
+    assert "CI green" not in brief  # still short: the mark moves past its check
+    verdicts["sdlc ci"] = Verdict.SUCCESS
+    dispatch._short.clear()  # as HOLD_FOR passing does; no new check lands
+    brief = dispatch.prime_wake(conn, required=required) or ""
+    assert brief.count("CI green") == 1
+    assert f"- {work}: CI green on {PR}" in brief
+    dispatch._short.clear()
+    assert dispatch.prime_wake(conn, required=required) is None
+    assert store.json_mark(conn, dispatch.HELD) == {}
+
+
 def test_ci_green_is_held_when_the_required_checks_cannot_be_read(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:
