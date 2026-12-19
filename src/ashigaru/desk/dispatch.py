@@ -211,7 +211,14 @@ TURNS_ENDED = """
 """
 """Seats that ended a turn on Josui's work since the last wake: a seat back from work wakes Prime
 whether or not it reported, so nothing sits waiting for a sweep."""
-OPEN_AUTO = "SELECT count(*) FROM items WHERE mode = 'auto' AND state NOT IN ('done', 'wontdo', 'abandoned')"
+OPEN_AUTO = f"""
+    SELECT count(*) FROM items
+    WHERE mode = 'auto' AND state NOT IN ('done', 'wontdo', 'abandoned')
+    AND NOT (state = 'blocked' AND blocked_on = '{BlockedOn.SCOTT}')
+    AND coalesce(check_after, '') <= :now
+"""
+"""Open auto work a round is for (a2597): none blocked on Scott, none parked by a check_after still ahead,
+so an hourly round does not fire for work only Scott or the clock can move."""
 PRIME_ROUND = (
     "Run the Prime round: `ashigaru changes --ack`, act on every note Scott wrote and record the outcome on "
     "the item with `ashigaru update <id> --note`; record seat reports; nudge stalled seats; drain the queue; "
@@ -964,7 +971,7 @@ def prime_wake(
         or leases
         or due
         or since <= stamp(when - ROUND_EVERY)
-        and ((stale := _stale(conn, when)) or conn.execute(OPEN_AUTO).fetchone()[0])
+        and ((stale := _stale(conn, when)) or conn.execute(OPEN_AUTO, {"now": stamp(when)}).fetchone()[0])
     ):
         with store.transaction(conn):
             store.set_mark(conn, WAKE, str(last), PRIME_SEAT)
