@@ -177,6 +177,43 @@ def test_ci_green_is_held_when_the_required_checks_cannot_be_read(
     assert dispatch.prime_wake(conn, required=unreadable) is None
 
 
+def test_ci_going_green_on_a_release_leases_pr_wakes_prime(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    work, release = make(client), "crunchtools/ashigaru#78"
+    conn.execute(
+        "INSERT INTO releases (repo, version, item, started_at, started_by, pr)"
+        " VALUES ('crunchtools/ashigaru', '1.2.3', ?, ?, ?, ?)",
+        (work, ago(hours=1), JOSUI, release),
+    )
+    conn.execute(
+        "INSERT INTO subjects (subject_key, repo, kind, state, head_sha, source, seen_at)"
+        " VALUES (?, 'crunchtools/ashigaru', 'story', 'open', ?, 'test', 'x')",
+        (release, SHA),
+    )
+    armed(conn)
+    store.write_check(
+        conn,
+        {
+            "repo": "crunchtools/ashigaru",
+            "sha": SHA,
+            "key": "sdlc ci",
+            "name": "sdlc ci",
+            "verdict": "success",
+            "run": "1",
+            "url": None,
+            "source": "github",
+            "updated_at": ago(seconds=5),
+        },
+    )
+    verdicts = {"sdlc ci": Verdict.SUCCESS}
+    dispatch._short.clear()
+    brief = dispatch.prime_wake(conn, required=lambda repo, sha, branch: ("main", dict(verdicts))) or ""
+    assert brief.count("CI green") == 1
+    assert f"- {work}: CI green on {release}" in brief
+    assert dispatch.prime_wake(conn) is None
+
+
 def test_the_stop_rule_halting_an_item_wakes_prime(client: TestClient, conn: sqlite3.Connection) -> None:
     up_seat(conn, MINE, lane="exedore-max")
     work = make(client, assign={"seat": MINE})
