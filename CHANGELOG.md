@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.15] - 2026-12-19
+
+### Fixed
+
+- Prime's hourly round no longer fires when the only open automatic work is blocked on Scott or parked until a later check date; it fires again once that date passes.
+
 ## [7.8.14] - 2026-12-19
 
 ### Fixed
