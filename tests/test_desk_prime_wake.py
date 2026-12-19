@@ -366,3 +366,29 @@ def test_an_item_parked_by_check_after_skips_the_round_until_it_passes(
     brief = woke(conn)
     assert brief.count(f"- {work}: ") == 1
     assert f"- {work}: waiting on Prime since" in brief
+
+
+def test_auto_work_only_scott_or_the_clock_can_move_skips_the_round_until_a_check_after_passes(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    """OPEN_AUTO (a2597): auto work blocked on Scott, or parked by a check_after still ahead, opens no
+    round; once the check_after passes, the round fires again."""
+    blocked(client, conn, "scott")
+    parked = make(client, check_after=ahead(days=1))
+    with store.transaction(conn):
+        store.update_item(conn, parked, {"state": "queued"}, JOSUI)
+    armed(conn)
+    conn.execute("UPDATE marks SET updated_at = ? WHERE name = ?", (ago(hours=2), dispatch.WAKE))
+    assert dispatch.prime_wake(conn) is None
+    conn.execute("UPDATE items SET check_after = ? WHERE id = ?", (ago(minutes=1), parked))
+    assert "no word in 1h and auto work is open" in woke(conn)
+
+
+def test_auto_work_blocked_on_prime_still_opens_the_round(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    """OPEN_AUTO (a2597) narrows only Scott's blocks: a block on Prime is still work a round is for."""
+    blocked(client, conn, "prime")
+    armed(conn)
+    conn.execute("UPDATE marks SET updated_at = ? WHERE name = ?", (ago(hours=2), dispatch.WAKE))
+    assert dispatch.prime_wake(conn)
