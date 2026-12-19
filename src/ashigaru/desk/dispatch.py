@@ -184,16 +184,18 @@ triage."""
 NOT_GREEN = ", ".join(f"'{verdict}'" for verdict in sorted(ci.NOT_GREEN))
 GREENED = f"""
     SELECT i.id, i.pr, c.repo, c.sha, max(c.received_at) AS received
-    FROM (SELECT id, pr FROM items WHERE {store.OPEN} AND pr LIKE '%#%') i
+    FROM (SELECT id, pr FROM items WHERE {store.OPEN} AND pr LIKE '%#%'
+          UNION SELECT item, pr FROM releases WHERE ended_at IS NULL AND pr LIKE '%#%') i
     JOIN subjects s ON s.subject_key = i.pr
     JOIN ci_checks c ON c.repo = lower(substr(i.pr, 1, instr(i.pr, '#') - 1)) AND c.sha = lower(s.head_sha)
     GROUP BY i.id, i.pr
     HAVING max(c.received_at) > :since AND sum(c.verdict IN ({NOT_GREEN})) = 0
     ORDER BY i.id
 """
-"""Open items whose PR head had a check land since the last wake and now passes every check the Desk
-holds for it (none is ci.NOT_GREEN): a PR waiting on CI is merged when CI says so, not at the
-next round. Only a candidate: `_required_green` holds it to what the branch requires."""
+"""Open items whose PR head, and in-flight release leases whose claimed release PR head (named by the
+lease's item), had a check land since the last wake and now passes every check the Desk holds for it
+(none is ci.NOT_GREEN): a PR waiting on CI is merged when CI says so, not at the next round. Only a
+candidate: `_required_green` holds it to what the branch requires."""
 HOLD_FOR = 60.0
 """Seconds a head held short of its required checks is not asked of the forge again, unless a new
 check lands on it first: Prime's `next` asks every NEXT_TICK."""
