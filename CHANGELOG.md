@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.16] - 2026-12-19
+
+### Fixed
+
+- A pull request whose CI went green just after the Desk checked it, while another wake moved Prime on, now still wakes Prime with "CI green" once its required checks pass, instead of waiting for the hourly round.
+
 ## [7.8.15] - 2026-12-19
 
 ### Fixed
