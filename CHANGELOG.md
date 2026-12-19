@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.13] - 2026-12-18
+
+### Fixed
+
+- The Desk now tells Josui Prime that CI is green on a pull request only once every check the branch requires has passed, not as soon as the checks that happened to report did.
+
 ## [7.8.12] - 2026-12-18
 
 ### Fixed
