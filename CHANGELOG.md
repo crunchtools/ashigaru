@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.14] - 2026-12-19
+
+### Fixed
+
+- Josui Prime is woken as soon as a release pull request passes its required checks, instead of waiting for the hourly round.
+
 ## [7.8.13] - 2026-12-18
 
 ### Fixed
