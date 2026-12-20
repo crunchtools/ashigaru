@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.18] - 2026-12-20
+
+### Fixed
+
+- CI now runs the sdlc 0.35.2 bootstrap image, which carries the fix for a lagging Hummingbird base image; the release build could not pass on the older pin.
+
 ## [7.8.17] - 2026-12-20
 
 ### Fixed
