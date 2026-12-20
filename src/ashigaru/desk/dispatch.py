@@ -119,14 +119,15 @@ NEXT_READY = f"""
     ORDER BY lane != :lane, created_at, id
 """
 """What a free seat in the lane claims, in order: the oldest queued auto item, not being wrapped, whose
-`after` items are done, its own lane's before one the other Max lane lends it
-(`LENDS`). `_next_ready` passes over one that would be a second seat on a PR (`one_seat`). A wrapping
-item `_ready` refuses must not head the lane, or no item behind it is claimed."""
-LENDS: dict[str, str] = {Lane.DOLZA_MAX: Lane.EXEDORE_MAX, Lane.EXEDORE_MAX: Lane.DOLZA_MAX}
-"""The lane whose queued items a free seat in this one may take once they have waited LEND_AFTER: the
-two Max lanes, which bill to the same plan."""
+`after` items are done: its own lane's items first, then, for a Dolza Max seat, exedore-max items it
+borrows (`LENDS`). `_next_ready` passes over one that would be a second seat on a PR (`one_seat`). A
+wrapping item `_ready` refuses must not head the lane, or no item behind it is claimed."""
+LENDS: dict[str, str] = {Lane.DOLZA_MAX: Lane.EXEDORE_MAX}
+"""The lane whose queued items a free seat in this one may take once they have waited LEND_AFTER: a
+Dolza Max seat takes exedore-max work, both billing to the same plan. Never the reverse: dolza-max
+work needs the host ssh that Exedore seats lack."""
 LEND_AFTER = timedelta(minutes=20)
-"""How long a Max item waits in its own lane before a free seat in the other Max lane may take it."""
+"""How long an exedore-max item waits in its own lane before a free Dolza Max seat may take it."""
 AUTOASSIGN = "autoassign"
 """The mark that turns the Desk's own assign off (`off`); on by default. Also the source of its events."""
 ASSIGN_AFTER = timedelta(minutes=10)
@@ -367,7 +368,7 @@ def _next_ready(conn: sqlite3.Connection, lane: str, when: datetime) -> sqlite3.
 
 
 def _lent(item: dict[str, Any], lane: str, when: datetime) -> bool:
-    """The other Max lane lends the item to a seat in this one: it has waited LEND_AFTER."""
+    """The item's lane lends it to a seat in this one (`LENDS`): it has waited LEND_AFTER."""
     waited = item["queued_at"] or item["created_at"]
     return LENDS.get(lane) == item["lane"] and waited <= stamp(when - LEND_AFTER)
 
@@ -536,8 +537,8 @@ def assign_in(
 def claim(
     conn: sqlite3.Connection, item_id: str, seat: str, own: Own | None = None, version: int | None = None
 ) -> None:
-    """desk_claim: a free seat takes a queued, unowned, auto item in its lane, or one the other Max
-    lane lends it (`_lent`). Fails closed: a seat
+    """desk_claim: a free seat takes a queued, unowned, auto item in its lane, or one another lane
+    lends it (`_lent`). Fails closed: a seat
     with no lane claims nothing, and an item with no lane is claimed by no seat; Josui sets its lane
     or assigns it. A session the Desk has ended claims nothing (`fence`)."""
     with store.transaction(conn):
@@ -1109,7 +1110,7 @@ def auto_assign(conn: sqlite3.Connection, at: datetime | None = None) -> list[tu
 
 def next_item(conn: sqlite3.Connection, seat: str, own: Own | None = None) -> dict[str, Any] | None:
     """`POST /seats/{name}/next`: the free, idle seat claims the oldest queued auto item in its lane whose
-    `after` items are settled (or one the other Max lane lends it), or None to keep waiting. Raises Conflict
+    `after` items are settled (or one another lane lends it), or None to keep waiting. Raises Conflict
     when the seat cannot take work at all, so its hook stops asking. Reads first and takes the write lock only
     to claim, so a waiting seat's looks cost no lock while the switch is off or the lane is empty. The claim
     waits for the seat's next turn to acknowledge it (ACK_AFTER). An item the Desk assigned the seat itself

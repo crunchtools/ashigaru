@@ -390,7 +390,7 @@ def test_a_seat_in_another_lane_gets_nothing(client: TestClient, conn: sqlite3.C
     assert (store.get_item(conn, work) or {})["state"] == "queued"
 
 
-def test_the_other_max_lane_lends_an_item_queued_twenty_minutes(
+def test_a_dolza_max_seat_is_lent_an_exedore_max_item_queued_twenty_minutes(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:
     seat(conn, lane="dolza-max")
@@ -400,6 +400,17 @@ def test_the_other_max_lane_lends_an_item_queued_twenty_minutes(
     ready(conn, work, minutes=21)
     assert dispatch.auto_assign(conn) == [(work, MINE)]
     assert (store.get_item(conn, vertex) or {})["state"] == "queued"
+
+
+def test_auto_assign_never_hands_a_dolza_max_item_to_an_exedore_seat(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    seat(conn)
+    free_for(conn, MINE, minutes=60 * 24)
+    work = make(client, lane="dolza-max")
+    ready(conn, work, minutes=60 * 24)
+    assert dispatch.auto_assign(conn) == []
+    assert (store.get_item(conn, work) or {})["state"] == "queued"
 
 
 def test_a_landed_predecessor_holds_its_follower_until_done(
