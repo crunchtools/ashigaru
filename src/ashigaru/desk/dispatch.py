@@ -119,9 +119,9 @@ NEXT_READY = f"""
     ORDER BY lane != :lane, created_at, id
 """
 """What a free seat in the lane claims, in order: the oldest queued auto item, not being wrapped, whose
-`after` items are done, its own lane's before one the dolza-max lane borrows
-(`LENDS`). `_next_ready` passes over one that would be a second seat on a PR (`one_seat`). A wrapping
-item `_ready` refuses must not head the lane, or no item behind it is claimed."""
+`after` items are done: its own lane's items first, then, for a Dolza Max seat, exedore-max items it
+borrows (`LENDS`). `_next_ready` passes over one that would be a second seat on a PR (`one_seat`). A
+wrapping item `_ready` refuses must not head the lane, or no item behind it is claimed."""
 LENDS: dict[str, str] = {Lane.DOLZA_MAX: Lane.EXEDORE_MAX}
 """The lane whose queued items a free seat in this one may take once they have waited LEND_AFTER: a
 Dolza Max seat takes exedore-max work, both billing to the same plan. Never the reverse: dolza-max
