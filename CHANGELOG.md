@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.17] - 2026-12-20
+
+### Fixed
+
+- The Desk no longer hands Dolza Max work to an Exedore seat, by its own assign, a seat asking for work, or a claim by id. Lending between the Max lanes is one-way: a free Dolza Max seat may still take Exedore Max work that has waited 20 minutes.
+
 ## [7.8.16] - 2026-12-19
 
 ### Fixed
