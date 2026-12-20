@@ -204,32 +204,44 @@ def lent(conn: sqlite3.Connection, work: str, minutes: int) -> None:
     conn.execute("UPDATE items SET queued_at = ? WHERE id = ?", (queued, work))
 
 
-def test_a_max_item_queued_twenty_minutes_is_lent_to_the_other_max_lane(
+def test_an_exedore_max_item_queued_twenty_minutes_is_lent_to_a_dolza_max_seat(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
-    seat(conn, MINE)
-    seat(conn, OTHER)
+    seat(conn, MINE, lane="dolza-max")
+    seat(conn, OTHER, lane="dolza-max")
     switch(client, keys, "on")
-    theirs = item(client, keys, lane="dolza-max")
+    theirs = item(client, keys, lane="exedore-max")
     vertex = item(client, keys, lane="vertex")
     lent(conn, vertex, 60)
     lent(conn, theirs, 19)
     assert client.post(f"/v1/items/{theirs}/claim", headers=keys[MINE]).status_code == CONFLICT
     assert next_item(client, keys, MINE).status_code == NO_CONTENT
     lent(conn, theirs, 21)
-    mine = item(client, keys, lane="exedore-max")
+    mine = item(client, keys, lane="dolza-max")
     assert next_item(client, keys, MINE).json()["item"]["id"] == mine
     taken = next_item(client, keys, OTHER).json()["item"]
-    assert (taken["id"], taken["seat"], taken["lane"]) == (theirs, OTHER, "dolza-max")
+    assert (taken["id"], taken["seat"], taken["lane"]) == (theirs, OTHER, "exedore-max")
     assert client.post(f"/v1/items/{vertex}/claim", headers=keys[OTHER]).status_code == CONFLICT
 
 
 def test_a_lent_item_can_be_claimed_by_id(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
-    seat(conn, MINE)
-    theirs = item(client, keys, lane="dolza-max")
+    seat(conn, MINE, lane="dolza-max")
+    theirs = item(client, keys, lane="exedore-max")
     lent(conn, theirs, 21)
     claimed = client.post(f"/v1/items/{theirs}/claim", headers=keys[MINE])
     assert claimed.status_code == OK and claimed.json()["seat"] == MINE
+
+
+def test_a_dolza_max_item_is_never_offered_to_an_exedore_seat(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, MINE)
+    switch(client, keys, "on")
+    theirs = item(client, keys, lane="dolza-max")
+    lent(conn, theirs, 60 * 24)
+    assert next_item(client, keys, MINE).status_code == NO_CONTENT
+    assert client.post(f"/v1/items/{theirs}/claim", headers=keys[MINE]).status_code == CONFLICT
+    assert (store.get_item(conn, theirs) or {})["seat"] is None
 
 
 def test_next_refuses_a_seat_that_cannot_take_work(
