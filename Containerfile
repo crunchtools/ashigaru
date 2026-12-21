@@ -34,7 +34,9 @@ LABEL org.opencontainers.image.vendor="crunchtools"
 COPY --from=build /opt/ashigaru /opt/ashigaru
 COPY --from=build --chown=65532:65532 /data /data
 
+# Two malloc arenas, not glibc's eight per core: the worker threads otherwise strand freed memory (a2640).
 ENV PATH=/opt/ashigaru/bin:/usr/bin \
+    MALLOC_ARENA_MAX=2 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     ASHIGARU_DESK_DB=/data/desk.db \
