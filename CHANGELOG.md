@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.19] - 2026-12-21
+
+### Fixed
+
+- The Desk container no longer creeps up in memory over days of uptime: it now tells the C allocator to keep two memory pools instead of one per worker thread, which on a production-sized load test held memory at about 200 MiB where it used to climb past 330 MiB.
+
 ## [7.8.18] - 2026-12-20
 
 ### Fixed
