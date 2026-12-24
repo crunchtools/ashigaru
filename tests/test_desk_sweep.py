@@ -574,6 +574,7 @@ def test_serve_sweeps_only_with_a_token_and_an_org(monkeypatch: pytest.MonkeyPat
 
 BOT = "dependabot[bot]"
 RENOVATE = "renovate[bot]"
+OUR_RENOVATE = "renovate-crunchtools-com[bot]"
 
 
 def ago(delta: timedelta) -> str:
@@ -646,6 +647,38 @@ def test_old_sweeps_that_listed_renovate_are_backfilled_past_the_old_mark(
     sweeping(db, FakeForge(refuse={1: OSError("down")}))
     assert store.get_mark(conn, sweep.BACKFILLED) is None
     run = sweeping(db, FakeForge(subjects={1: bump(1, timedelta(days=2), author=RENOVATE)}))
+    assert run["new"] == 1 and run["error"] is None
+    assert store.get_mark(conn, sweep.BACKFILLED) is not None
+    assert [row["subject_key"] for row in store.list_items(conn)] == ["crunchtools/x#1"]
+
+
+def test_our_renovate_apps_pr_is_queued_on_first_sight_and_is_never_an_outsider(
+    conn: sqlite3.Connection, db: Path
+) -> None:
+    young = Found(bump(1, timedelta(minutes=1), author=OUR_RENOVATE), "NONE", "")
+    run = sweeping(db, FakeForge(hits=[young]))
+    assert (run["new"], run["outsiders"], run["error"]) == (1, [], None)
+    queued = store.list_items(conn)[0]
+    assert (queued["lane"], queued["mode"], queued["state"]) == ("exedore-max", "auto", "triage")
+    assert queued["task"] == "Land or close Renovate crunchtools/x#1: make CI green or close it with a reason"
+
+
+def test_old_sweeps_that_listed_our_renovate_app_are_read_back_queued_and_dropped_past_the_old_mark(
+    conn: sqlite3.Connection, db: Path
+) -> None:
+    listed = [
+        {"subject_key": "crunchtools/x#1", "ref": "r1", "author": OUR_RENOVATE},
+        {"subject_key": "crunchtools/x#2", "ref": "r2", "author": "outsider"},
+    ]
+    conn.execute(
+        "INSERT INTO sweeps (trigger, started_at, finished_at, outsiders) VALUES (?, ?, ?, ?)",
+        ("timer", ago(HOURS_AGO), ago(HOURS_AGO), json.dumps(listed)),
+    )
+    store.set_mark(conn, "sweep-bot-backfill", ago(HOURS_AGO), "test")
+    conn.commit()
+    needs = [need["text"] for need in dispatch.status(conn)["needs_you"] if need["why"] == "outsider"]
+    assert needs == ["r2 by outsider: not queued"]
+    run = sweeping(db, FakeForge(subjects={1: bump(1, timedelta(hours=1), author=OUR_RENOVATE)}))
     assert run["new"] == 1 and run["error"] is None
     assert store.get_mark(conn, sweep.BACKFILLED) is not None
     assert [row["subject_key"] for row in store.list_items(conn)] == ["crunchtools/x#1"]

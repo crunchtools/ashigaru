@@ -17,9 +17,10 @@ from its own mark:
    while it is open, and once a hit shows it closed the last day's runs forget it,
    except a dependency bot's PR (BOTS: Dependabot, Renovate), which is no one's
    to look at by default: its subject is recorded, read back every run while it
-   is open, and once it has been open `bot_after` it is queued, auto on
-   exedore-max, to land or close (a green one the bot or the repo's own
-   automation merges first, so one still open is stuck). A
+   is open, and once it has been open `bot_after` (at once for OWN_BOTS, our
+   own Renovate app) it is queued, auto on exedore-max, to land or close (a
+   green one the bot or the repo's own automation merges first, so one still
+   open is stuck). A
    writer's PR is linked or queued by intake's rules, as a webhook's is (it
    becomes the `pr` of the open item it names, `Ashigaru-Item: a676`, rather
    than a second item). The mark moves to this run's start once the search
@@ -66,7 +67,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import automerge, cuts, intake, outcomes, releases, store, subjects, waits, writeback
 from .forges import DEFAULT, Found, Gone, IntakeItem, Search, Token
-from .model import BOTS, Kind, Lane, Mode, State
+from .model import BOTS, OWN_BOTS, Kind, Lane, Mode, State
 
 EVERY = 3600.0
 """Seconds between runs, an hour: webhooks are the fast path, and this only catches what they missed;
@@ -122,9 +123,10 @@ LISTED = """
       )
 """
 """The dependency bots' PRs that runs before PENDING listed as outsiders, read back once to record them."""
-BACKFILLED = "sweep-bot-backfill"
+BACKFILLED = "sweep-own-bot-backfill"
 """Set once a run has read LISTED back without an error, so no later run scans old runs again. It was
-`sweep-dependabot-backfill` before Renovate was a BOT: the new name reads old runs back once more."""
+`sweep-dependabot-backfill` before Renovate was a BOT and `sweep-bot-backfill` before our own Renovate
+app was: each new name reads old runs back once more."""
 START = "INSERT INTO sweeps (trigger, started_at) VALUES (?, ?)"
 SKIP = "INSERT INTO sweeps (trigger, started_at, finished_at, skipped) VALUES (?, ?, ?, ?)"
 RENEW = "UPDATE marks SET value = ?, updated_at = ? WHERE name = ? AND value LIKE ?"
@@ -260,12 +262,12 @@ def _why(error: Exception) -> str:
 def _stuck(
     conn: sqlite3.Connection, settings: Settings, item: IntakeItem, started: datetime, counts: Counts
 ) -> None:
-    """Queue a dependency bot's PR still open `bot_after` after it was opened and with no item, auto
-    on exedore-max, to land or close; the caller holds the transaction. Its task names the subject and
-    never quotes it, as intake's do."""
+    """Queue a dependency bot's PR still open `bot_after` after it was opened (one of OWN_BOTS' at
+    once) and with no item, auto on exedore-max, to land or close; the caller holds the transaction.
+    Its task names the subject and never quotes it, as intake's do."""
     if item.author not in BOTS or item.kind != Kind.STORY or item.closed or not item.opened_at:
         return
-    if item.opened_at > _stamp(started - settings.bot_after):
+    if item.opened_at > _stamp(started - (timedelta(0) if item.author in OWN_BOTS else settings.bot_after)):
         return
     if store.item_by_subject(conn, item.subject_key) is not None:
         return
