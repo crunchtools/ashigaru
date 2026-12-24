@@ -496,8 +496,16 @@ class Split(BaseModel):
     children: list[Item]
 
 
-BOTS = {"dependabot[bot]": "Dependabot", "renovate[bot]": "Renovate"}
+BOTS = {
+    "dependabot[bot]": "Dependabot",
+    "renovate[bot]": "Renovate",
+    "renovate-crunchtools-com[bot]": "Renovate",
+}
 """The dependency bots whose PRs land themselves, by login, with the name a task calls them by."""
+
+OWN_BOTS = frozenset({"renovate-crunchtools-com[bot]"})
+"""The dependency bots that are our own apps (self-hosted Renovate): their PRs are queued on first
+sight, never held for the sweep's `bot_after`."""
 
 SIZES = ((1, "XS"), (3, "S"), (5, "M"), (8, "L"))
 """Cohn's scale: the largest points each label covers; anything larger is XL."""
