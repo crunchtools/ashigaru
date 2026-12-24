@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.8.20] - 2026-12-24
+
+### Fixed
+
+- Pull requests from our own self-hosted Renovate app are now treated as dependency updates: the Desk queues each one for a worker as soon as it sees it, instead of listing it under NEEDS YOU as a stranger's work, and the ones earlier runs listed that way are picked up and cleared.
+
 ## [7.8.19] - 2026-12-21
 
 ### Fixed
