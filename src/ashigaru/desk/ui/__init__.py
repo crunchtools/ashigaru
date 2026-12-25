@@ -207,7 +207,7 @@ LANES: dict[str, str] = {Lane.EXEDORE_MAX: "Exedore", Lane.DOLZA_MAX: "Dolza Max
 CARD = ("id", "title", "href", "seat", "pill", "light", "meter", "sealed")
 """The fields of every work card on the board, a station's or a NEEDS row's (a2718)."""
 NO_SEAT = "-"
-"""A card's seat row when no seat holds it."""
+"""A card's seat row when no seat holds it, and its id when it has no item (a seat's NEEDS row)."""
 ESCALATED = "Prime hasn't acted"
 LIGHTS = {
     Health.MOVING: ("ok", "moving"),
@@ -664,7 +664,7 @@ def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) ->
     seat = need.get("seat") or (row or {}).get("seat")
     escalated = bool(need.get("escalated"))
     return _face(
-        work or "",
+        work or NO_SEAT,
         _need_text(need, row, owned) or NEEDS_TITLE.get(why, why),
         _need_href(need, row),
         seat=_seat_label(seat) if seat else None,
