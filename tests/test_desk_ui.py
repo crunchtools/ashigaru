@@ -1680,7 +1680,7 @@ def test_every_card_on_the_board_carries_the_same_fields_at_one_fixed_size(
     the same rows rendered, at one fixed width and height with the title clamped, so no card's height
     follows its title, its pill, its seat or the seal."""
     put(conn, task="Wire the audit into every station " * 20, state="proposed", lane=WORKING_LANE)
-    source = "https://github.com/o/r/issues/77"
+    source = "https://example.com/o/r/issues/77"
     put(conn, task="Triage o/r#77", state="triage", mode="manual", ref=source, subject_key="o/r#77",
         extra={"trusted": False, "title": "Add a sand filter"})  # fmt: skip
 
