@@ -102,6 +102,7 @@ from .model import (
     Verb,
     Wrap,
     WrapUp,
+    legal_move,
 )
 from .model import subject_key as model_subject_key
 
@@ -328,10 +329,6 @@ def report_fields(report: Report) -> dict[str, Any]:
     return {key: value for key, value in fields.items() if value is not None}
 
 
-TRIAGE_EXITS = frozenset({State.TRIAGE, State.QUEUED, *CLOSED})
-"""Where an item in triage may go: the queue once sized, or closed; never straight to a seat."""
-
-
 FIRST_SUMMARY = "first_summary"
 """A report's note that becomes the item's `summary` while it has none: not a field a seat may set."""
 
@@ -365,6 +362,33 @@ def _placed(conn: sqlite3.Connection, item: dict[str, Any], fields: dict[str, An
         fields["epoch"] = taker["epoch"]
 
 
+def _moved(
+    conn: sqlite3.Connection,
+    item: dict[str, Any],
+    fields: dict[str, Any],
+    who: auth.Caller,
+    request: dict[str, Any],
+) -> dict[str, Any]:
+    """`fields` once their state move is checked against rule 5 (model.TRANSITIONS): 409 `illegal-move`
+    for a jump the table has no edge for, unless an admin forces it with a non-empty `reason`, which
+    joins the note so the override is on the record. Triage keeps its own refusal (`untriaged`), and a
+    shipped item its seal (store._seal), which no force opens."""
+    leaving, entering = item["state"], fields.get("state", item["state"])
+    if leaving == State.TRIAGE or legal_move(leaving, entering):
+        return fields
+    if leaving in CLOSED and store.release_of(conn, item["id"]):
+        return fields
+    why = (request.get("reason") or "").strip()
+    if not (who.admin and request.get("force") and why):
+        raise ProblemError(
+            status.HTTP_409_CONFLICT,
+            f"{item['id']} cannot move from {leaving} to {entering}; an admin may force it with a reason",
+            "illegal-move",
+        )
+    moved = f"moved {leaving} to {entering} outside the usual path: {why}"
+    return fields | {"note": "\n".join(filter(None, (fields.get("note", item["note"]), moved)))}
+
+
 def _patch_item(
     conn: sqlite3.Connection, item_id: str, fields: dict[str, Any], who: auth.Caller, checked: Guard
 ) -> Item:
@@ -376,7 +400,8 @@ def _patch_item(
     `second-seat-prohibited` (dispatch.one_seat), whoever sends it. Once a move to done has committed,
     the write-back wakes to close the item's subject at its source (writeback.kick). A move to done or
     wontdo while the item's PR or own subject is open is 409 `pr-open` unless `force` and a `reason`
-    come with it (dispatch.pr_open); the reason joins the note."""
+    come with it (dispatch.pr_open); the reason joins the note. A state move off model.TRANSITIONS is 409
+    `illegal-move` on the same terms (`_moved`)."""
     force, reason = fields.pop("force", None), fields.pop("reason", None)
     with store.transaction(conn):
         item = writable_item(conn, item_id, who, checked, fields)
@@ -387,9 +412,10 @@ def _patch_item(
         except store.Conflict as error:
             raise _conflict(error) from error
         fields = dispatch.clear_request(item, _seat_checked(who, item, fields), store.now())
+        fields = _moved(conn, item, fields, who, request)
         if item["state"] == State.TRIAGE:
             leaving = fields.get("state", State.TRIAGE)
-            if leaving not in TRIAGE_EXITS or fields.get("seat"):
+            if not legal_move(State.TRIAGE, leaving) or fields.get("seat"):
                 raise ProblemError(
                     status.HTTP_409_CONFLICT,
                     f"{item_id} is in triage: it leaves only for the queue, sized, or closed",
@@ -427,7 +453,8 @@ ERRORS = {
         "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat"
         " that holds another open item, a seat session the Desk has ended (`code` stale-session), a"
         " parent closed or released while a child is open (`code` children-open), a second release in"
-        " flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign,"
+        " flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code`"
+        " illegal-move), or an item or seat not in a state to assign,"
         " claim, wrap or split."
     ),
     412: "The item moved since the version named in If-Match (`code` version): read it again.",

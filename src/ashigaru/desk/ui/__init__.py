@@ -206,8 +206,9 @@ LANES: dict[str, str] = {Lane.EXEDORE_MAX: "Exedore", Lane.DOLZA_MAX: "Dolza Max
 """The lanes Scott approves work into, and what the buttons call them."""
 CARD = ("id", "title", "href", "seat", "pill", "light", "meter", "sealed")
 """The fields of every work card on the board, a station's or a NEEDS row's (a2718)."""
-NO_SEAT = "-"
-"""A card's seat row when no seat holds it, and its id when it has no item (a seat's NEEDS row)."""
+BLANK = "-"
+"""What a card shows in an empty seat or id row: no seat holds it, or it has no item (a seat's NEEDS
+row)."""
 ESCALATED = "Prime hasn't acted"
 LIGHTS = {
     Health.MOVING: ("ok", "moving"),
@@ -464,9 +465,21 @@ def _reminder(need: Mapping[str, Any]) -> bool:
 
 
 def _shipped(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Work done in the last day: a story, or an outcome nobody split (store.WORK); a split outcome
+    shipped through its children (rule 3)."""
     since = (datetime.now(UTC) - SHIPPED_FOR).strftime("%Y-%m-%dT%H:%M:%SZ")
-    done = store.list_items(conn, limit=SHIPPED_READ, state=State.DONE)
-    return [row for row in done if row["kind"] != "outcome" and (row["closed_at"] or "") >= since]
+    done = [
+        row
+        for row in store.list_items(conn, limit=SHIPPED_READ, state=State.DONE)
+        if (row["closed_at"] or "") >= since
+    ]
+    ids = [row["id"] for row in done]
+    marks = ", ".join("?" * len(ids))
+    work = {
+        found[0]
+        for found in conn.execute(f"SELECT id FROM items WHERE id IN ({marks}) AND {store.WORK}", ids)
+    }
+    return [row for row in done if row["id"] in work]
 
 
 def _station(
@@ -538,7 +551,7 @@ def _face(ident: str, title: str, href: str, **fields: Any) -> dict[str, Any]:
         raise TypeError(f"not a card field: {', '.join(sorted(stray))}")
     face = {"id": ident, "title": title, "href": href} | dict.fromkeys(CARD[3:]) | {"sealed": False}
     face |= fields
-    return face | {"seat": face["seat"] or NO_SEAT}
+    return face | {"seat": face["seat"] or BLANK}
 
 
 def _roster(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
@@ -664,7 +677,7 @@ def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) ->
     seat = need.get("seat") or (row or {}).get("seat")
     escalated = bool(need.get("escalated"))
     return _face(
-        work or NO_SEAT,
+        work or BLANK,
         _need_text(need, row, owned) or NEEDS_TITLE.get(why, why),
         _need_href(need, row),
         seat=_seat_label(seat) if seat else None,

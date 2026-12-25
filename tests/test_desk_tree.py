@@ -126,6 +126,7 @@ def test_no_caller_closes_a_parent_while_a_child_is_open_and_the_last_child_clos
 ) -> None:
     parent = made(client, state="queued")
     first, second = (c["id"] for c in split(client, keys, parent["id"], "a", "b").json()["children"])
+    client.patch(f"/v1/items/{parent['id']}", headers=keys[JOSUI], json={"state": "review"})
     for attempt in (
         client.patch(f"/v1/items/{parent['id']}", headers=keys[JOSUI], json={"state": "done"}),
         client.post(f"/v1/items/{parent['id']}/wrap", headers=keys[JOSUI], json={"force": True}),
@@ -285,7 +286,8 @@ def test_a_parent_spanning_repos_closes_once_every_release_has_merged(
     parent = made(client, state="queued")["id"]
     shipped(conn, parent, REPO, OTHER_REPO)
     assert outcomes.close_finished(conn) == [], "its children shipped code: it waits for its releases"
-    done = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "done"})
+    force = {"state": "done", "force": True, "reason": "close despite the releases owed"}
+    done = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json=force)
     assert done.status_code == CONFLICT and done.json()["code"] == "unreleased"
     assert REPO in done.json()["detail"] and OTHER_REPO in done.json()["detail"]
     lease(client, keys, parent)
@@ -310,7 +312,8 @@ def test_an_unmerged_release_keeps_the_parent_from_closing_done(
     shipped(conn, parent, REPO)
     lease(client, keys, parent)
     client.delete(f"/v1/releases/{REPO}", headers=keys[JOSUI])
-    done = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "done"})
+    force = {"state": "done", "force": True, "reason": "close despite the release owed"}
+    done = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json=force)
     assert done.status_code == CONFLICT and done.json()["code"] == "unreleased"
     wontdo = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "wontdo"})
     assert wontdo.status_code == OK, "abandoning the release is still an admin's call"
@@ -331,6 +334,9 @@ def test_settling_holds_a_parent_with_a_release_owed_for_prime(
     settle(conn, subject(40, state="merged", title=f"release 1.2.3 ({parent})", kind=Kind.STORY))
     found = store.get_item(conn, parent) or {}
     assert found["landed_at"] and found["state"] == "working", "the release PR lands it for Prime to close"
+    assert (
+        client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "review"}).status_code == OK
+    )
     closed = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "done"})
     assert closed.status_code == OK, closed.text
 
@@ -351,6 +357,7 @@ def released(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> tuple[
         conn.execute(
             "UPDATE subjects SET source_updated_at = ? WHERE subject_key = ?", (store.now(), f"{REPO}#40")
         )
+    client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "review"})
     closed = client.patch(f"/v1/items/{parent}", headers=keys[JOSUI], json={"state": "done"})
     assert closed.status_code == OK, closed.text
     return parent, child
@@ -361,7 +368,8 @@ def test_an_item_shipped_in_a_merged_release_is_sealed_for_everyone(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, state: str
 ) -> None:
     for item in released(client, keys, conn):
-        moved = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": state})
+        force = {"state": state, "force": True, "reason": "try to move the shipped item"}
+        moved = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json=force)
         assert moved.status_code == CONFLICT and moved.json()["code"] == "sealed", item
         assert moved.json()["detail"] == f"shipped in {REPO} 1.2.3; file a new issue that links to it"
         assert (store.get_item(conn, item) or {})["state"] == "done"
@@ -528,7 +536,8 @@ def test_a_closed_release_pr_ends_the_lease_unreleased(
     deliver(conn, release_pr(40))
     deliver(conn, release_pr(40, state="closed"))
     assert releases.leases(conn, include_ended=True)[0]["ended_why"] == "closed"
-    done = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": "done"})
+    force = {"state": "done", "force": True, "reason": "close despite the release closed unmerged"}
+    done = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json=force)
     assert done.status_code == CONFLICT and done.json()["code"] == "unreleased"
 
 
@@ -613,6 +622,8 @@ def test_an_admin_ends_a_lease_as_released_and_its_item_closes_done(
     ended = client.delete(f"/v1/releases/{REPO}", params={"merged": "true"}, headers=keys[JOSUI])
     assert ended.status_code == OK
     assert (ended.json()["ended_why"], ended.json()["pr"]) == ("merged", f"{REPO}#40"), "its PR is kept"
+    with store.transaction(conn):
+        store.update_item(conn, item, {"state": "review"}, JOSUI)
     done = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": "done"})
     assert done.status_code == OK, done.text
 

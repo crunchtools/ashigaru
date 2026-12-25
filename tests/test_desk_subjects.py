@@ -219,9 +219,12 @@ def test_a_read_with_nothing_due_writes_nothing(
     assert conn.execute(subjects.DUE, due).fetchone() is None, "hygiene would take the write lock"
 
 
-def test_only_settling_reopens_what_settling_closed(hooked: TestClient, keys: Keys) -> None:
+def test_only_settling_reopens_what_settling_closed(
+    hooked: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
     closed = create(hooked, keys, subject_key=PR)
-    hooked.patch(f"/v1/items/{closed}", headers=keys[JOSUI], json={"state": "done", "verified_by": "desk"})
+    with store.transaction(conn):
+        store.update_item(conn, closed, {"state": "done", "verified_by": "desk"}, JOSUI)
     pull(hooked, "reopened", "d-open", state="open")
     hooked.get("/v1/status", headers=keys[SEAT])
     assert get(hooked, keys, closed)["state"] == "done"

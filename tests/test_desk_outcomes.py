@@ -72,8 +72,8 @@ def test_a_pr_or_blank_text_is_no_outcome(client: TestClient, keys: Keys) -> Non
 def test_outcomes_are_not_work_rows_and_close_with_their_last_story(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
-    first = create(client, keys, outcome="RT#7")
-    second = create(client, keys, outcome="RT#7")
+    first = create(client, keys, outcome="RT#7", state="review")
+    second = create(client, keys, outcome="RT#7", state="review")
     outcome = first["parent"]
     assert outcome not in {row["id"] for row in rows(client, keys)}
     for story in (first, second):
@@ -216,7 +216,7 @@ def test_a_held_subject_needs_you_and_its_group_comes_first(
 def test_since_is_the_latest_state_change(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
     story = create(client, keys)
     conn.execute("UPDATE events SET at = '2026-11-19T09:00:00Z' WHERE item_id = ?", (story["id"],))
-    for state, at in (("working", "2026-11-19T10:00:00Z"), ("blocked", "2026-11-19T11:00:00Z")):
+    for state, at in (("assigned", "2026-11-19T10:00:00Z"), ("working", "2026-11-19T11:00:00Z")):
         client.patch(f"/v1/items/{story['id']}", headers=keys[JOSUI], json={"state": state})
         conn.execute(
             "UPDATE events SET at = ? WHERE seq = (SELECT max(seq) FROM events WHERE item_id = ?)",
@@ -257,7 +257,7 @@ def test_an_outcome_cannot_serve_itself(client: TestClient, keys: Keys) -> None:
 
 
 def test_new_work_reopens_a_done_outcome(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
-    story = create(client, keys, outcome="RT#1")
+    story = create(client, keys, outcome="RT#1", state="review")
     client.patch(f"/v1/items/{story['id']}", headers=keys[JOSUI], json={"state": "done"})
     rows(client, keys)
     assert (store.get_item(conn, story["parent"]) or {})["state"] == "done"

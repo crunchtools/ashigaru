@@ -54,6 +54,31 @@ class State(StrEnum):
 
 CLOSED = frozenset({State.DONE, State.WONTDO, State.ABANDONED})
 
+_ENDS = frozenset({State.BLOCKED, State.WONTDO, State.ABANDONED})
+TRANSITIONS: dict[State, frozenset[State]] = {
+    State.PROPOSED: frozenset({State.TRIAGE, State.QUEUED, State.WONTDO, State.ABANDONED}),
+    State.TRIAGE: frozenset({State.QUEUED, *CLOSED}),
+    State.QUEUED: frozenset({State.PROPOSED, State.TRIAGE, State.ASSIGNED, *_ENDS}),
+    State.ASSIGNED: frozenset({State.QUEUED, State.TRIAGE, State.WORKING, State.REVIEW, *_ENDS}),
+    State.WORKING: frozenset({State.QUEUED, State.TRIAGE, State.REVIEW, *_ENDS}),
+    State.REVIEW: frozenset({State.QUEUED, State.WORKING, State.DONE, *_ENDS}),
+    State.BLOCKED: frozenset(
+        {State.QUEUED, State.TRIAGE, State.ASSIGNED, State.WORKING, State.REVIEW, *_ENDS}
+    ),
+    **{closed: frozenset({State.TRIAGE, State.QUEUED}) for closed in CLOSED},
+}
+"""Rule 5 (spec 002), the one table of moves: triage -> queued -> assigned -> working -> review -> done,
+any open state may end blocked, wontdo or abandoned, an open item may go back to the queue or triage,
+a blocked one resumes, and a closed one only reopens. A seat's DONE may come straight from assigned:
+a WORKING report is progress, not a gate. Staying put is always a move. Anything else an
+admin patch makes only with `force` and a `reason` (api._patch_item)."""
+
+
+def legal_move(leaving: str, entering: str) -> bool:
+    """True when TRANSITIONS lets an item in `leaving` move to `entering`; staying put always may."""
+    return leaving == entering or entering in TRANSITIONS[State(leaving)]
+
+
 SEAT_STATES = frozenset({State.WORKING, State.REVIEW, State.BLOCKED})
 """The states a seat may move its own item to. Josui verifies and closes."""
 

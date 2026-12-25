@@ -88,7 +88,7 @@ def test_assign_refuses_busy_held_missing_unknown_seats_waiting_and_closed_items
     assert client.post(f"/v1/items/{waiting}/assign", headers=keys[JOSUI], json=named).status_code == CONFLICT
     done = item(client, keys, state="done")
     assert client.post(f"/v1/items/{done}/assign", headers=keys[JOSUI], json=named).status_code == CONFLICT
-    client.patch(f"/v1/items/{blocker}", headers=keys[JOSUI], json={"state": "done"})
+    store.update_item(conn, blocker, {"state": "done"}, "test")
     assert client.post(f"/v1/items/{waiting}/assign", headers=keys[JOSUI], json=named).status_code == OK
     assert client.post("/v1/items/zzz/assign", headers=keys[JOSUI], json=named).status_code == NOT_FOUND
     assert client.post(f"/v1/items/{blocker}/assign", headers=keys[MINE], json=named).status_code == FORBIDDEN
@@ -98,6 +98,7 @@ def test_closing_an_item_frees_its_seat(client: TestClient, keys: Keys, conn: sq
     seat(conn, MINE)
     work = item(client, keys)
     client.post(f"/v1/items/{work}/assign", headers=keys[JOSUI], json={"seat": MINE})
+    client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json={"state": "review"})
     client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json={"state": "done", "wrap": "cleared"})
     freed = client.get(f"/v1/seats/{MINE}", headers=keys[CI]).json()
     assert (freed["status"], freed["item"]) == ("free", None)
@@ -1107,6 +1108,7 @@ def test_an_item_closed_during_the_grace_still_clears_its_seat_first(
     """Closed done meanwhile, the item leaves `seats.item`, but the seat still remembers it: it takes no
     new work (claim, assign, the Desk's own assign) until its /clear, which closes the wrap."""
     work = clear_due(client, keys, conn)
+    assert client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json={"state": "review"}).status_code == OK
     assert client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json={"state": "done"}).status_code == OK
     assert next_item(client, keys, MINE).json()["clear"] is True
     queued = item(client, keys, lane="exedore-max")
