@@ -291,7 +291,8 @@ sweep that used to run here is `work`'s catch-up.
    stuck: report it, don't wait on it. The Desk has already closed any whose
    GitHub subject merged or closed, so don't re-read issues. The Desk does not
    read RT: if an `RT#N` item's ticket is resolved, close it unbriefed with
-   `ashigaru update a7 --state done --result "done elsewhere"` and pick again.
+   `ashigaru update a7 --state done --result "done elsewhere" --force --reason "RT ticket resolved"`
+   (a queued item reaches done only forced) and pick again.
    Otherwise `ashigaru assign a7 --seat "Exedore 1 - Max"`, then `assign`
    steps 4-5.
 

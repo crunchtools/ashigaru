@@ -74,6 +74,8 @@ def test_seat_cannot_reassign_close_or_verify(client: TestClient, keys: Keys) ->
 def test_josui_writes_any_item(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
     up_seat(conn, MINE)
     theirs = make(client, keys, seat=OTHER)
+    # the table has no assigned->done edge: reach done via review
+    client.patch(f"/v1/items/{theirs}", headers=keys[JOSUI], json={"state": "review"})
     body = {"state": "done", "verified_by": JOSUI, "seat": MINE}
     response = client.patch(f"/v1/items/{theirs}", headers=keys[JOSUI], json=body)
     assert response.status_code == OK
@@ -162,7 +164,8 @@ def test_a_seat_cannot_reopen_or_file_under_a_closed_item(client: TestClient, ke
         assert [response.status_code for response in attempts] == [FORBIDDEN] * len(attempts), item
     after = client.get(f"/v1/items/{done}", headers=keys[MINE]).json()
     assert after["state"] == "done" and after["result"] is None
-    reopened = client.patch(f"/v1/items/{done}", headers=keys[JOSUI], json={"state": "working"})
+    # a closed item reopens only to the queue or triage, never straight to working
+    reopened = client.patch(f"/v1/items/{done}", headers=keys[JOSUI], json={"state": "queued"})
     assert reopened.status_code == OK
 
 
@@ -203,6 +206,8 @@ def test_retiring_a_seat_revokes_it_takes_it_off_the_board_and_its_name_can_retu
     held = make(client, keys, seat=OTHER)
     busy = client.delete(f"/v1/identities/{OTHER}", headers=keys[JOSUI])
     assert busy.status_code == CONFLICT and held in busy.text
+    # free the seat by closing its item, through the table's path
+    client.patch(f"/v1/items/{held}", headers=keys[JOSUI], json={"state": "review"})
     client.patch(f"/v1/items/{held}", headers=keys[JOSUI], json={"state": "done"})
     retired = client.delete(f"/v1/identities/{OTHER}", headers=keys[JOSUI])
     assert retired.status_code == OK and retired.json()["disabled_at"]

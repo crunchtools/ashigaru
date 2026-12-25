@@ -6691,7 +6691,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {
@@ -6779,7 +6779,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {
@@ -7192,7 +7192,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {
@@ -7596,7 +7596,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {
@@ -7813,7 +7813,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -7975,7 +7975,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -8127,7 +8127,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -8892,7 +8892,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -9054,7 +9054,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -9216,7 +9216,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -9378,7 +9378,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "412": {
             "content": {
@@ -9804,7 +9804,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {
@@ -10235,7 +10235,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {
@@ -10760,7 +10760,7 @@
                 }
               }
             },
-            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), or an item or seat not in a state to assign, claim, wrap or split."
+            "description": "A taken id or subject_key (the detail names the item holding it), an existing identity, a seat that holds another open item, a seat session the Desk has ended (`code` stale-session), a parent closed or released while a child is open (`code` children-open), a second release in flight for a repo (`code` release-in-flight), a state move rule 5 has no edge for (`code` illegal-move), or an item or seat not in a state to assign, claim, wrap or split."
           },
           "422": {
             "content": {

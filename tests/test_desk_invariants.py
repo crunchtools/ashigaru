@@ -1,18 +1,22 @@
 """The Desk's rules that hold over every item, whatever its shape (.specify/specs/002-desk-invariants)."""
 
 import sqlite3
+from http.client import CONFLICT, OK
 from itertools import product
 from typing import Any
 
 import pytest
-from conftest import up_seat
+from conftest import Keys, up_seat
+from fastapi.testclient import TestClient
 
 from ashigaru.desk import dispatch, store, ui
-from ashigaru.desk.model import CLOSED, Kind, Lane, Mode, State
+from ashigaru.desk.model import CLOSED, SEAT_STATES, Kind, Lane, Mode, State, legal_move
 
 SEAT = "Exedore 1 - Max"
 OPEN_STATES = [state for state in State if state not in CLOSED]
 SHAPES = list(product(OPEN_STATES, Kind, Mode, Lane, (SEAT, None)))
+SEATED = {State.ASSIGNED, *SEAT_STATES}
+"""The states an item holds a seat in, for the transition matrix."""
 CARD = set(ui.CARD)
 """Every card's fields, whatever its item (rule 8), at one fixed size (a2718)."""
 
@@ -75,3 +79,39 @@ def test_a_story_done_in_the_last_day_is_only_in_shipped(conn: sqlite3.Connectio
     item = put(conn, task="Ship the fix", state="done", mode="auto", closed_at=store.now())
     assert where(stations(conn), item) == [ui.SHIPPED]
     assert item not in {row["id"] for row in dispatch.work(conn)["items"]}
+
+
+def test_a_done_outcome_nobody_split_is_in_shipped(conn: sqlite3.Connection) -> None:
+    """Rule 3: an outcome nobody split is work like a story, so done, it shows in Shipped; a split one
+    ships through its children."""
+    alone = put(conn, task="Rotate the RT key", kind=Kind.OUTCOME, state="done", closed_at=store.now())
+    split = put(conn, task="Serve the fleet", kind=Kind.OUTCOME, state="done", closed_at=store.now())
+    child = put(conn, task="Serve one seat", state="done", parent=split, closed_at=store.now())
+    found = stations(conn)
+    assert where(found, alone) == where(found, child) == [ui.SHIPPED]
+    assert where(found, split) == []
+
+
+@pytest.mark.parametrize(("leaving", "entering"), list(product(State, State)), ids=lambda state: str(state))
+def test_every_state_move_off_the_table_is_refused_unless_forced(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection, leaving: State, entering: State
+) -> None:
+    """Rule 5: an admin's patch makes only the moves model.TRANSITIONS lists; any other is 409
+    illegal-move (untriaged out of triage) unless forced with a reason, which lands in the note."""
+    up_seat(conn, SEAT, lane=Lane.EXEDORE_MAX)
+    seated = {"seat": SEAT} if leaving in SEATED else {}
+    item = put(conn, task="Hold the line", state=leaving, size=3, lane=Lane.EXEDORE_MAX, **seated)
+    moved = client.patch(f"/v1/items/{item}", headers=keys["Josui Prime"], json={"state": entering})
+    if legal_move(leaving, entering):
+        assert moved.status_code == OK, moved.json()
+        return
+    refused = "untriaged" if leaving == State.TRIAGE else "illegal-move"
+    assert (moved.status_code, moved.json()["code"]) == (CONFLICT, refused)
+    if leaving == State.TRIAGE:
+        return
+    forced = {"state": entering, "force": True, "reason": "done at the source"}
+    by_seat = client.patch(f"/v1/items/{item}", headers=keys[SEAT], json=forced)
+    assert by_seat.status_code != OK
+    done = client.patch(f"/v1/items/{item}", headers=keys["Josui Prime"], json=forced)
+    assert done.status_code == OK, done.json()
+    assert done.json()["state"] == entering and "done at the source" in done.json()["note"]

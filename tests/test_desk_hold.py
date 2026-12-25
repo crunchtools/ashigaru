@@ -91,6 +91,8 @@ def test_a_clear_releases_the_hold_and_nothing_else_does(client: TestClient, key
 def test_a_wrap_releases_the_hold(client: TestClient, keys: Keys) -> None:
     free_seat(client, keys)
     work = report(client, keys, turn="active", task="t")["item"]
+    # the table has no working->done edge: close via review
+    client.patch(f"/v1/items/{work}", headers=keys[JOSUI], json={"state": "review"})
     wrapped = client.patch(
         f"/v1/items/{work}", headers=keys[JOSUI], json={"wrap": "cleared", "state": "done"}
     )

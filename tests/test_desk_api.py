@@ -171,6 +171,7 @@ def test_a_seat_reports_cc_done_on_its_item_closed_and_wrapping(
     item = record(client, {"task": "t", "lane": "exedore-max"}).json()
     path = f"/v1/items/{item['id']}"
     client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
+    client.patch(path, headers=keys[JOSUI], json={"state": "review"})  # reach done via the table's path
     client.patch(path, headers=keys[JOSUI], json={"state": closed})
     early = client.post(f"{path}/report", headers=own, json={"verb": "CC-DONE"})
     assert early.status_code == FORBIDDEN and "is closed" in early.json()["detail"]
@@ -193,6 +194,7 @@ def test_a_closed_wrapping_item_takes_no_other_seat_write(
     item = record(client, {"task": "t", "lane": "exedore-max"}).json()
     path = f"/v1/items/{item['id']}"
     client.post(f"{path}/assign", headers=keys[JOSUI], json={"seat": SEAT})
+    client.patch(path, headers=keys[JOSUI], json={"state": "review"})  # the table has no assigned->done edge
     client.patch(path, headers=keys[JOSUI], json={"state": "done"})
     client.post(f"{path}/wrap", headers=keys[JOSUI], json={"stage": "wrapping"})
     for body in ({"verb": "WORKING", "text": "again"}, {"verb": "CC-DONE", "next": "more"}):
@@ -411,7 +413,7 @@ def test_wrap_fails_closed_on_a_seat_that_never_reported(client: TestClient, key
 
 
 def test_a_learned_line_of_none_is_no_line(client: TestClient, keys: Keys, conn: sqlite3.Connection) -> None:
-    item = record(client, {"task": "t", "learned": "x"}).json()
+    item = record(client, {"task": "t", "learned": "x", "state": "working"}).json()
     path = f"/v1/items/{item['id']}"
     assert client.patch(path, headers=keys[JOSUI], json={"learned": "None"}).json()["learned"] is None
     assert client.post(f"{path}/wrap", headers=keys[JOSUI], json={"learned": "none"}).status_code == CONFLICT
@@ -525,6 +527,7 @@ def test_a_closed_or_merged_pr_lets_the_item_close(
     client: TestClient, keys: Keys, conn: sqlite3.Connection, pr_state: str
 ) -> None:
     item = _item_on_pr(client, conn, keys, pr_state)
+    conn.execute("UPDATE items SET state = 'review' WHERE id = ?", (item,))  # the close itself is the test
     closed = client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": "done"}).json()
     assert (closed["state"], closed["note"]) == ("done", "was")
 
@@ -553,7 +556,7 @@ def test_a_wrap_with_a_reason_closes_over_an_open_pr(
 
 
 def test_an_item_with_no_pr_closes_as_before(client: TestClient, keys: Keys) -> None:
-    item = record(client, {"task": "t"}).json()["id"]
+    item = record(client, {"task": "t", "state": "review"}).json()["id"]
     assert client.patch(f"/v1/items/{item}", headers=keys[JOSUI], json={"state": "done"}).status_code == OK
     other = record(client, {"task": "t"}).json()["id"]
     cleared = client.post(f"/v1/items/{other}/wrap", headers=keys[JOSUI], json={"learned": "x"})
