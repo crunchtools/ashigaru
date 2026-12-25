@@ -399,11 +399,13 @@ def test_an_outcome_a_seat_holds_whole_is_work_in_every_view(
     client: TestClient, keys: Keys, conn: sqlite3.Connection
 ) -> None:
     """An outcome assigned whole, as an RT ticket is, is work under way: the check table, the work
-    round, the open count, the waits and the machine marks all carry it. An outcome no seat holds is
-    what work serves, and none of them does (a2568)."""
+    round, the open count, the waits and the machine marks all carry it. An outcome no seat holds that
+    a split made a parent is what its children serve, and none of them does (a2568, a2716)."""
     up_seat(conn, SEAT, lane="exedore-max")
     seated = create(client, keys, kind="outcome", task="Wake covers Needs Prime", state="working", seat=SEAT)
     served = create(client, keys, kind="outcome", task="Serve the fleet")["id"]
+    with store.transaction(conn):
+        store.insert_item(conn, {"task": "Serve one seat", "parent": served, "state": "done"}, "Josui Prime")
     checked = {row["id"]: row for row in client.get("/v1/check", headers=keys[SEAT]).json()}
     assert seated["id"] in checked and served not in checked and "machine" in checked[seated["id"]]
     assert checked[seated["id"]]["waiting_on"] == "seat"
@@ -412,3 +414,22 @@ def test_an_outcome_a_seat_holds_whole_is_work_in_every_view(
     found = board(client, keys)
     waiting = [row["id"] for group in found["waiting"] for row in group["items"]]
     assert waiting == [seated["id"]] and found["summary"]["open"] == 1
+
+
+def test_an_unsplit_outcome_nobody_holds_is_work_in_every_view(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    """An outcome nobody split, as an RT ticket Prime holds blocked is, is work like any story: the
+    check table, the work round and the open count all carry it, not only its NEEDS row (a2716)."""
+    held = create(
+        client,
+        keys,
+        kind="outcome",
+        task="Rotate the RT key",
+        state="blocked",
+        blocked_reason="Waits on the vault",
+    )["id"]
+    assert held in {row["id"] for row in client.get("/v1/check", headers=keys[SEAT]).json()}
+    round_ = work(client, keys)
+    assert [row["id"] for row in round_["items"]] == [held] and round_["summary"]["open"] == 1
+    assert board(client, keys)["summary"]["open"] == 1

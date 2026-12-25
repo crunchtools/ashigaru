@@ -437,11 +437,13 @@ def test_prime_blocking_its_own_item_on_scott_from_the_cli_puts_it_under_needs_y
 
 def test_an_outcome_a_seat_works_has_a_working_card(ui: TestClient, conn: sqlite3.Connection) -> None:
     """An outcome assigned whole, as an RT ticket is, is work under way: the Working station carries
-    it, and Finished once it is in review. An unseated outcome is what work serves, not a card (a2565)."""
+    it, and Finished once it is in review. An unseated outcome a split made a parent is what its
+    children serve, not a card (a2565, a2716)."""
     up_seat(conn, SEAT, lane=WORKING_LANE)
     outcome = {"kind": "outcome", "state": "working", "mode": "auto"}
     working = put(conn, **outcome, task="Wake covers Needs Prime", seat=SEAT)
     served = put(conn, **outcome, task="Serve the fleet")
+    put(conn, task="Serve one seat", state="queued", mode="auto", parent=served)
     stations = body(ui, "/ui").split('class="pipe"', 1)[1]
     assert f'href="/ui/items/{working}"' in stations.split("Finished", 1)[0]
     assert f'href="/ui/items/{served}"' not in stations
@@ -449,6 +451,20 @@ def test_an_outcome_a_seat_works_has_a_working_card(ui: TestClient, conn: sqlite
         store.update_item(conn, working, {"state": "review"}, "Josui Prime", "test")
     finished = body(ui, "/ui").split('class="pipe"', 1)[1].split("Finished", 1)[1]
     assert f'href="/ui/items/{working}"' in finished
+
+
+def test_an_unsplit_outcome_nobody_holds_has_a_card_in_its_stage(
+    ui: TestClient, conn: sqlite3.Connection
+) -> None:
+    """An outcome nobody split, as an RT ticket Prime holds blocked is, sits in its stage like any
+    story: every open item in exactly one bucket, not only its NEEDS row (a2716)."""
+    held = put(
+        conn, kind="outcome", task="Rotate the RT key", state="blocked", mode="auto",
+        blocked_reason="Waits on the vault",
+    )  # fmt: skip
+    assert held in {row["id"] for row in store.check(conn)}
+    stations = body(ui, "/ui").split('class="pipe"', 1)[1]
+    assert f'href="/ui/items/{held}"' in stations.split("Finished", 1)[0]
 
 
 def test_scotts_session_offers_only_wont_do(conn: sqlite3.Connection) -> None:

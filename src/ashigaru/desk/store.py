@@ -641,9 +641,13 @@ STATE_SINCE = """(
     SELECT max(e.at) FROM events e WHERE e.item_id = items.id AND json_type(e.patch, '$.state') IS NOT NULL
 ) AS since"""
 """When the item entered its state: the last event that set one."""
-WORK = "(kind != 'outcome' OR seat IS NOT NULL)"
-"""Work: never an outcome, which `outcomes` shows, save one a seat holds whole, unsplit, which is
-work under way all the same (a2565, a2568)."""
+WORK = (
+    "(kind != 'outcome' OR seat IS NOT NULL"
+    " OR NOT EXISTS (SELECT 1 FROM items child WHERE child.parent = items.id))"
+)
+"""Work: never an outcome a split made a parent, which `outcomes` shows through its children; an
+outcome a seat holds whole, or one nobody split, is work all the same, held or not (a2565, a2568,
+a2716)."""
 CHECK_ACTIVE = f"SELECT *, {STATE_SINCE} FROM items WHERE {WORK} AND {OPEN} {CHECK_ORDER}"
 CHECK_ALL = f"SELECT *, {STATE_SINCE} FROM items WHERE {WORK} {CHECK_ORDER}"
 """The check table: work."""
