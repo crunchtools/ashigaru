@@ -13,8 +13,8 @@ from ashigaru.desk.model import CLOSED, Kind, Lane, Mode, State
 SEAT = "Exedore 1 - Max"
 OPEN_STATES = [state for state in State if state not in CLOSED]
 SHAPES = list(product(OPEN_STATES, Kind, Mode, Lane, (SEAT, None)))
-CARD = {"id", "title", "href", "seat", "pill", "light", "now", "meter", "sealed"}
-"""Every card's fields, whatever its item (rule 8; its one fixed size is a2718's)."""
+CARD = set(ui.CARD)
+"""Every card's fields, whatever its item (rule 8), at one fixed size (a2718)."""
 
 
 def put(conn: sqlite3.Connection, **fields: Any) -> str:
