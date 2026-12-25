@@ -1670,12 +1670,19 @@ def test_a_working_card_no_seat_holds_names_prime(ui: TestClient, conn: sqlite3.
 
 
 def test_every_card_on_the_board_carries_the_same_fields_at_one_fixed_size(
-    ui: TestClient, conn: sqlite3.Connection, seeded: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ui: TestClient,
+    signed: TestClient,
+    conn: sqlite3.Connection,
+    seeded: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """a2718: a station's card, a NEEDS YOU or NEEDS PRIME row and a wait are one card: the same keys,
     the same rows rendered, at one fixed width and height with the title clamped, so no card's height
     follows its title, its pill, its seat or the seal."""
     put(conn, task="Wire the audit into every station " * 20, state="proposed", lane=WORKING_LANE)
+    source = "https://github.com/o/r/issues/77"
+    put(conn, task="Triage o/r#77", state="triage", mode="manual", ref=source, subject_key="o/r#77",
+        extra={"trusted": False, "title": "Add a sand filter"})  # fmt: skip
 
     def late(ident: str, task: str) -> dict[str, Any]:
         return {"id": ident, "task": task, "state": "working", "seat": None, "mode": "auto",
@@ -1715,6 +1722,13 @@ def test_every_card_on_the_board_carries_the_same_fields_at_one_fixed_size(
     assert "-webkit-line-clamp: 2" in rules[".card .t"]
     for grid in (".attn-list", ".pipe"):
         assert "repeat(auto-fill, var(--card-w))" in rules[grid], grid
+    board_page = body(signed, "/ui")
+    cards_html = re.findall(r'<a class="card.*?</a>', board_page, re.S)
+    assert len(cards_html) == shown and "Add a sand filter" in board_page
+    for html in cards_html:
+        assert "<form" not in html and "<button" not in html and 'class="btn' not in html, html
+        assert source not in html and "Source:" not in html, html
+    assert "<form" not in board_page.split('class="attn"', 1)[1].split('<p class="label">', 1)[0]
     with pytest.raises(TypeError, match="not a card field: why"):
         ui_module._face("a1", "Wire it", "/ui/items/a1", why="stuck")
 
