@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.9.1] - 2026-12-25
+
+### Fixed
+
+- A question typed to Josui Prime at its own seat no longer opens a manual Desk item; typed prompts on worker seats still do.
+
 ## [7.9.0] - 2026-12-25
 
 ### Changed
