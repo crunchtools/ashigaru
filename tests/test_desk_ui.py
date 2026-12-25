@@ -219,7 +219,7 @@ def test_a_stranded_pr_waits_on_prime_and_links_to_the_forge(
     folded = page.split("Needs Prime", 1)[1].split("</details>", 1)[0]
     assert "1 waiting" in folded
     assert 'href="https://github.com/crunchtools/ashigaru/pull/12"' in folded
-    assert "Wire the audit" in page and "merge or close it" in page
+    assert "Wire the audit" in folded and "merge or close it" not in page, "why it waits is behind the click"
 
 
 def test_the_item_page_shows_phase_facts_and_history(ui: TestClient, seeded: dict[str, str]) -> None:
@@ -802,7 +802,7 @@ def test_scotts_key_signs_in_and_out(https: TestClient, keys: Keys, desk: dict[s
     assert "Signed in on this device." in status_line(https.get("/ui/seats?said=signed-in").text)
     out = https.post("/ui/signout", headers=ORIGIN, follow_redirects=False)
     assert out.status_code == HTTPStatus.SEE_OTHER
-    assert "Sign in to act" in body(https, "/ui")
+    assert "Sign in to act" in body(https, f"/ui/items/{desk['blocked']}")
 
 
 def test_a_revoked_key_ends_its_session(
@@ -814,7 +814,7 @@ def test_a_revoked_key_ends_its_session(
     found = post(signed, conn, desk["blocked"], "wontdo")
     assert found.status_code == HTTPStatus.FORBIDDEN
     assert row(conn, desk["blocked"]) == before
-    assert "Sign in to act" in body(signed, "/ui")
+    assert "Sign in to act" in body(signed, f"/ui/items/{desk['blocked']}")
 
 
 def test_an_expired_session_or_a_disabled_identity_cannot_act(
@@ -892,26 +892,30 @@ def test_an_unknown_verb_or_item_is_404(signed: TestClient, desk: dict[str, str]
     assert signed.post("/ui/items/a999/ask", data={}, headers=ORIGIN).status_code == HTTPStatus.NOT_FOUND
 
 
-def test_a_held_intake_shows_its_title_and_source_in_needs_you(ui: TestClient, desk: dict[str, str]) -> None:
+def test_a_held_intake_shows_its_title_in_needs_you_and_its_source_on_its_page(
+    ui: TestClient, desk: dict[str, str]
+) -> None:
     page = body(ui, "/ui")
     needs = page.split("Needs you", 1)[1].split("Intake", 1)[0]
-    assert "Add a gravel filter" in needs
-    assert 'href="https://github.com/o/r/issues/5"' in needs and "o/r#5" in needs
+    assert "Add a gravel filter" in needs and f'href="/ui/items/{desk["intake"]}"' in needs
+    assert "https://github.com/o/r/issues/5" not in needs
+    assert 'href="https://github.com/o/r/issues/5"' in body(ui, f"/ui/items/{desk['intake']}")
     assert "Manual item" not in page
 
 
 def test_unsigned_pages_offer_sign_in_and_no_forms(ui: TestClient, desk: dict[str, str]) -> None:
-    for path in ("/ui", f"/ui/items/{desk['blocked']}"):
-        page = body(ui, path)
-        assert "Sign in to act" in page
-        assert "<form" not in page
+    assert "<form" not in body(ui, "/ui")
+    page = body(ui, f"/ui/items/{desk['blocked']}")
+    assert "Sign in to act" in page
+    assert "<form" not in page
 
 
 def test_signed_pages_carry_the_forms(signed: TestClient, desk: dict[str, str]) -> None:
+    """a2718: the board's cards carry no forms; what answers a NEEDS row is on the page its card opens."""
     board = body(signed, "/ui")
-    assert "Sign in to act" not in board
-    assert f'action="/ui/items/{desk["intake"]}/approve"' in board
-    assert f'action="/ui/items/{desk["large"]}/return"' in board
+    assert "Sign in to act" not in board and 'action="/ui/items/' not in board
+    assert f'action="/ui/items/{desk["intake"]}/approve"' in body(signed, f"/ui/items/{desk['intake']}")
+    assert f'action="/ui/items/{desk["large"]}/return"' in body(signed, f"/ui/items/{desk['large']}")
     assert f'action="/ui/items/{desk["blocked"]}/requeue"' in body(signed, f"/ui/items/{desk['blocked']}")
     item_page = body(signed, f"/ui/items/{desk['queued']}")
     assert f'action="/ui/items/{desk["queued"]}/reassign"' in item_page
@@ -959,15 +963,18 @@ def reported(conn: sqlite3.Connection, item_id: str, note: str) -> None:
         store.update_item(conn, item_id, {"state": "working", "note": note}, HOLDER)
 
 
-def test_a_working_card_shows_its_light_and_now_line(ui: TestClient, conn: sqlite3.Connection) -> None:
+def test_a_working_card_shows_its_light_and_its_page_the_now_line(
+    ui: TestClient, conn: sqlite3.Connection
+) -> None:
     up_seat(conn, HOLDER, lane=WORKING_LANE)
     work = put(conn, task="Wire the audit", state="working", mode="auto", lane=WORKING_LANE, seat=HOLDER)
     reported(conn, work, "Wiring the audit step. More to come.")
     quiet_for(conn, work, HOLDER, minutes=45)
-    page = body(ui, "/ui")
-    assert 'class="light warn"' in page and "stalled" in page
-    assert "Now: Wiring the audit step." in page and "More to come" not in page
-    assert "Now: Wiring the audit step. · 45 min" in page
+    board = body(ui, "/ui")
+    assert 'class="light warn"' in board and "stalled" in board
+    assert "Now:" not in board, "a2718: the Now line is behind the click"
+    page = body(ui, f"/ui/items/{work}")
+    assert '<div class="now">Now: Wiring the audit step. · 45 min</div>' in page
 
 
 def test_a_private_item_shows_no_now_text_on_the_card_or_the_page(
@@ -1006,8 +1013,10 @@ def test_a_stuck_item_asks_for_a_requeue_an_ask_or_a_close(
     page = body(signed, "/ui")
     needs = page.split("Needs you", 1)[1].split("Intake", 1)[0]
     assert "A seat is stuck" in needs and 'class="light bad"' in page
+    assert f'href="/ui/items/{work}"' in needs
+    item_page = body(signed, f"/ui/items/{work}")
     for verb in ("requeue", "ask", "wontdo"):
-        assert f'action="/ui/items/{work}/{verb}"' in needs
+        assert f'action="/ui/items/{work}/{verb}"' in item_page
 
 
 def test_a_row_prime_acts_on_sits_under_needs_prime_with_an_ask(
@@ -1029,8 +1038,8 @@ def test_a_row_prime_acts_on_sits_under_needs_prime_with_an_ask(
     assert f'/ui/items/{work}"' not in needs
     handled = handled.split('class="pipe"', 1)[0]
     assert f'href="/ui/items/{work}"' in handled
-    assert f'action="/ui/items/{work}/ask"' in handled
-    assert f'action="/ui/items/{work}/requeue"' not in handled
+    assert f'action="/ui/items/{work}/' not in handled
+    assert f'action="/ui/items/{work}/ask"' in body(signed, f"/ui/items/{work}")
 
 
 def test_a_row_prime_left_for_a_day_returns_to_needs_you_marked(
@@ -1657,7 +1666,55 @@ def test_a_working_card_no_seat_holds_names_prime(ui: TestClient, conn: sqlite3.
     assert cards[seated]["pill"] != cards[mine]["pill"]
     assert cards[stuck]["seat"].startswith("Blocked on") and cards[stuck]["pill"]["tone"] == "bad"
     page = body(ui, "/ui")
-    assert "<span>Josui Prime</span>" in page and '<span class="pill ai">Prime</span>' in page
+    assert '<span class="s">Josui Prime</span>' in page and '<span class="pill ai">Prime</span>' in page
+
+
+def test_every_card_on_the_board_carries_the_same_fields_at_one_fixed_size(
+    ui: TestClient, conn: sqlite3.Connection, seeded: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a2718: a station's card, a NEEDS YOU or NEEDS PRIME row and a wait are one card: the same keys,
+    the same rows rendered, at one fixed width and height with the title clamped, so no card's height
+    follows its title, its pill, its seat or the seal."""
+    put(conn, task="Wire the audit into every station " * 20, state="proposed", lane=WORKING_LANE)
+
+    def late(ident: str, task: str) -> dict[str, Any]:
+        return {"id": ident, "task": task, "state": "working", "seat": None, "mode": "auto",
+                "waiting_since": "2026-01-01T00:00:00Z", "waiting_why": "past its envelope"}  # fmt: skip
+
+    need = {
+        "why": "over-envelope",
+        "work": seeded["blocked"],
+        "mode": "auto",
+        "seat": None,
+        "text": "past it",
+    }
+    waits = [
+        {"owner": "scott", "items": [late("a97", "Yours")]},
+        {"owner": "prime", "items": [late("a98", "Its")]},
+    ]
+    real = dispatch.status
+    monkeypatch.setattr(
+        dispatch, "status", lambda *a, **k: {**real(*a, **k), "prime": [need], "waiting": waits}
+    )
+    board = ui_module.board(conn)
+    groups = {name: board[name] for name in ("needs", "waiting_you", "prime", "waiting_prime")}
+    groups |= {station["label"]: station["cards"] for station in board["stations"]}
+    assert all(groups.values()), [name for name, cards in groups.items() if not cards]
+    cards = [card for found in groups.values() for card in found]
+    assert {tuple(card) for card in cards} == {ui_module.CARD}
+    assert all(card["seat"] and card["href"] for card in cards), "no seat is a dash, never an empty row"
+    page = body(ui, "/ui")
+    shown = page.count('<a class="card')
+    assert shown == len(cards)
+    for row in ('class="t"', 'class="who"', 'class="meta"', 'class="slot"', 'class="meter'):
+        assert page.count(row) == shown, row
+    css = ui.get("/ui/static/desk.css").text
+    rules = dict(re.findall(r"^([^{\n]*?)\s*\{([^}]*)\}", css, re.M))
+    card = rules[".card, a.card"]
+    assert "height: var(--card-h)" in card and "width: var(--card-w)" in card and "overflow: hidden" in card
+    assert "-webkit-line-clamp: 2" in rules[".card .t"]
+    for grid in (".attn-list", ".pipe"):
+        assert "repeat(auto-fill, var(--card-w))" in rules[grid], grid
 
 
 def test_a_release_pr_in_flight_is_not_under_needs_prime(ui: TestClient, conn: sqlite3.Connection) -> None:

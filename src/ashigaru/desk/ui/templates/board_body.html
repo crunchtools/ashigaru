@@ -1,22 +1,16 @@
-{% from "_actions.html" import forms %}
+{# Every work card, a station's or a NEEDS row's, is one fixed size with the same rows (a2718). #}
+{% macro card(c, ask=False) %}
+<a class="card{% if ask %} ask {{ c.pill.tone if c.pill }}{% endif %}" href="{{ c.href }}"><span class="t">{{ c.title }}</span>
+  <span class="who"><span class="light {{ c.light.tone if c.light else 'none' }}"{% if c.light %} title="{{ c.light.label }} · {{ c.light.title }}"{% endif %}><i></i></span><span class="s">{{ c.seat }}</span></span>
+  <span class="meta"><span class="slot">{% if c.sealed %}<span class="seal">封</span>{% elif c.pill %}<span class="pill {{ c.pill.tone }}">{{ c.pill.text }}</span>{% endif %}</span><span class="id">{{ c.id }}</span></span>
+  <span class="meter {{ c.meter.tone if c.meter else 'none' }}"{% if c.meter %} title="{{ c.meter.title }}"{% endif %}><i style="width:{{ c.meter.width if c.meter else 0 }}%"></i></span>
+</a>
+{% endmacro %}
 <div class="attn">
   <div class="attn-head"><h2>Needs you</h2><span class="label">{{ needs|length + waiting_you|length }} waiting</span></div>
   {% if needs or waiting_you %}
   <div class="attn-list">
-    {% for n in needs %}
-    <div class="ask{% if n.tone %} {{ n.tone }}{% endif %}{% if n.href %} linked{% endif %}">
-      <p><strong>{% if n.href %}<a href="{{ n.href }}">{{ n.title }}</a>{% else %}{{ n.title }}{% endif %}</strong> <span class="id">{{ n.ident }}</span>{% if n.escalated %} <span class="label">Prime hasn't acted</span>{% endif %}</p>
-      {% if n.text %}<p class="why">{{ n.text }}</p>{% endif %}
-      {% if n.source %}<p class="why">Source: <a href="{{ n.source.href }}">{{ n.source.text }}</a></p>{% endif %}
-      {% if n.actions %}{{ forms(n.actions, n.target.id, n.target.version, "board", signed) }}{% endif %}
-    </div>
-    {% endfor %}
-    {% for w in waiting_you %}
-    <div class="ask linked">
-      <p><strong><a href="{{ w.href }}">{{ w.task }}</a></strong> <span class="id">{{ w.id }}</span> <span class="label">{{ w.age }}</span></p>
-      {% if w.why %}<p class="why">{{ w.why }}</p>{% endif %}
-    </div>
-    {% endfor %}
+    {% for c in needs + waiting_you %}{{ card(c, ask=True) }}{% endfor %}
   </div>
   {% else %}
   <p class="empty">Nothing needs you.</p>
@@ -27,20 +21,7 @@
 <details class="attn prime">
   <summary class="attn-head"><h2>Needs Prime</h2><span class="label">{{ prime|length + waiting_prime|length }} waiting · Prime has to act</span></summary>
   <div class="attn-list">
-    {% for n in prime %}
-    <div class="ask{% if n.tone %} {{ n.tone }}{% endif %}{% if n.href %} linked{% endif %}">
-      <p><strong>{% if n.href %}<a href="{{ n.href }}">{{ n.title }}</a>{% else %}{{ n.title }}{% endif %}</strong> <span class="id">{{ n.ident }}</span></p>
-      {% if n.text %}<p class="why">{{ n.text }}</p>{% endif %}
-      {% if n.source %}<p class="why">Source: <a href="{{ n.source.href }}">{{ n.source.text }}</a></p>{% endif %}
-      {% if n.actions %}{{ forms(n.actions, n.target.id, n.target.version, "board", signed) }}{% endif %}
-    </div>
-    {% endfor %}
-    {% for w in waiting_prime %}
-    <div class="ask linked">
-      <p><strong><a href="{{ w.href }}">{{ w.task }}</a></strong> <span class="id">{{ w.id }}</span> <span class="label">{{ w.age }}</span></p>
-      {% if w.why %}<p class="why">{{ w.why }}</p>{% endif %}
-    </div>
-    {% endfor %}
+    {% for c in prime + waiting_prime %}{{ card(c, ask=True) }}{% endfor %}
   </div>
 </details>
 {% endif %}
@@ -49,14 +30,7 @@
   {% for station in stations %}
   <div class="station{% if station.hot %} hot{% endif %}{% if station.quiet %} quiet{% endif %}">
     <div class="station-head"><span class="label">{{ station.label }}</span><span class="n">{{ station.count }}</span></div>
-    {% for card in station.cards %}
-    <a class="card" href="{{ card.href }}"><span class="t">{{ card.title }}</span>
-      <div class="meta"><span>{% if card.seat %}{{ card.seat }}{% endif %}</span><span class="r">{% if card.sealed %}<span class="seal">封</span>{% elif card.pill %}<span class="pill {{ card.pill.tone }}">{{ card.pill.text }}</span>{% endif %}<span class="id">{{ card.id }}</span></span></div>
-      {% if card.light %}<div class="light {{ card.light.tone }}" title="{{ card.light.title }}"><i></i>{{ card.light.label }}</div>{% endif %}
-      {% if card.now %}<div class="now">Now: {{ card.now.text }}{% if card.now.age %} · {{ card.now.age }}{% endif %}</div>{% endif %}
-      {% if card.meter %}<div class="meter {{ card.meter.tone }}" title="{{ card.meter.title }}"><i style="width:{{ card.meter.width }}%"></i></div>{% endif %}
-    </a>
-    {% else %}
+    {% for c in station.cards %}{{ card(c) }}{% else %}
     <p class="empty">{{ station.empty }}</p>
     {% endfor %}
   </div>

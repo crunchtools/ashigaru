@@ -11,10 +11,13 @@ table with each item's burn (store.check, catalogue.annotate), the done items, a
 the seats (dispatch.seats). GET /ui/fragment/{page} answers the live part of a page alone, which a few
 lines of JS swap in every 15 s, unless Scott is midway through a form.
 
-Phase 2 puts Scott's unblock buttons on each NEEDS YOU row they answer and on the Item page (`actions`);
-the forms post to actions.py, which needs his sign-in (session.py). Without one, the buttons are a
-"Sign in to act" link. A subject held for his approval is not his session: its row shows its title and
-source.
+Every work card on the board, a station's or a NEEDS row's, is one fixed size with the same fields
+(`CARD`): the title clamped to two lines, the seat or "-", one pill, the id. The detail, why a row waits,
+its source and the buttons that answer it, is on the page the card opens (a2718).
+
+Phase 2 puts Scott's unblock buttons on the Item page (`actions`); the forms post to actions.py, which
+needs his sign-in (session.py). Without one, the buttons are a "Sign in to act" link. A subject held
+for his approval is not his session: its card shows its title.
 
 Only Vertex (Red Hat) work is private: its card says "Manual session", "Manual item" or "Red Hat
 work" and no page shows its task, prompt, question or history text. That keeps Red Hat work off a page
@@ -27,9 +30,9 @@ Won't do.
 Every seat on the Seats page opens its own page (`seat`): what it holds, the /cc and /clear buttons
 (panes.py), and for Scott signed in its pane while the page is open, never a Vertex seat's.
 
-Work under way carries a health light (health.py) and a Now line, what its seat is doing and how long
-ago, on its card and its Item page. The light carries no text and shows for every item; the Now line
-follows the same privacy rule as the task and is left out for Scott's own work.
+Work under way carries a health light (health.py) on its card and its Item page, and a Now line, what
+its seat is doing and how long ago, on its Item page. The light carries no text and shows for every
+item; the Now line follows the same privacy rule as the task and is left out for Scott's own work.
 """
 
 import hashlib
@@ -201,19 +204,11 @@ FAILING_NAMED = 3
 """How many failing checks Where it is names before it counts the rest."""
 LANES: dict[str, str] = {Lane.EXEDORE_MAX: "Exedore", Lane.DOLZA_MAX: "Dolza Max", Lane.VERTEX: "Vertex"}
 """The lanes Scott approves work into, and what the buttons call them."""
-ROW_ACTS = {
-    "held": ("approve", "wontdo"),
-    "triage-held": ("approve", "wontdo"),
-    "triage-approval": ("approve", "return"),
-    "blocked": ("requeue", "ask", "wontdo"),
-    "over-envelope": ("requeue", "ask", "wontdo"),
-    "checkpoint": ("requeue", "ask", "wontdo"),
-    "stuck": ("requeue", "ask", "wontdo"),
-    "question": ("answer",),
-}
-"""The actions each NEEDS YOU row carries, of those its item allows (`actions`)."""
-PRIME_ACTS = ("ask",)
-"""The one action a PRIME IS HANDLING row carries: Scott's nudge to Prime."""
+CARD = ("id", "title", "href", "seat", "pill", "light", "meter", "sealed")
+"""The fields of every work card on the board, a station's or a NEEDS row's (a2718)."""
+NO_SEAT = "-"
+"""A card's seat row when no seat holds it."""
+ESCALATED = "Prime hasn't acted"
 LIGHTS = {
     Health.MOVING: ("ok", "moving"),
     Health.CI: ("ai", "waiting on CI"),
@@ -408,12 +403,8 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     # whose item a NEEDS row (Scott's or Prime's) already lists is not repeated either, or an item past
     # its envelope counted twice under Needs Prime.
     carded = {row["id"] for row in checked if row["state"] in CARRIED and row["state"] != State.BLOCKED}
-    prime = [
-        _need(conn, need, owned, PRIME_ACTS)
-        for need in found.get("prime", [])
-        if need.get("work") not in carded
-    ]
-    waiting = _waiting(found.get("waiting", []), owned, {need["ident"] for need in needs + prime}, carded)
+    prime = [_need(conn, need, owned) for need in found.get("prime", []) if need.get("work") not in carded]
+    waiting = _waiting(found.get("waiting", []), owned, {need["id"] for need in needs + prime}, carded)
     return {
         "needs": needs,
         "waiting_you": waiting["scott"],
@@ -450,19 +441,20 @@ def _waiting(
 
 
 def _waiter(item: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
-    """One WAITING row, the whole item as the check table read it. An open PR whose items closed has
-    no item (no state): it links to the forge and carries its title."""
+    """One WAITING row as a card, the whole item as the check table read it, its pill how long it has
+    waited. An open PR whose items closed has no item (no state): it links to the forge and carries its
+    title."""
     found = item.get("state") is not None
-    hidden = found and private(item)
     shown = _clip(_title(item), TITLE_WIDTH) if item.get("task") else ""
     task = _private_title(item, owned) if found and untitled(item) else shown
-    return {
-        "id": item["id"],
-        "href": f"/ui/items/{item['id']}" if found else _forge_url(item["id"], "pull") or "/ui",
-        "age": _age(item.get("waiting_since")),
-        "why": "" if hidden else item.get("waiting_why") or "",
-        "task": task or item["id"],
-    }
+    age = _age(item.get("waiting_since"))
+    return _face(
+        item["id"],
+        task or item["id"],
+        f"/ui/items/{item['id']}" if found else _forge_url(item["id"], "pull") or "/ui",
+        seat=_seat_label(item["seat"]) if item.get("seat") else None,
+        pill={"text": f"waiting {age}", "tone": "idle"} if age else None,
+    )
 
 
 def _reminder(need: Mapping[str, Any]) -> bool:
@@ -500,9 +492,9 @@ def _card(
     conn: sqlite3.Connection,
 ) -> dict[str, Any]:
     """A station's card: the task (or Your session), the seat, one pill (blocked, past its estimate,
-    waiting on triage or another item, Prime's own work, else its size), the light, the Now line and the
-    burn meter, which manual work never shows: Scott's own sessions have no envelope. Work under way on
-    no seat is Prime's, and its card says so in the seat's place."""
+    waiting on triage or another item, Prime's own work, else its size), the light and the burn meter,
+    which manual work never shows: Scott's own sessions have no envelope. Work under way on no seat is
+    Prime's, and its card says so in the seat's place."""
     manual = row.get("mode") == Mode.MANUAL or row.get("seat") in owned
     prime = row["state"] in PRIME_HELD and not row.get("seat")
     meter = None if sealed or manual else _meter(row)
@@ -521,23 +513,30 @@ def _card(
         (prime, {"text": "Prime", "tone": "ai"}),
     )
     pill = next((shown for applies, shown in pills if applies), sized)
-    return {
-        "id": row["id"],
-        "title": _private_title(row, owned) if untitled(row) else _clip(_title(row), TITLE_WIDTH),
-        "href": f"/ui/items/{row['id']}",
-        "seat": f"Blocked on {waits_on(row)}"
+    return _face(
+        row["id"],
+        _private_title(row, owned) if untitled(row) else _clip(_title(row), TITLE_WIDTH),
+        f"/ui/items/{row['id']}",
+        seat=f"Blocked on {waits_on(row)}"
         if state == State.BLOCKED
         else _seat_label(row["seat"])
         if row.get("seat")
         else waits.PRIME_SEAT
         if prime
         else None,
-        "pill": pill,
-        "light": _light(conn, row, roster.get(row.get("seat") or "")),
-        "now": _now(conn, row, roster.get(row.get("seat") or ""), private(row)),
-        "meter": meter,
-        "sealed": sealed,
-    }
+        pill=pill,
+        light=_light(conn, row, roster.get(row.get("seat") or "")),
+        meter=meter,
+        sealed=sealed,
+    )
+
+
+def _face(ident: str, title: str, href: str, **fields: Any) -> dict[str, Any]:
+    """A work card, every one the same fields (`CARD`) at one fixed size: the seat row says "-" when no
+    seat holds it, and an empty pill, light or meter keeps its slot."""
+    face = {"id": ident, "title": title, "href": href, "seat": None, "pill": None, "light": None}
+    face |= {"meter": None, "sealed": False} | fields
+    return face | {"seat": face["seat"] or NO_SEAT}
 
 
 def _roster(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
@@ -655,25 +654,23 @@ def _meter(row: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _need(
-    conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str], acts: tuple[str, ...] | None = None
-) -> dict[str, Any]:
-    """A NEEDS YOU row, with the actions that answer it: `acts` where given (PRIME IS HANDLING's rows
-    all offer the same), else its reason's."""
+def _need(conn: sqlite3.Connection, need: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
+    """A NEEDS YOU or NEEDS PRIME row as a card: what waits, its seat, why it waits in the pill (or that
+    Prime left it a day), its item. The buttons that answer it are on the page it opens."""
     why, work = need["why"], need.get("work")
     row = store.get_item(conn, work) if work else None
-    order = ROW_ACTS.get(why, ()) if acts is None else acts
-    asked = [a for a in offered(conn, row, owned, need) if a["verb"] in order] if row is not None else []
-    return {
-        **_need_text(need, row, owned),
-        "title": NEEDS_TITLE.get(why, why),
-        "ident": need.get("work") or (_seat_label(need["seat"]) if need.get("seat") else ""),
-        "tone": "bad" if why in BAD else "ai" if why in AI else "",
-        "escalated": bool(need.get("escalated")),
-        "href": _need_href(need, row),
-        "target": {"id": row["id"], "version": row["version"]} if row is not None else None,
-        "actions": sorted(asked, key=lambda a: order.index(a["verb"])),
-    }
+    seat = need.get("seat") or (row or {}).get("seat")
+    escalated = bool(need.get("escalated"))
+    return _face(
+        work or "",
+        _need_text(need, row, owned) or NEEDS_TITLE.get(why, why),
+        _need_href(need, row),
+        seat=_seat_label(seat) if seat else None,
+        pill={
+            "text": ESCALATED if escalated else NEEDS_TITLE.get(why, why),
+            "tone": "bad" if why in BAD or escalated else "ai" if why in AI else "warn",
+        },
+    )
 
 
 def _need_href(need: Mapping[str, Any], row: Mapping[str, Any] | None) -> str:
@@ -686,25 +683,19 @@ def _need_href(need: Mapping[str, Any], row: Mapping[str, Any] | None) -> str:
     return ref if ref.startswith("https://") else "/ui"
 
 
-def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: set[str]) -> dict[str, Any]:
-    """What a NEEDS YOU row says: nothing of Scott's own sessions, a held subject's title and source,
-    else the task and why it waits."""
+def _need_text(need: Mapping[str, Any], row: Mapping[str, Any] | None, owned: set[str]) -> str:
+    """What a NEEDS YOU card says: nothing of Scott's own sessions, a held subject's title, else the task
+    and why it waits."""
     if need.get("seat") in owned or private(row or need):
         seat = need.get("seat")
-        return {"text": f"{_seat_label(seat)}: {PRIVATE.lower()}" if seat else PRIVATE_ITEM, "source": None}
+        return f"{_seat_label(seat)}: {PRIVATE.lower()}" if seat else PRIVATE_ITEM
     if row is not None and held(row):
-        ref = row.get("ref") or ""
-        source = {"text": row.get("subject_key") or ref, "href": ref} if ref.startswith("https://") else None
-        return {"text": _clip(_title(row), TEXT_WIDTH), "source": source}
-    told = _clip(" ".join(part for part in (need.get("task"), need.get("text")) if part), TEXT_WIDTH)
-    return {"text": told or None, "source": None}
+        return _clip(_title(row), TEXT_WIDTH)
+    return _clip(" ".join(part for part in (need.get("task"), need.get("text")) if part), TEXT_WIDTH)
 
 
 def offered(
-    conn: sqlite3.Connection,
-    row: Mapping[str, Any],
-    owned: AbstractSet[str],
-    need: Mapping[str, Any] | None = None,
+    conn: sqlite3.Connection, row: Mapping[str, Any], owned: AbstractSet[str]
 ) -> list[dict[str, Any]]:
     """What Scott can do to the item from here, gentlest first. Each is a form actions.py answers:
     `verb`, its button `label` and `tone`, a `blurb` for the Item page, what it asks for (`input`: a
@@ -717,7 +708,7 @@ def offered(
     awaiting = extra.get("triage", {}).get("awaiting") if state == State.TRIAGE else None
     auto = row.get("mode") == Mode.AUTO
     free = _free_seats(conn, row.get("lane")) if auto and state in REASSIGNS else []
-    untagged = releases.stranded_by(conn, row["id"]) if need is None else None
+    untagged = releases.stranded_by(conn, row["id"])
     chosen = row.get("lane") or Lane.EXEDORE_MAX
     lanes = [{"value": value, "label": label, "selected": value == chosen} for value, label in LANES.items()]
     seats = [{"value": name, "label": _seat_label(name), "selected": False} for name in free]
