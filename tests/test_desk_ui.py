@@ -1715,6 +1715,8 @@ def test_every_card_on_the_board_carries_the_same_fields_at_one_fixed_size(
     assert "-webkit-line-clamp: 2" in rules[".card .t"]
     for grid in (".attn-list", ".pipe"):
         assert "repeat(auto-fill, var(--card-w))" in rules[grid], grid
+    with pytest.raises(TypeError, match="not a card field: why"):
+        ui_module._face("a1", "Wire it", "/ui/items/a1", why="stuck")
 
 
 def test_a_release_pr_in_flight_is_not_under_needs_prime(ui: TestClient, conn: sqlite3.Connection) -> None:

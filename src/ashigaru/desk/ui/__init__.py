@@ -533,9 +533,11 @@ def _card(
 
 def _face(ident: str, title: str, href: str, **fields: Any) -> dict[str, Any]:
     """A work card, every one the same fields (`CARD`) at one fixed size: the seat row says "-" when no
-    seat holds it, and an empty pill, light or meter keeps its slot."""
-    face = {"id": ident, "title": title, "href": href, "seat": None, "pill": None, "light": None}
-    face |= {"meter": None, "sealed": False} | fields
+    seat holds it, and an empty pill, light or meter keeps its slot. Any other field is refused."""
+    if stray := set(fields) - set(CARD[3:]):
+        raise TypeError(f"not a card field: {', '.join(sorted(stray))}")
+    face = {"id": ident, "title": title, "href": href} | dict.fromkeys(CARD[3:]) | {"sealed": False}
+    face |= fields
     return face | {"seat": face["seat"] or NO_SEAT}
 
 
