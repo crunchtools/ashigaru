@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [7.9.0] - 2026-12-25
+
+### Changed
+
+- Every card on the board, in every station and under Needs you and Needs Prime, is now one fixed width and height with the same fields: the title cut to two lines, who holds it (or a dash), one status tag and its number. Why a row waits, its source, the Now line and the buttons that answer it are on the page the card opens.
+
+### Fixed
+
+- A ticket nobody split into smaller tasks and no worker holds, such as one Prime keeps blocked, now shows in its stage column on the board and in the check table like any other task, instead of only as a NEEDS row.
+- Your own manual sessions on a seat now show as cards in Working on the board, instead of vanishing from it. The Desk's core rules are written down in one spec, each tied to the test that enforces it.
+- The Desk now refuses a work item jumping between states out of order, such as straight from the queue to done; Prime can still force one with a written reason, which is kept on the item. A finished outcome nobody split into smaller tasks now shows in Shipped like any finished task.
+
 ## [7.8.20] - 2026-12-24
 
 ### Fixed
