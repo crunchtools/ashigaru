@@ -75,6 +75,7 @@ admin patch makes only with `force` and a `reason` (api._patch_item)."""
 
 
 def legal_move(leaving: str, entering: str) -> bool:
+    """True when TRANSITIONS lets an item in `leaving` move to `entering`; staying put always may."""
     return leaving == entering or entering in TRANSITIONS[State(leaving)]
 
 
