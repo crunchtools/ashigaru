@@ -695,6 +695,20 @@ def test_a_typed_prompt_on_an_assigned_auto_item_queues_it_and_opens_scotts(
     assert (back["state"], back["seat"]) == ("queued", None)
 
 
+def test_a_typed_prompt_at_josui_prime_opens_no_item_but_on_any_other_seat_it_does(
+    client: TestClient, keys: Keys, conn: sqlite3.Connection
+) -> None:
+    seat(conn, JOSUI)
+    seat(conn, MINE)
+    before = store.count_open(conn)
+    prime = dispatch.report_seat(conn, JOSUI, {"turn": "active", "task": "what is on the Desk?"}, JOSUI)
+    assert prime["item"] is None and prime["task"] == "what is on the Desk?"
+    assert store.count_open(conn) == before
+    held = typed(conn)
+    assert held["item"] is not None and (held["status"], held["owner"]) == ("busy", "Scott")
+    assert store.count_open(conn) == before + 1
+
+
 # scott-rule
 # Guards Scott's decision: no second seat on a PR, CI is the merge gate; these tests hold the Desk to it
 PR = "crunchtools/x#1"

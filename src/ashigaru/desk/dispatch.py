@@ -1303,7 +1303,8 @@ def _prompted(
 ) -> None:
     """A turn starting on the seat. Josui's item still `assigned` was not started: Scott's typed prompt
     (a task) hands it back to the queue; any other turn (the brief arriving) acknowledges it, so it is
-    working. Scott's typed prompt on a seat then holding nothing opens his manual item, holding it."""
+    working. Scott's typed prompt on a seat then holding nothing opens his manual item, holding it,
+    except at Josui Prime's own seat: talking to Prime there is not work, so it opens no item."""
     if held and held["mode"] == Mode.AUTO and held["state"] == State.ASSIGNED:
         if task:
             back = {
@@ -1315,7 +1316,7 @@ def _prompted(
             held = None
         else:
             store.update_item(conn, held["id"], {"state": State.WORKING}, actor, source="ack")
-    if task and held is None:
+    if task and held is None and seat["name"] != PRIME_SEAT:
         work = {"task": task, "mode": Mode.MANUAL, "state": State.WORKING, "seat": seat["name"]}
         store.insert_item(
             conn, {**work, "lane": seat["lane"], "epoch": seat["epoch"]}, actor, source="prompt"
