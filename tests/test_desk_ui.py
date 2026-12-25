@@ -356,16 +356,17 @@ def test_manual_sessions_are_not_reminders_on_the_board(ui: TestClient, seeded: 
     assert "Manual session" in body(ui, "/ui/seats")
 
 
-def test_scotts_sessions_stay_off_the_board(ui: TestClient, conn: sqlite3.Connection) -> None:
-    """Scott's own sessions are neither a strip nor Working cards; the board shows the fleet's work."""
+def test_scotts_sessions_are_working_cards_and_no_strip(ui: TestClient, conn: sqlite3.Connection) -> None:
+    """Scott's own sessions are Working cards like the fleet's work, every open item in exactly one
+    station (spec 002, rule 2); the Your sessions strip stays gone (a2317)."""
     up_seat(conn, HOLDER, lane=WORKING_LANE, turn="active")
     up_seat(conn, "Exedore 2 - Max", lane=WORKING_LANE)
     mine = put(conn, task="Tidy my dotfiles", state="working", mode="manual", lane=WORKING_LANE, seat=HOLDER)
     fleet = put(conn, task="Retry PyPI timeouts", state="working", mode="auto", seat="Exedore 2 - Max")
     page = body(ui, "/ui")
     assert 'class="sessions"' not in page and "Your sessions" not in page
-    assert f'href="/ui/items/{mine}"' not in page
-    assert f'href="/ui/items/{fleet}"' in page.split('class="pipe"', 1)[1]
+    working = page.split('class="pipe"', 1)[1].split("Finished", 1)[0]
+    assert f'href="/ui/items/{mine}"' in working and f'href="/ui/items/{fleet}"' in working
 
 
 def needs_you(page: str) -> str:
@@ -376,8 +377,8 @@ def needs_you(page: str) -> str:
 
 def test_a_manual_item_blocked_on_scott_needs_him(ui: TestClient, conn: sqlite3.Connection) -> None:
     """A manual item blocked on Scott is under Needs you, held by his seat or by none, an RT ticket
-    assigned whole (an outcome, which no wait lists) too: no station carries his session, so leaving
-    its row out lost it from the board (a2565)."""
+    assigned whole (an outcome, which no wait lists) too: its row carries the ask, beside its card
+    (a2565)."""
     up_seat(conn, HOLDER, lane=WORKING_LANE)
     seated = put(
         conn, kind="outcome", task="Publish the host config", state="blocked", mode="manual",

@@ -1,6 +1,6 @@
 # Spec 001: Run Dashboard
 
-- **Status**: Implemented
+- **Status**: Superseded by 002-desk-invariants
 - **Version**: 0.6.0
 - **Author**: Scott McCarty
 - **Date**: 2026-06-15

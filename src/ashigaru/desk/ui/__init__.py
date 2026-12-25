@@ -20,9 +20,9 @@ Only Vertex (Red Hat) work is private: its card says "Manual session", "Manual i
 work" and no page shows its task, prompt, question or history text. That keeps Red Hat work off a page
 a browser renders. Scott's typed prompt on any other seat is the item's title, on its card and its page.
 
-Scott's sessions, the manual items his seats hold, are not the fleet's work: the board lists them in
-one compact Your sessions strip (seat, title, idle or active) instead of as cards in Working, and the
-only action they offer is Won't do.
+Scott's sessions, the manual items his seats hold, are cards in their station like any work, since
+every open item is in exactly one (.specify/specs/002-desk-invariants); the only action they offer is
+Won't do.
 
 Every seat on the Seats page opens its own page (`seat`): what it holds, the /cc and /clear buttons
 (panes.py), and for Scott signed in its pane while the page is open, never a Vertex seat's.
@@ -144,7 +144,7 @@ only the done items of the last 24 hours."""
 STEP_OF = {state: i for i, (_, states, _) in enumerate(STAGES) for state in states}
 HOT = ("Working", "Finished")
 WORKING = next(states for label, states, _ in STAGES if label == "Working")
-"""The states of the Working station: Scott's sessions in them go to the Your sessions strip."""
+"""The states of the Working station."""
 CARRIED = frozenset(state for label, states, _ in STAGES if label in HOT for state in states)
 """The states of the Working and Finished stations: a card there carries its item's wait on Prime."""
 PRIME_HELD = frozenset(WORKING) - {State.BLOCKED}
@@ -401,15 +401,13 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
     found, roster = dispatch.status(conn, settle=False), _roster(conn)
     owned = _owners(roster)
     checked = catalogue.annotate(conn, store.check(conn, limit=dispatch.QUEUE_LIMIT)) + _shipped(conn)
-    mine = [row for row in checked if row["state"] in WORKING and his_session(row, owned)]
-    held = [row for row in checked if row not in mine]
     summary = found["summary"]
     needs = [_need(conn, need, owned) for need in found["needs_you"] if not _reminder(need)]
     # Every item once: a Prime row whose item a Working or Finished card shows is not repeated, its
     # card's pill and light carry it (a2425), save a blocked item's, whose row carries the ask; a wait
     # whose item a NEEDS row (Scott's or Prime's) already lists is not repeated either, or an item past
     # its envelope counted twice under Needs Prime.
-    carded = {row["id"] for row in held if row["state"] in CARRIED and row["state"] != State.BLOCKED}
+    carded = {row["id"] for row in checked if row["state"] in CARRIED and row["state"] != State.BLOCKED}
     prime = [
         _need(conn, need, owned, PRIME_ACTS)
         for need in found.get("prime", [])
@@ -424,7 +422,7 @@ def board(conn: sqlite3.Connection) -> dict[str, Any]:
         "stations": [
             _station(
                 SHIPPED if State.DONE in states else label,
-                [row for row in held if row["state"] in states],
+                [row for row in checked if row["state"] in states],
                 empty,
                 partial(_card, owned=owned, roster=roster, conn=conn),
             )
@@ -469,7 +467,7 @@ def _waiter(item: Mapping[str, Any], owned: set[str]) -> dict[str, Any]:
 
 def _reminder(need: Mapping[str, Any]) -> bool:
     """A row that only points Scott at his own manual work: a quiet hold. A blocked manual item is no
-    reminder: it waits on him, and no station shows it, his session being off the board (a2565)."""
+    reminder: it waits on him, and its row carries the ask his card in Working does not (a2565)."""
     return need["why"] in REMINDERS
 
 
