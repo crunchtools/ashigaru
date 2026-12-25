@@ -1709,6 +1709,8 @@ def test_every_card_on_the_board_carries_the_same_fields_at_one_fixed_size(
     assert all(groups.values()), [name for name, cards in groups.items() if not cards]
     cards = [card for found in groups.values() for card in found]
     assert {tuple(card) for card in cards} == {ui_module.CARD}
+    session = next(card for card in groups["Working"] if card["id"] == seeded["mine"])
+    assert tuple(session) == ui_module.CARD and session["title"] == "Manual session", "Scott's own too"
     assert all(card["seat"] and card["href"] for card in cards), "no seat is a dash, never an empty row"
     page = body(ui, "/ui")
     shown = page.count('<a class="card')
